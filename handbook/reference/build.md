@@ -12,3 +12,23 @@
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
 CI 不包含刷机和完整固件编译。每次改动应分别列出通过、失败和未运行的检查。
+
+## 维护市场与早期构建入口
+
+GitHub Pages 发布 main 分支的 /docs，无需自建服务。若使用自己的仓库，请同步修改 src/center.js 与测试中的站点地址。新增面板时，在 docs/catalog.json 添加 id、name、version、metrics、description，在 docs/panels/ 保存同名 JSON，去掉 description。更新请递增版本。提交前运行以下检查。Linux 本机测试需要 OpenSSL 开发库，macOS 使用系统 CommonCrypto。
+
+```sh
+python3 tests/catalog.py
+python3 tests/storage.py
+python3 tests/api.py
+```
+
+本地预览可运行 `python3 -m http.server 8080 --directory docs --bind 127.0.0.1`。部署后使用已安装 Playwright 与 Chrome 的环境运行 `node tests/pages.cjs`，检查线上搜索、下载、移动端宽度和跨域响应。
+
+### 早期离线集成
+
+完整固件统一从 [gs7-firmware](https://github.com/ZhiIsland/gs7-firmware) 构建。下文为中心仓早期回归入口。
+
+src/ 保存页面、图标、接口与原厂补丁。build.sh 依赖自行准备的 GS7 GPL 构建产物、Docker 卷 gs7-58624-validation 和工具镜像 gs7-58624:deps、gs7-58624:audit。卷内工作目录为 /work/src/asuswrt/release/src-mtk-7988_7990。仓库不包含厂商源码、预编译对象、编译环境和固件。仅克隆仓库无法完成整机打包。
+
+构建环境就绪后运行 bash build.sh，再用 bash tests/arm.sh、bash tests/run.sh 检查 ARM64 接口及模拟管理页面。后者使用本地构建产物、Chrome 和 Playwright，模拟设备及市场响应。打包检查包含内核、设备树、文件差异、镜像头和散列校验，不能代替实机测试。

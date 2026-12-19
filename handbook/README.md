@@ -1,5 +1,7 @@
 # GS7 工程手册
 
+面向使用者的说明见[使用指南](guide.md)，参与开发请读[贡献指南](../CONTRIBUTING.md)。
+
 **先看[路线图](planning/roadmap.md)**。当前可追溯的固件样本来自 [gs7-firmware](https://github.com/ZhiIsland/gs7-firmware)，中心开发版本固定为 0.1.0-dev。静态市场继续由仓库根目录的 docs 发布。
 
 | 分类 | 入口 |

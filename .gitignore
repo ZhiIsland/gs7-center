@@ -36,3 +36,6 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/ci.yml
+!/handbook/images/preview.png
+!/handbook/images/monitor.png
+!/CONTRIBUTING.md

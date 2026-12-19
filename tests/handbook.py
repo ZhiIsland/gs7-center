@@ -9,7 +9,7 @@ docs = list(book.rglob('*.md'))
 for page in docs:
     if page != book/'README.md':
         assert f'({page.relative_to(book)})' in index, page
-for page in docs + list(root/name for name in ('AGENTS.md','CONTEXT.md','README.md','COMPATIBILITY.md')):
+for page in docs + list(root/name for name in ('AGENTS.md','CONTEXT.md','README.md','COMPATIBILITY.md','CONTRIBUTING.md')):
     for link in re.findall(r'\]\(([^)]+)\)',page.read_text()):
         if link.startswith(('https://','http://','#')):
             continue
