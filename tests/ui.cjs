@@ -1,0 +1,116 @@
+const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict');
+const read=n=>fs.readFileSync('out/'+n,'utf8');
+const session='gs7-center-v06-58624-1238';
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ let ctx;
+ try{
+  ctx=await browser.newContext({viewport:{width:1120,height:870},serviceWorkers:'block'});
+  const page=await ctx.newPage(),errors=[];
+  page.on('pageerror',err=>errors.push(err.message));page.setDefaultTimeout(5500);
+  const menu=read('menuTree.js').match(/\{\nmenuName: "软件中心",[\s\S]*?index: "menu_Setting",[\s\S]*?\n\]\n\}/)[0].replace('<#609#>','系统管理');
+  const js='var webWrapper=true,based_modelid="GS7",ui_lang="CN",menuExclude={tabs:[],menus:[]},clickedItem={menu:0},menuList=['+menu+'];function goToPage(i,t,o){location.href=o.title}'+read('menu-renderer.js')+';function show_menu(){document.getElementById("mainMenu").innerHTML=getMenuCode()}';
+  let i=0,usage=0;
+  const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
+  let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
+  const requests=[];
+  await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
+  const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
+  await ctx.route('**/*',route=>{
+   const url=new URL(route.request().url()),name=url.pathname.slice(1);
+   if(url.href===marketURL){
+    requests.push(route.request());
+    if(!catalog)return route.abort();
+    return route.fulfill({json:catalog,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
+   if(url.hostname!=='gs7.invalid')return route.abort();
+   if(/^images\/gs7-center\/[a-z]+\.png$/.test(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync('src/icons/'+name.split('/').pop())});
+   if(name==='gs7_center.cgi'){
+    const req=route.request();
+    if(req.method()!=='POST'||req.headers()['x-gs7-center']!=='1')return route.abort();
+    const [op,id]=req.postData().split(':');
+    if(op==='off'||op==='on')enabled[id]=Number(op==='on');
+    return route.fulfill({json:{ok:true,enabled,jffs:[26588,40252],hnat:1,wed:1}});
+   }
+   if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
+   if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync('out/'+name)});
+   if(name.endsWith('.css'))return route.fulfill({contentType:'text/css',body:['form_style.css','index_style.css'].includes(name)?read(name):''});
+   if(name==='cpu_ram_status.asp'){
+    i++;usage+=Math.round(22+6*Math.sin(i*.45)+4*Math.cos(i*1.7)+(i%17===0?17:0));
+    const used=Math.round(880000+40000*Math.sin(i*.15));
+    return route.fulfill({contentType:'text/javascript',body:'var cpuInfo={cpu0:{total:'+i*100+',usage:'+usage+'}},memInfo={total:2097152,used:'+used+',free:'+(2097152-used)+'}'});
+   }
+   return route.fulfill({contentType:'text/javascript',body:name==='state.js'?js:''});
+  });
+  await page.goto('http://gs7.invalid/GS7_Center.asp');
+  assert.deepEqual(await page.locator('.menu_Desc').allTextContents(),['软件中心','系统管理']);
+  await page.locator('#GS7_Center_menu').click();
+  const loc=s=>page.locator(s),click=s=>loc(s).click(),open=id=>click('.tileGS[data-id='+id+']');
+  await page.waitForSelector('#disksGS b');
+  assert.equal(await loc('.tileGS[data-id]').count(),5);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.tileGS img')].filter(x=>x.naturalWidth).length===6);
+  const shot=async name=>{await page.mouse.move(1,1);await page.screenshot({path:'out/'+name+'.png',fullPage:true})};
+  assert.match(await loc('#disksGS').innerText(),/无需连接 U 盘/);
+  await shot('preview');assert.equal(i,0);
+  await page.clock.install();
+  await open('monitor');
+  const sampled=()=>page.waitForFunction(()=>window.cpuInfo&&!document.querySelector('script[src*="cpu_ram_status"]'));
+  await sampled();
+  for(let n=0;n<60;n++){await page.clock.fastForward(4000);await sampled()}
+  assert.ok(i>=60);await shot('monitor');
+  await page.keyboard.press('Escape');await page.waitForSelector('#gsModal',{state:'hidden'});
+  const before=i;await page.clock.fastForward(4500);assert.equal(i,before);
+  await open('subnet');await loc('#gs input[aria-label^=IPv4]').fill('10.0.3.77/27');
+  assert.match(await loc('#gsBody output').innerText(),/10.0.3.64 – 10.0.3.95/);
+  await click('#gsClose');await open('tools');
+  assert.equal(await page.getByText('路由表',{exact:true}).getAttribute('href'),'/Main_RouteStatus_Content.asp');
+  await click('#gsClose');await open('storage');await click('#gsActions button:text("停用插件")');
+  await page.waitForSelector('#msgGS:text("已保存")');assert.equal(enabled.storage,0);
+  await page.evaluate(()=>localStorage.clear());await page.reload();
+  await page.waitForSelector('[data-id=storage]:not([disabled])');await click('#activegs');
+  assert.equal(await loc('.tileGS[data-id]').count(),4);
+  await click('#allgs');await open('storage');await click('#gsActions button:text("启用插件")');
+  await page.waitForSelector('#disksGS b');await click('#toolsGS');
+  const upload=p=>loc('#importgs').setInputFiles({name:'memory.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(p))});
+  const m={id:'custom',name:'自定义面板',version:'1.0',metrics:['free']};
+  await upload({...m,script:'invalid'});await page.waitForSelector('#msgGS:text("无效")');
+  await upload(m);await page.waitForSelector('#exportGS');
+  const download=async selector=>{
+   const [file]=await Promise.all([page.waitForEvent('download'),click(selector)]);
+   return fs.readFileSync(await file.path(),'utf8');
+  };
+  assert.deepEqual(JSON.parse(await download('#exportGS')),m);
+  await click('#refreshgs');await page.waitForSelector('#healthGS:text("已连接")');
+  await shot('tools');
+  assert.match(await download('#downloadGS'),/已导入/);await click('#clearGS');
+  assert.equal(await loc('#logsGS').innerText(),'暂无记录');
+  await click('#homeGS');await loc('#querygs').fill('custom');assert.equal(await loc('.tileGS').count(),1);
+  await open('custom');page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载面板")');
+  assert.equal(await loc('.tileGS').count(),0);
+  assert.equal(requests.length,0);
+  await click('#marketGS');await page.waitForSelector('#offersGS article');
+  assert.equal(requests.length,1);
+  const headers=await requests[0].allHeaders();
+  assert.ok(!headers.cookie&&!headers.referer&&!headers.authorization);
+  assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
+  await shot('market');
+  const panel=catalog.plugins[0];
+  await loc('#findGS').fill(panel.id);
+  const offer='#offersGS article button';
+  await click(offer);
+  assert.equal(await loc(offer).innerText(),'已安装');
+  panel.version='9999.99';
+  await click('#retryGS');await page.waitForSelector(offer+':text("更新")');
+  page.once('dialog',d=>d.accept());await click(offer);
+  assert.match(await loc('#offersGS').innerText(),/本地 v9999\.99/);
+  panel.script='invalid';
+  await click('#retryGS');await page.waitForSelector('#marketStatusGS:text("暂不可用")');
+  assert.equal(await loc('#offersGS article').count(),0);
+  catalog=null;await click('#retryGS');await page.waitForSelector('#retryGS:not([disabled])');
+  assert.match(await loc('#marketStatusGS').innerText(),/暂不可用/);
+  await click('#homeGS');await open(panel.id);
+  assert.match(await loc('#gsMeta').innerText(),/9999\.99/);
+  await click('#gsClose');
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update, invalid and offline catalogs');
+ }finally{try{await ctx?.close()}finally{await browser.close()}}
+})().catch(e=>{console.error(e);process.exitCode=1});

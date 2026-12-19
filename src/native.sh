@@ -1,0 +1,22 @@
+set -eu
+export SRCBASE="$PWD"
+cd router/httpd
+cp -a "$PWD" /tmp/httpd
+cd /tmp/httpd
+ln -s "$SRCBASE/router/common.mak" ../common.mak
+cp /src/center_api.h .
+python3 /src/httpd.py
+make -j2 web.o httpd.o
+make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link
+test "$(wc -l </tmp/link)" = 1
+bash -e /tmp/link
+bin=/opt/openwrt-gcc840_musl.aarch64/bin/aarch64-openwrt-linux-musl
+"$bin-strip" httpd
+"$bin-readelf" -h httpd | grep AArch64
+for v in "$SRCBASE/router/aarch64-musl/target/usr/sbin/httpd" httpd; do
+ "$bin-readelf" -d "$v" |grep NEEDED |sed 's/^.*Shared library: //' |sort > /tmp/newdeps
+ if [ -e /tmp/olddeps ]; then diff /tmp/olddeps /tmp/newdeps; else cp /tmp/newdeps /tmp/olddeps; fi
+done
+grep -a -q gs7_center.cgi httpd
+grep -a -q X-GS7-Center httpd
+cp httpd /build/httpd

@@ -1,0 +1,30 @@
+from pathlib import Path
+def amend(name,anchor,replacement):
+ p=Path(name)
+ s=p.read_bytes()
+ assert s.count(anchor.encode())==1,anchor
+ p.write_bytes(s.replace(anchor.encode(),replacement.encode()))
+anchor="struct mime_handler mime_handlers[] =\n{"
+amend('web.c',anchor,'#include "center_api.h"\n'+anchor+'''
+    { "gs7_center.cgi", "application/json", no_cache_IE7, gs_input, gs_output, do_auth },''')
+anchor='boundary = cookies = referer = useragent = NULL;'
+amend('httpd.c',anchor,'int center_header = 0;\n\t'+anchor)
+anchor='else if ( strncasecmp( cur, "Referer:", 8 ) == 0 )'
+amend('httpd.c',anchor,'''else if (!strncasecmp(cur,"X-GS7-Center:",13)) {
+            cp=cur+13;
+            cp+=strspn(cp," \\t");
+            center_header = strcspn(cp,"\\r\\n")==1 && *cp=='1';
+            cur=cp+strlen(cp)+1;
+        }
+        '''+anchor)
+anchor='if (match(handler->pattern, url) || customized_match(handler->pattern, url))\n\t\t{'
+amend('httpd.c',anchor,anchor+'''
+            if (!strcmp(handler->pattern,"gs7_center.cgi")) {
+                if (strcmp(file,"gs7_center.cgi") || fromapp || !referer || !center_header ||
+                    strcasecmp(method,"POST") || cl<1 || cl>=32 || mime_exception ||
+                    !handler->auth || !x_Setting) {
+                    send_error(403,"Forbidden",NULL,"Center request rejected.");
+                    return;
+                }
+                do_referer |= CHECK_REFERER;
+            }''')

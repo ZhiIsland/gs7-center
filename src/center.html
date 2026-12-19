@@ -1,0 +1,90 @@
+<style>
+#gs{--line:#303947;--muted:#aab6c8;background:#090a14;color:#edf1fa;font:14px/1.6 system-ui,sans-serif;text-align:left;padding:24px;min-height:525px}
+#gs *{box-sizing:border-box}#gs h1,#gs h2,#gs p{margin:0;color:inherit}#gs h1{font-size:26px;letter-spacing:1px}#gs h2{font-size:19px}
+#gs small,#gs p{color:var(--muted);font-size:13px}#gs header,#gs nav,#gs .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#gs header,#gs .row{justify-content:space-between}
+#gs strong{color:#ff596d;font:700 12px monospace;letter-spacing:2px}
+#gs select,#gs button,#gs a,#gs input{background:#202735;border:1px solid #3d485c;border-radius:6px;color:#eff3ff;font:13px system-ui;padding:8px 12px;text-decoration:none;cursor:pointer}
+#gs button:hover,#gs a:hover{border-color:#ff596d}#gs :focus-visible{outline:2px solid #80caff;outline-offset:2px}
+#gs nav{margin:14px 0 18px}
+#gs nav button{background:#141620;color:#d7dae6;padding:7px 16px;border-color:#333744}
+#gs nav button[aria-pressed=true]{background:#b80726;border-color:#ed1338;color:white;font-weight:700}
+#gs input{cursor:text;max-width:100%}#gs nav input{margin-left:auto;width:220px;background:#121421}
+#gs #catalogGS{border:1px solid #292b39;border-radius:8px;background:#10121ff2;padding:16px 22px}
+#gs #listGS{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px}
+#gs .tileGS{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;position:relative;background:transparent;border:1px solid transparent;border-radius:10px;padding:14px 6px;min-height:157px;overflow-wrap:anywhere}
+#gs .tileGS:hover,#gs .tileGS:focus-visible{background:#251425;border-color:#733047}
+#gs .tileGS:hover img,#gs .tileGS:focus-visible img{filter:drop-shadow(0 3px 10px #e0264a55);transform:translateY(-3px)}
+#gs .tileGS .titleGS{font-size:15px;font-weight:600;margin-top:5px}
+#gs .glyph{width:88px;height:77px;object-fit:contain;transition:transform .15s}
+#gs #gsIcon .glyph{width:48px;height:44px;vertical-align:middle}
+#gs .flag{position:absolute;top:12px;left:calc(50% + 43px);width:9px;height:9px;border-radius:50%;background:#778196}
+#gs .onGS{background:#4de38b}
+#gs .launch{visibility:hidden;position:absolute;top:63px;left:calc(50% + 28px);background:#be0628;padding:3px 10px;border-radius:4px;color:#fff}
+#gs .tileGS:hover .launch,#gs .tileGS:focus-visible .launch{visibility:visible}
+#gs #disksGS:not(:empty){margin:16px 0 3px;padding:17px 12px 0;border-top:1px solid #333644;gap:40px}
+#gs #disksGS b{font-size:17px}
+#gs #gsBody canvas{display:block;width:100%;height:164px}
+#gs .legendGS{display:flex;gap:16px;justify-content:flex-end;width:100%;font-size:12px}
+#gs .legendGS span{border-left:10px solid;padding-left:6px;line-height:12px}
+#gs #gsActions small{margin-right:auto}
+#gs h1{border-left:4px solid #eb1138;padding-left:12px;line-height:1.15}
+#gs dialog{font:14px/1.6 system-ui,sans-serif;width:min(548px,94vw);max-height:88vh;overflow:auto;color:#edf1fa;background:#171e2a;border:1px solid #414d61;border-radius:15px;box-shadow:0 16px 80px #0008;padding:24px;text-align:left}
+#gs dialog::backdrop{background:#05091285}
+#gs #gsClose{margin-left:auto;font-size:21px;padding:1px 9px;background:transparent;border:none}
+#gs #gsBody{margin:22px 0;padding:20px 0;border-block:1px solid var(--line);gap:18px}
+#gs #gsBody a{width:46%;text-align:center}#gs #gsBody p{width:100%}
+#gs .primaryGS{background:#ce2343;border-color:#e63853}#gs .dangerGS{color:#ff8fa0}
+#gs button:disabled{opacity:.5;cursor:default}#gs .metricDisk,#gs .metric{flex:1;min-width:112px}#gs b{display:block;font:600 22px monospace;margin:7px 0}
+#gs progress{accent-color:#54d8bb;width:100%;height:8px;display:block}#gs output{display:block;color:#70e1c2;overflow-wrap:anywhere}
+#gs .note{color:#ffd498}#gs .note:not(:empty){margin:10px 0}#gs [hidden]{display:none}
+#gs .tabsGS{display:flex;border-bottom:1px solid var(--line);gap:24px;margin:12px 0 16px}
+#gs .tabsGS button{background:none;border:0;border-radius:0;padding:9px 2px;font-size:15px;color:var(--muted);border-bottom:3px solid transparent}
+#gs .tabsGS [aria-pressed=true]{border-color:#f22d51;color:white;font-weight:700}
+#gs #offersGS article,#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
+#gs #manageGS h2{font-size:16px}
+#gs #manageGS p{margin:6px 0 12px}
+#gs #manageGS .row{justify-content:flex-start}
+#gs #manageGS h2+small{margin-left:auto;color:#77dabd}
+#gs #logsGS{max-height:162px;overflow:auto}
+#gs #logsGS div{padding:7px 0;border-top:1px solid #292f3d;font-size:13px}
+#gs #logsGS small{margin-right:16px}
+#gs #envGS{margin-top:12px;gap:26px}
+#gs select{max-width:180px}#gs #envGS b{font-size:17px}
+#gs #offersGS article{display:flex;align-items:center;gap:18px}
+#gs #offersGS article div{flex:1;overflow-wrap:anywhere}
+#gs #offersGS h2{font-size:16px}
+#gs #offersGS p{margin:4px 0}
+#gs #offersGS small{color:#72d9c0}
+#gs #offersGS img{width:52px;height:48px}
+#gs #marketViewGS>.row{margin:12px 0}
+</style>
+<section id="gs">
+<header><div><h1>软件中心</h1></div><button type="button" id="refreshgs">刷新状态</button></header>
+<div class="tabsGS"><button type="button" id="homeGS" aria-pressed="true">我的插件</button><button type="button" id="marketGS" aria-pressed="false">在线市场</button><button type="button" id="toolsGS" aria-pressed="false">中心工具</button></div>
+<output class="note" id="msgGS" role="status"></output>
+<div id="homeViewGS"><nav><button type="button" id="allgs" aria-pressed="true">全部</button><button type="button" id="activegs">已启用</button><button type="button" id="offgs">已停用</button><input type="search" id="querygs" placeholder="搜索插件" aria-label="搜索插件"></nav>
+<div id="catalogGS"><div id="listGS"></div><div id="disksGS" class="row"></div></div>
+</div>
+<div id="marketViewGS" hidden>
+<p>从 GitHub Pages 获取 JSON 面板，仅安装到当前浏览器。可在「我的插件」中打开或卸载。</p>
+<div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
+<div id="offersGS"></div>
+</div>
+<div id="manageGS" hidden>
+<article><div class="row"><h2>环境检查</h2><small id="healthGS"></small></div><div id="envGS" class="row"></div></article>
+<article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>
+<p>仅在本浏览器保存 JSON 面板，每份最多 4 KiB。暂不支持安装 tar.gz 插件包。</p>
+<div class="row"><button type="button" class="primaryGS" id="loadGS">导入面板</button><button type="button" id="exampleGS">下载示例</button><select id="pickGS" aria-label="选择导出的面板"></select><button type="button" id="exportGS">导出面板</button></div></article>
+<article><div class="row"><h2>操作日志</h2><small>当前页面 · 最近 50 条</small></div><p></p><div id="logsGS"></div>
+<div class="row" style="margin-top:12px"><button type="button" id="downloadGS">下载日志</button><button type="button" id="clearGS">清空日志</button></div></article>
+</div>
+<small>软件中心 v0.6</small>
+<input type="file" hidden id="importgs" accept=".json">
+<dialog id="gsModal" aria-labelledby="gsTitle">
+<header><span id="gsIcon"></span><div><h2 id="gsTitle"></h2><small id="gsMeta"></small></div><button type="button" id="gsClose" aria-label="关闭" autofocus>×</button></header>
+<div class="row" id="gsBody"></div><div class="row" id="gsActions"></div>
+</dialog>
+</section>
+<script>
+/*SCRIPT*/
+</script>

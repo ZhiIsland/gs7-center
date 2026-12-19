@@ -1,0 +1,351 @@
+(function(){
+'use strict';
+const root=document.getElementById('gs'), $=id=>root.querySelector('#'+id);
+const key='GS7.Center.v1', titles={cpu:'CPU 负载',ram:'内存占用',free:'空闲内存'};
+const builtin=[
+ {id:'monitor',name:'资源监控',version:'1.0',metrics:['cpu','ram','free']},
+ {id:'storage',name:'存储空间',version:'1.0'},
+ {id:'accel',name:'硬件加速检查',version:'1.0'},
+ {id:'subnet',name:'IPv4 子网计算器',version:'1.0'},
+ {id:'tools',name:'网络诊断工具箱',version:'1.0'}
+];
+const example={id:'memory',name:'内存看板',version:'1.0',metrics:['ram','free']};
+function validate(p){
+ if(!p || !/^[a-z][a-z0-9-]{1,30}$/.test(p.id)||typeof p.id!=='string'||builtin.some(b=>b.id===p.id)||
+ typeof p.name!=='string'||!p.name.trim()||p.name.length>32||typeof p.version!=='string'||!/^\d{1,4}(\.\d{1,4}){1,2}$/.test(p.version)||
+ !Array.isArray(p.metrics)||!p.metrics.length||p.metrics.length>3||new Set(p.metrics).size!==p.metrics.length||
+ !p.metrics.every(m=>Object.keys(titles).includes(m))||Object.keys(p).some(k=>!Object.keys(example).includes(k))) throw Error('面板格式无效，请按示例检查 ID、名称、版本和指标。');
+ return p;
+}
+let state={plugins:[],off:[]},active=null,last=null,busy=false;
+try{
+ const data=JSON.parse(localStorage.getItem(key));
+ if(data && Array.isArray(data.off)&&data.plugins.length<=20) state={plugins:data.plugins.map(validate),off:data.off};
+}catch(e){$('msgGS').textContent='无法恢复浏览器中的插件列表。'}
+function save(next,msg){
+ try{localStorage.setItem(key,JSON.stringify(next));}
+ catch(e){$('msgGS').textContent='无法保存，请检查浏览器存储权限。';return;}
+ state=next;record(msg);$('msgGS').textContent=msg;render();
+}
+function add(el,tag,label,cls){
+ const n=document.createElement(tag);if(cls)n.className=cls;
+ if(label)n.textContent=label;el.appendChild(n);return n;
+}
+function button(el,label,fn){
+ const b=add(el,'button',label);b.type='button';b.onclick=fn;return b;
+}
+function subnet(el){
+ const line=add(el,'div','','row'),field=add(line,'input'),answer=add(el,'output');
+ field.value='192.0.2.1/24';field.setAttribute('aria-label','IPv4 地址及前缀长度');
+ function calc(){
+  const parts=field.value.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+  if(!parts||parts.slice(1,5).some(n=>+n>255)||+parts[5]>32){answer.textContent='请输入有效 IPv4/CIDR';return;}
+  const addr=parts.slice(1,5).reduce((a,n)=>a*256+Number(n),0),size=2**(32-Number(parts[5])),base=Math.floor(addr/size)*size;
+  const ip=n=>[24,16,8,0].map(i=>(n>>>i)&255).join('.');
+  answer.textContent='地址范围 '+ip(base)+' – '+ip(base+size-1)+' · 掩码 '+ip(2**32-size)+' · 共 '+size+' 个地址';
+ }
+ field.oninput=calc;calc();
+}
+let device=null,updating=false;
+async function refreshDevice(operation='status'){
+ if(updating)return;
+ updating=true;render();
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),6000);
+ try{
+  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body:operation});
+  const info=await result.json();
+  if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
+  device=info;
+  const [op,id]=operation.split(':');
+  record(id?builtin.find(p=>p.id===id).name+' · '+label(op==='on'):'已读取路由器状态');
+  $('msgGS').textContent=operation==='status'?'':'内置模块状态已保存到路由器';
+ }catch(e){
+  device=null;record('读取或保存路由器状态失败');
+  $('msgGS').textContent='未能确认路由器状态，请检查登录会话后刷新。';
+ }finally{
+  clearTimeout(timer);updating=false;render();
+ }
+}
+function drawDevice(p,panel){
+ if(p.id==='storage'){
+  const slot=add(panel,'div','','metricDisk'),v=device.jffs;
+  add(slot,'small','内置 JFFS 可用空间');
+  add(slot,'b',!v||v[0]<0?'无法读取':(v[0]/1024).toFixed(1)+' MiB');
+  if(v&&v[1]>0){const bar=add(slot,'progress');bar.max=v[1];bar.value=v[0]}
+  const ext=add(panel,'div','','metricDisk');
+  add(ext,'small','软件中心运行位置');
+  add(ext,'b','内置固件');
+  add(ext,'small','无需连接 U 盘');
+ }
+ if(p.id==='accel'){
+  for(const key of ['hnat','wed']){
+   const slot=add(panel,'div','','metricDisk');add(slot,'small',key.toUpperCase());
+   add(slot,'b',device[key]?'已加载':'未检测到');
+  }
+  add(panel,'p','模块已加载并不代表每条连接都能使用硬件加速。');
+ }
+}
+
+const modal=$('gsModal');
+const cards={monitor:'CPU 内存',storage:'内置 JFFS',accel:'HNAT WED',subnet:'IPv4 CIDR',tools:'路由表 流量 日志'};
+function icon(parent,p){
+ const img=add(parent,'img','','glyph');
+ img.src='/images/gs7-center/'+(!p?'import':builtin.includes(p)?p.id:'monitor')+'.png';
+ img.alt='';
+}
+let generation=0,interval;
+ /*CHART*/
+function status(p){
+ return builtin.includes(p)?(device?!!device.enabled[p.id]:null):!state.off.includes(p.id);
+}
+const label=on=>on===null?'待确认':on?'已启用':'已停用';
+function resetDialog(){
+ generation++;clearInterval(interval);samples.length=0;
+ $('gsBody').replaceChildren();$('gsActions').replaceChildren();$('gsIcon').replaceChildren();last=null;
+}
+$('gsClose').onclick=()=>modal.close();
+modal.onclose=()=>{if(!modal.open)resetDialog()};
+modal.onclick=e=>{
+ const r=modal.getBoundingClientRect();
+ if(e.target===modal&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))modal.close();
+};
+function showPlugin(p){
+ resetDialog();
+ const panel=$('gsBody'),buttons=$('gsActions'),custom=!builtin.includes(p),on=status(p);
+ $('gsTitle').textContent=p.name;
+ $('gsMeta').textContent=(custom?'浏览器面板':'路由器内置')+' · v'+p.version+' · '+label(on);
+ icon($('gsIcon'),p);
+ if(on){
+  if(!custom)drawDevice(p,panel);
+  if(p.id==='monitor'){
+   const legend=add(panel,'div','','legendGS');
+   add(legend,'span','CPU').style.borderColor='#29afff';
+   add(legend,'span','内存').style.borderColor='#42e4ba';
+   const canvas=add(panel,'canvas');canvas.id='gsPlot';canvas.setAttribute('aria-label','本次打开后的 CPU 和内存占用趋势');
+  }
+  if(p.metrics)for(const m of p.metrics){
+   const tile=add(panel,'div','','metric');tile.dataset.metric=m;add(tile,'small',titles[m]);add(tile,'b','采样中');
+   if(m!=='free')add(tile,'progress').max=100;
+  }
+  if(p.id==='subnet')subnet(panel);
+  if(p.id==='tools')for(const [name,url] of [['路由表','Main_RouteStatus_Content'],['网络连接','Main_Netstat_Content'],['无线日志','Main_WStatus_Content'],['实时流量','Main_TrafficMonitor_realtime']])add(panel,'a',name).href='/'+url+'.asp';
+ }else add(panel,'p',on===null?'暂时无法读取状态，请关闭窗口后刷新。':'此插件已停用，启用后即可使用。');
+ if(custom)button(buttons,'卸载面板',()=>{
+  if(!confirm('从当前浏览器移除此面板？'))return;
+  modal.close();save({plugins:state.plugins.filter(i=>i.id!==p.id),off:state.off.filter(i=>i!==p.id)},'已移除面板 · '+p.name);
+ }).className='dangerGS';
+ else add(buttons,'small',p.metrics&&on?'每 4 秒更新':'开关只影响本插件');
+ const toggle=button(buttons,on?'停用插件':'启用插件',()=>{
+  modal.close();
+  if(!custom)refreshDevice((on?'off:':'on:')+p.id);
+  else save({...state,off:on?[...state.off,p.id]:state.off.filter(i=>i!==p.id)},p.name+' · '+label(!on));
+ });
+ toggle.disabled=on===null||(!custom&&updating);
+ if(!on)toggle.className='primaryGS';
+ button(buttons,'关闭',()=>modal.close());
+ modal.showModal();
+ if(p.metrics&&on){poll();interval=setInterval(poll,4000)}
+}
+function showImport(){
+ resetDialog();
+ $('gsTitle').textContent='导入面板';$('gsMeta').textContent='JSON · 最大 4 KiB';
+ add($('gsBody'),'p','可组合 CPU 负载、内存占用与空闲内存。面板仅保存在当前浏览器，不会安装后台程序。');
+ button($('gsActions'),'下载示例',downloadExample);
+ button($('gsActions'),'选择文件',()=>$('importgs').click()).className='primaryGS';
+ modal.showModal();
+}
+function render(){
+ renderTools();renderOffers();
+ const list=$('listGS'),query=$('querygs').value.toLowerCase().trim(),items=[...builtin,...state.plugins];
+ list.replaceChildren();
+ for(const [id,tag,filter] of [['allgs','全部',null],['activegs','已启用',true],['offgs','已停用',false]]){
+  $(id).setAttribute('aria-pressed',String(active===filter));
+  $(id).textContent=tag+'  '+items.filter(p=>filter===null||status(p)===filter).length;
+  $(id).onclick=()=>{active=filter;render()};
+ }
+ for(const p of items){
+  const on=status(p),custom=!builtin.includes(p),desc=custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
+  if((active!==null&&active!==on)||!(p.name+' '+p.id+' '+desc).toLowerCase().includes(query))continue;
+  const box=button(list,'',()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
+  box.setAttribute('aria-haspopup','dialog');box.disabled=updating&&!custom;
+  icon(box,p);
+  const indicator=add(box,'span','',on?'flag onGS':'flag');
+  indicator.title=label(on);
+  box.setAttribute('aria-label',p.name+'，'+label(on));
+  add(box,'span',p.name,'titleGS');add(box,'small',on?'v'+p.version:label(on));
+  add(box,'span','打开','launch');
+ }
+ if(active===null&&!query){
+  const tile=button(list,'',showImport);tile.className='tileGS importGS';tile.setAttribute('aria-haspopup','dialog');
+  icon(tile,null);add(tile,'span','导入面板','titleGS');add(tile,'small','JSON');
+ }
+ $('disksGS').replaceChildren();
+ if(device&&device.enabled.storage)drawDevice({id:'storage'},$('disksGS'));
+ if(!list.children.length)add(list,'p','没有匹配的插件');
+}
+function poll(){
+ if(!modal.open||busy||document.hidden||!root.querySelector('.metric'))return;
+ const stamp=generation;busy=true;
+ const script=document.createElement('script');
+ const done=ok=>{
+  script.remove();busy=false;if(!modal.open)return;if(stamp!==generation){poll();return;}
+  const m=window.memInfo,c=window.cpuInfo;
+  const values={cpu:null,ram:null,free:null};
+  if(ok&&m&&Number(m.total)>0&&c){
+   let total=0,usage=0;
+   for(const id of Object.keys(c))if(last&&last[id]){
+    total+=c[id].total-last[id].total;usage+=c[id].usage-last[id].usage;
+   }
+   last=c;
+   if(total>0&&usage>=0&&usage<=total)values.cpu=Math.round(100*usage/total);
+   values.ram=Math.round(100*m.used/m.total);values.free=Math.round(m.free/1024);
+  }else last=null;
+  plot(values);
+  root.querySelectorAll('.metric').forEach(t=>{
+   const k=t.dataset.metric,v=values[k],bar=t.querySelector('progress');
+   t.querySelector('b').textContent=Number.isFinite(v)?v+(k==='free'?' MiB':'%'):(ok&&m?'采样中':'不可用');
+   if(bar)bar.value=v||0;
+  });
+ };
+ window.cpuInfo=null;window.memInfo=null;
+ script.onload=()=>done(true);script.onerror=()=>done(false);
+ script.src='/cpu_ram_status.asp?_='+Date.now();document.head.appendChild(script);
+}
+const logs=[];
+function record(message){
+ logs.unshift([new Date().toLocaleTimeString('zh-CN',{hour12:false}),message]);
+ if(logs.length>50)logs.pop();
+ renderLogs();
+}
+function renderLogs(){
+ const el=$('logsGS');el.replaceChildren();
+ for(const [time,msg] of logs){
+  const line=add(el,'div');add(line,'small',time);add(line,'span',msg);
+ }
+ if(!logs.length)add(el,'p','暂无记录');
+ $('clearGS').disabled=$('downloadGS').disabled=!logs.length;
+}
+function download(name,content,type){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));
+ a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function downloadExample(){download('memory.json',JSON.stringify(example,null,2),'application/json')}
+function renderTools(){
+ $('healthGS').textContent=updating?'检查中':device?'管理接口已连接':'管理接口不可用';
+ const env=$('envGS');env.replaceChildren();
+ if(device){
+  if(device.enabled.storage)drawDevice({id:'storage'},env);
+  const box=add(env,'div','','metricDisk');
+  add(box,'small','已启用的内置插件');
+  add(box,'b',builtin.filter(status).length+' / '+builtin.length);
+ }else add(env,'p',updating?'正在读取设备状态…':'请检查登录会话并刷新状态。');
+ $('countGS').textContent=state.plugins.length+' / 20 个面板';
+ const sel=$('pickGS'),old=sel.value;sel.replaceChildren();
+ for(const p of state.plugins)add(sel,'option',p.name).value=p.id;
+ if(state.plugins.some(p=>p.id===old))sel.value=old;
+ sel.hidden=$('exportGS').hidden=!state.plugins.length;
+ renderLogs();
+}
+const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
+let offers=null;
+async function readCatalog(response){
+ if(!response.ok||!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw Error();
+ const reader=response.body.getReader(),data=new Uint8Array(65536);
+ let bytes=0;
+ while(true){
+  const {done,value}=await reader.read();
+  if(done)break;
+  if(bytes+value.length>data.length){reader.cancel();throw Error()}
+  data.set(value,bytes);bytes+=value.length;
+ }
+ const doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,bytes)));
+ if(doc.schema!==1||Object.keys(doc).length!==2||!Array.isArray(doc.plugins)||doc.plugins.length>100)throw Error();
+ const ids=new Set();
+ return doc.plugins.map(({description,...panel})=>{
+  validate(panel);
+  if(ids.has(panel.id)||typeof description!=='string'||!description.trim()||description.length>160)throw Error();
+  ids.add(panel.id);
+  return {description,panel};
+ });
+}
+function newer(next,current){
+ const a=next.split('.').map(Number),b=current.split('.').map(Number);
+ for(let i=0;i<3;i++){
+  const diff=(a[i]||0)-(b[i]||0);
+  if(diff)return diff>0;
+ }
+ return false;
+}
+function renderOffers(){
+ const list=$('offersGS'),query=$('findGS').value.trim().toLowerCase();
+ list.replaceChildren();
+ if(!offers)return;
+ for(const {panel:p,description} of offers){
+  if(![p.name,p.id,description,...p.metrics].join(' ').toLowerCase().includes(query))continue;
+  const old=state.plugins.find(x=>x.id===p.id),canUpdate=old&&newer(p.version,old.version);
+  const card=add(list,'article');
+  icon(card,p);
+  const info=add(card,'div');
+  add(info,'h2',p.name+' · v'+p.version);
+  add(info,'p',description);
+  add(info,'small',p.metrics.map(m=>titles[m]).join(' · ')+(old?'  /  本地 v'+old.version:''));
+  const action=button(card,!old?'安装':canUpdate?'更新':'已安装',()=>{
+   if(old&&!confirm('将替换本地面板「'+old.name+'」v'+old.version+'，保留启用状态。继续更新？'))return;
+   if(!old&&state.plugins.length>=20){$('msgGS').textContent='最多安装 20 个浏览器面板，请先卸载不用的面板。';return}
+   const plugins=old?state.plugins.map(x=>x===old?p:x):[...state.plugins,p];
+   active=null;$('querygs').value='';
+   save({...state,plugins},(old?'已更新':'已安装')+'浏览器面板 · '+p.name);
+  });
+  action.disabled=!!old&&!canUpdate;
+  if(!action.disabled)action.className='primaryGS';
+ }
+ if(!list.children.length)add(list,'p',query?'没有匹配的面板':'暂无面板');
+}
+async function refreshMarket(){
+ const retry=$('retryGS'),message=$('marketStatusGS');
+ if(retry.disabled)return;
+ retry.disabled=true;message.textContent='正在读取市场…';
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),7000);
+ try{
+  const response=await fetch(marketURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:abort.signal});
+  offers=await readCatalog(response);
+  message.textContent=offers.length+' 个浏览器面板';
+ }catch(e){
+  offers=null;
+  message.textContent='市场暂不可用，仍可在中心工具离线导入';
+ }finally{
+  clearTimeout(timer);retry.disabled=false;renderOffers();
+ }
+}
+function switchView(view){
+ for(const [id,content] of [['homeGS','homeViewGS'],['marketGS','marketViewGS'],['toolsGS','manageGS']]){
+  $(id).setAttribute('aria-pressed',String(id===view));
+  $(content).hidden=id!==view;
+ }
+ if(view==='marketGS'&&!offers)refreshMarket();
+}
+for(const id of ['toolsGS','homeGS','marketGS'])$(id).onclick=()=>switchView(id);
+$('retryGS').onclick=refreshMarket;
+$('findGS').oninput=renderOffers;
+$('loadGS').onclick=()=>$('importgs').click();
+$('exampleGS').onclick=downloadExample;
+$('exportGS').onclick=()=>{
+ const p=state.plugins.find(p=>p.id===$('pickGS').value);
+ if(p){download(p.id+'.json',JSON.stringify(p,null,2),'application/json');record('已导出面板 · '+p.name)}
+};
+$('downloadGS').onclick=()=>download('gs7-center.log',logs.map(row=>row.join(' ')).join('\n'),'text/plain');
+$('clearGS').onclick=()=>{logs.length=0;renderLogs()};
+$('importgs').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;e.target.value='';modal.close();
+ try{
+  if(file.size>4096)throw Error('文件超过 4 KiB');
+  const p=validate(JSON.parse(await file.text()));
+  if(state.plugins.some(x=>x.id===p.id))throw Error('ID 已存在，请先卸载同名面板');
+  if(state.plugins.length>=20)throw Error('最多导入 20 个面板');
+  active=null;$('querygs').value='';save({...state,plugins:[...state.plugins,p]},'已导入 '+p.name);
+ }catch(err){record('面板导入失败');$('msgGS').textContent=err instanceof SyntaxError?'JSON 格式错误':err.message;}
+};
+$('querygs').oninput=render;
+$('refreshgs').onclick=()=>refreshDevice();
+render();refreshDevice();
+})();
