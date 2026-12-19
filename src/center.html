@@ -45,9 +45,19 @@
 #gs #manageGS p{margin:6px 0 12px}
 #gs #manageGS .row{justify-content:flex-start}
 #gs #manageGS h2+small{margin-left:auto;color:#77dabd}
+#gs #devicePluginGS dl{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;margin:12px 0;padding:12px 0;border-block:1px solid var(--line)}
+#gs #devicePluginGS dt{font-size:12px;color:var(--muted)}
+#gs #devicePluginGS dd{margin:0;font-size:14px}
+#gs #devicePluginGS .locationGS{grid-column:1/-1}
+#gs #devicePluginGS .locationGS dd{font:13px/1.6 monospace;overflow-wrap:anywhere}
+#gs #devicePluginGS:not([data-state="installed"]) #pluginStateGS{color:var(--muted)}
+#gs #devicePluginGS[data-state="invalid"] #pluginStateGS,#gs #devicePluginGS[data-state="invalid"] #pluginCheckGS{color:#ffb76f}
 #gs #logsGS{max-height:162px;overflow:auto}
 #gs #logsGS div{padding:7px 0;border-top:1px solid #292f3d;font-size:13px}
 #gs #logsGS small{margin-right:16px}
+#gs #spaceGS output{display:block;margin:10px 0;color:#66e4bf}
+#gs #spaceGS output.note{color:#ffd498}
+#gs #spaceGS .row{margin-top:12px}
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
 #gs #marketViewGS article{display:flex;align-items:center;gap:18px}
@@ -82,6 +92,7 @@
  #gs #marketViewGS article{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:start;gap:10px}
  #gs #marketViewGS img{width:40px;height:40px}
  #gs #marketViewGS article button{grid-column:1/-1}
+ #gs #devicePluginGS button{flex:auto}
  #gs #envGS{gap:12px}
  #gs #envGS .metricDisk:last-child{flex-basis:100%}
  #gs #marketStatusGS{flex:1}
@@ -121,9 +132,25 @@
 </div>
 <div id="manageGS" hidden>
 <article><div class="row"><h2>环境检查</h2><small id="healthGS"></small></div><div id="envGS" class="row"></div></article>
-<article><div class="row"><h2>离线安装设备插件</h2><button type="button" id="chooseGS">选择 .sh 文件</button></div>
-<p>仅接受与固件内置校验内容完全一致的内存诊断 v1.0 包，最多 4 KiB。</p>
+<article id="devicePluginGS">
+<div class="row"><h2>设备插件管理</h2><small id="pluginStateGS" role="status"></small></div>
+<dl>
+<div><dt>插件</dt><dd>内存诊断</dd></div>
+<div><dt>已安装版本</dt><dd id="pluginVersionGS"></dd></div>
+<div><dt>运行方式</dt><dd>按需运行</dd></div>
+<div><dt>文件校验</dt><dd id="pluginCheckGS"></dd></div>
+<div class="locationGS"><dt>设备安装路径</dt><dd>/jffs/.gs7-center/memcheck.sh</dd></div>
+</dl>
+<p id="pluginHintGS"></p>
+<div class="row">
+<button type="button" id="onlineRepairGS" class="primaryGS" hidden>在线修复</button>
+<button type="button" id="chooseGS" disabled>离线安装 .sh</button>
+<button type="button" class="primaryGS" id="runGS" hidden>运行诊断</button>
+<button type="button" class="dangerGS" id="removeGS" hidden>卸载插件</button>
+<button type="button" id="verifyGS">刷新校验</button>
+</div>
 <input type="file" id="packageGS" hidden accept=".sh"></article>
+<article id="spaceGS"></article>
 <article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>
 <p>仅在本浏览器保存 JSON 面板，每份最多 4 KiB。暂不支持安装 tar.gz 插件包。</p>
 <div class="row"><button type="button" class="primaryGS" id="loadGS">导入面板</button><button type="button" id="exampleGS">下载示例</button><select id="pickGS" aria-label="选择导出的面板"></select><button type="button" id="exportGS">导出面板</button></div></article>

@@ -38,7 +38,13 @@ echo "$result"
 echo "$result" |grep -Eq "\"memory\":\\[[1-9][0-9]*,[0-9]+,[0-9]+,[0-9]+\\]"
 printf X >>config/memcheck.sh
 /out/test-api-arm64 run:memcheck |grep -q "\"ok\":false"
+repair="$(printf "repair:memcheck\n"; cat /packages/memcheck.sh; printf .)"
+/out/test-api-arm64 "${repair%.}X" |grep -q "\"ok\":false"
+/out/test-api-arm64 status |grep -q "\"memcheck\":\"invalid\""
+/out/test-api-arm64 "${repair%.}" |grep -q "\"memcheck\":\"installed\""
+cmp /packages/memcheck.sh config/memcheck.sh
+/out/test-api-arm64 run:memcheck |grep -q "\"memory\":"
 /out/test-api-arm64 remove:memcheck |grep -q "\"memcheck\":\"absent\""
 test ! -e config/memcheck.sh
-echo "ARM64 PASS install, persistence, real memory snapshot, corruption rejection, remove"
+echo "ARM64 PASS install, persistence, real memory snapshot, corruption rejection, repair, rerun, remove"
 '

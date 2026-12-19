@@ -22,7 +22,8 @@ def main():
     parser.add_argument('--shell', action='store_true', help='include ASUS template test (baseline volume)')
     args = parser.parse_args()
     tasks = {name: [sys.executable, '-B', f'tests/{name}.py']
-             for name in ('runner', 'package_lock', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
+             for name in ('runner', 'package_lock', 'package_repair', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
+    tasks['space'] = ['node', 'tests/space.cjs']
     tasks['responsive'] = ['node', 'tests/responsive.cjs']
     if args.native:
         tasks['arm64'] = ['bash', 'tests/arm.sh', '--native']

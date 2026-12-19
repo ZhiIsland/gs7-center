@@ -78,7 +78,7 @@ async function refreshDevice(operation='status',file){
  updating=true;render();
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
  try{
-  const body=op==='install'?operation+'\n'+await packageText(file,abort.signal):operation;
+  const body=(op==='install'||op==='repair')?operation+'\n'+await packageText(file,abort.signal):operation;
   const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body});
   const info=await result.json();
   if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
@@ -87,7 +87,7 @@ async function refreshDevice(operation='status',file){
   device=info;
   if(plugin){
    if(op==='install'){active=null;$('querygs').value=''}
-   const msg={install:'内存诊断已安装到路由器',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
+   const msg={install:'内存诊断已安装到路由器',repair:'内存诊断已修复，尚未运行',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
    record(msg);$('msgGS').textContent=msg;
   }else{
    record(id?builtin.find(p=>p.id===id).name+' · '+label(op==='on'):'已读取路由器状态');
@@ -96,11 +96,14 @@ async function refreshDevice(operation='status',file){
   return info;
  }catch(e){
   if(!plugin)device=null;
-  const msg=plugin?(op==='install'?'安装失败，请检查网络、插件包或刷新设备状态。':'内存诊断操作失败，请刷新设备状态。'):'未能确认路由器状态，请检查登录会话后刷新。';
+  const msg=op==='repair'?'修复失败，请刷新校验并检查插件包。':plugin?(op==='install'?'安装失败，请检查网络、插件包或刷新设备状态。':'内存诊断操作失败，请刷新设备状态。'):'未能确认路由器状态，请检查登录会话后刷新。';
   record(msg);$('msgGS').textContent=msg;
  }finally{
   clearTimeout(timer);updating=false;render();
  }
+}
+function confirmRemoval(){
+ return confirm(device.memcheck==='invalid'?'从路由器移除校验异常的内存诊断文件？移除后需重新安装。':'从路由器卸载内存诊断？');
 }
 function showMemory(){
  resetDialog();
@@ -110,7 +113,7 @@ function showMemory(){
  $('gsMeta').textContent=valid?'设备插件 · v1.0 · 按需运行':'设备插件 · 校验异常';
  icon($('gsIcon'),memcheck);
  const remove=button(buttons,'卸载插件',async()=>{
-  if(!confirm('从路由器卸载内存诊断？'))return;
+  if(!confirmRemoval())return;
   remove.disabled=run.disabled=true;
   const result=await refreshDevice('remove:memcheck');
   if(stamp!==generation||!modal.open)return;
@@ -136,13 +139,30 @@ function showMemory(){
  button(buttons,'关闭',()=>modal.close());
  modal.showModal();
  if(valid)run.click();
- else add(panel,'p','插件文件未通过校验，无法运行。请先卸载。');
+ else add(panel,'p','插件文件未通过校验，无法运行。请到「中心工具」修复或移除异常文件。');
 }
 $('installGS').onclick=()=>device.memcheck==='absent'?refreshDevice('install:memcheck'):showMemory();
+$('verifyGS').onclick=()=>refreshDevice();
+$('runGS').onclick=()=>{
+ if(!updating&&device&&device.memcheck==='installed')showMemory();
+};
+$('removeGS').onclick=()=>{
+ if(!updating&&device&&['installed','invalid'].includes(device.memcheck)&&confirmRemoval())refreshDevice('remove:memcheck');
+};
+function repairMemory(file){
+ if(updating||!device||device.memcheck!=='invalid')return;
+ const source=file?'选择的本地文件':'GitHub Pages 上的原始包';
+ if(confirm('使用'+source+'修复路由器上的内存诊断 v'+memcheck.version+'？设备校验通过后将替换异常文件，不会自动运行。')){
+  refreshDevice('repair:memcheck',file);
+ }
+}
+$('onlineRepairGS').onclick=()=>repairMemory();
 $('chooseGS').onclick=()=>$('packageGS').click();
 $('packageGS').onchange=e=>{
  const file=e.target.files[0];e.target.value='';
- if(file&&device&&device.memcheck==='absent')refreshDevice('install:memcheck',file);
+ if(!file||!device||updating)return;
+ if(device.memcheck==='absent')refreshDevice('install:memcheck',file);
+ else if(device.memcheck==='invalid')repairMemory(file);
 };
 function drawDevice(p,panel){
  if(p.id==='storage'){
@@ -255,7 +275,6 @@ function render(){
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
  $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':'安装到设备';
  $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
- $('chooseGS').disabled=updating||mode!=='absent';
  $('refreshgs').disabled=updating;
  list.replaceChildren();
  for(const [id,tag,filter] of [['allgs','全部',null],['activegs','已启用',true],['offgs','已停用',false]]){
@@ -342,7 +361,33 @@ function download(name,content,type){
  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 function downloadExample(){download('memory.json',JSON.stringify(example,null,2),'application/json')}
+function renderDevicePlugin(){
+ const mode=device&&device.memcheck;
+ const installed=mode==='installed',invalid=mode==='invalid',absent=mode==='absent';
+ $('devicePluginGS').dataset.state=mode||'unknown';
+ $('pluginStateGS').textContent=installed?'已安装':invalid?'文件异常':absent?'未安装':'状态未知';
+ $('pluginVersionGS').textContent=installed?'v'+memcheck.version:invalid?'无法确认':'—';
+ $('pluginCheckGS').textContent=installed?'SHA-256 通过':invalid?'未通过':absent?'无文件':'未确认';
+ $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
+  invalid?'文件或权限异常，已禁止运行。请在线修复或选择原始 .sh 文件修复，失败时可刷新校验。':
+  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 原始文件，最多 4 KiB。':
+  '请检查登录状态并刷新校验。';
+ $('onlineRepairGS').hidden=!invalid;
+ $('onlineRepairGS').disabled=updating||!invalid;
+ $('chooseGS').hidden=!absent&&!invalid;
+ $('chooseGS').disabled=updating||(!absent&&!invalid);
+ $('chooseGS').textContent=invalid?'本地修复 .sh':'离线安装 .sh';
+ $('runGS').hidden=!installed;
+ $('runGS').disabled=updating||!installed;
+ $('removeGS').hidden=!installed&&!invalid;
+ $('removeGS').textContent=invalid?'移除异常文件':'卸载插件';
+ $('removeGS').disabled=updating||(!installed&&!invalid);
+ $('verifyGS').disabled=updating;
+}
+/*SPACE*/
 function renderTools(){
+ drawSpaceBudget($('spaceGS'),device&&device.enabled.storage?device.jffs:null);
+ renderDevicePlugin();
  $('healthGS').textContent=updating?'检查中':device?'管理接口已连接':'管理接口不可用';
  const env=$('envGS');env.replaceChildren();
  if(device){

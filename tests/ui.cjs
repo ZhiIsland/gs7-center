@@ -28,7 +28,7 @@ const session='gs7-center-shell-'+process.pid;
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
   const requests=[],packages=[];
   const payload=fs.readFileSync('docs/plugins/memcheck.sh','utf8');
-  let memcheck='absent',runs=0,installs=0;
+  let memcheck='absent',runs=0,installs=0,repairs=0;
   await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
   const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
   await ctx.route('**/*',route=>{
@@ -53,6 +53,11 @@ const session='gs7-center-shell-'+process.pid;
     if(op==='install'){
      installs++;
      if(req.postData()!=='install:memcheck\n'+payload)return route.fulfill({json:{ok:false}});
+     memcheck='installed';
+    }
+    if(op==='repair'){
+     repairs++;
+     if(memcheck!=='invalid'||req.postData()!=='repair:memcheck\n'+payload)return route.fulfill({json:{ok:false}});
      memcheck='installed';
     }
     if(op==='run'&&id==='memcheck'&&memcheck==='installed'){
@@ -139,21 +144,6 @@ const session='gs7-center-shell-'+process.pid;
   page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载插件")');
   await page.waitForSelector('#gsModal',{state:'hidden'});assert.equal(memcheck,'absent');
   await click('#toolsGS');
-  const localPackage=body=>loc('#packageGS').setInputFiles({name:'memcheck.sh',mimeType:'text/plain',buffer:Buffer.from(body)});
-  await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
-  await localPackage(payload+'x');await page.waitForSelector('#chooseGS:not([disabled])');
-  assert.equal(installs,2);assert.equal(memcheck,'absent');
-  assert.match(await loc('#healthGS').innerText(),/已连接/);
-  await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
-  assert.equal(packages.length,1);assert.equal(memcheck,'installed');
-  await click('#marketGS');
-  const panel=catalog.plugins[0];
-  await loc('#findGS').fill(panel.id);
-  const offer='#offersGS article button';
-  await click(offer);
-  assert.equal(await loc(offer).innerText(),'已安装');
-  const localPanels=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('GS7.Center.v1')));
-  const original=(await localPanels()).plugins[0];
   const confirmAction=async(selector,accept)=>{
    let message;
    page.once('dialog',async dialog=>{
@@ -164,6 +154,56 @@ const session='gs7-center-shell-'+process.pid;
    assert.ok(message,'expected a confirmation dialog');
    return message;
   };
+  assert.equal(await loc('#pluginStateGS').innerText(),'未安装');
+  assert.equal(await loc('#pluginCheckGS').innerText(),'无文件');
+  assert.ok(await loc('#runGS').isHidden());
+  const localPackage=body=>loc('#packageGS').setInputFiles({name:'memcheck.sh',mimeType:'text/plain',buffer:Buffer.from(body)});
+  await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
+  await localPackage(payload+'x');await page.waitForSelector('#chooseGS:not([disabled])');
+  assert.equal(installs,2);assert.equal(memcheck,'absent');
+  assert.match(await loc('#healthGS').innerText(),/已连接/);
+  await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
+  assert.equal(packages.length,1);assert.equal(memcheck,'installed');
+  assert.equal(await loc('#pluginVersionGS').innerText(),'v1.0');
+  assert.match(await loc('#devicePluginGS').innerText(),/SHA-256 通过/);
+  assert.ok((await loc('#devicePluginGS').innerText()).includes('/jffs/.gs7-center/memcheck.sh'));
+  await shot('device-installed');
+  await click('#runGS');await page.waitForSelector('#gsBody:has-text("未启用交换空间")');
+  assert.equal(runs,3);await click('#gsClose');
+  await confirmAction('#removeGS',false);assert.equal(memcheck,'installed');
+  const damage=async()=>{
+   memcheck='invalid';await click('#verifyGS');
+   await page.waitForSelector('#pluginStateGS:text("文件异常")');
+   assert.equal(await loc('#pluginVersionGS').innerText(),'无法确认');
+   assert.equal(await loc('#pluginCheckGS').innerText(),'未通过');
+   assert.ok(await loc('#runGS').isHidden());
+   assert.ok(await loc('#runGS').isDisabled());
+  };
+  await damage();await shot('device-invalid');
+  assert.match(await confirmAction('#onlineRepairGS',false),/GitHub Pages/);
+  assert.equal(packages.length,1);assert.equal(repairs,0);
+  page.once('dialog',d=>d.dismiss());await localPackage(payload);assert.equal(repairs,0);
+  page.once('dialog',d=>d.accept());await localPackage(payload+'x');
+  await page.waitForSelector('#msgGS:text("修复失败")');
+  assert.equal(memcheck,'invalid');assert.equal(repairs,1);
+  page.once('dialog',d=>d.accept());await localPackage(payload);
+  await page.waitForSelector('#pluginStateGS:text("已安装")');
+  assert.equal(repairs,2);assert.equal(packages.length,1);
+  await damage();await confirmAction('#onlineRepairGS',true);
+  await page.waitForSelector('#pluginStateGS:text("已安装")');
+  assert.equal(repairs,3);assert.equal(packages.length,2);
+  assert.equal(runs,3);assert.equal(installs,3);
+  await damage();assert.match(await confirmAction('#removeGS',true),/校验异常/);
+  await page.waitForSelector('#pluginStateGS:text("未安装")');
+  assert.ok(await loc('#chooseGS').isEnabled());
+  await click('#marketGS');
+  const panel=catalog.plugins[0];
+  await loc('#findGS').fill(panel.id);
+  const offer='#offersGS article button';
+  await click(offer);
+  assert.equal(await loc(offer).innerText(),'已安装');
+  const localPanels=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('GS7.Center.v1')));
+  const original=(await localPanels()).plugins[0];
   await click('#homeGS');await open(panel.id);
   await click('#gsActions button:text("停用插件")');
   await click('#marketGS');
@@ -233,12 +273,14 @@ const session='gs7-center-shell-'+process.pid;
    await open('monitor');await page.waitForSelector('#gsModal[open]');
    assert.ok(await fits());await click('#gsClose');
    await click('#toolsGS');assert.ok(await fits());
+   await damage();assert.ok(await fits());await shot('shell-repair-'+width);
+   memcheck='absent';
    await click('#gsMobile button:text("退出登录")');
    assert.ok(await page.evaluate(()=>window.logoutRequested));
   }
   await page.setViewportSize({width:1120,height:870});
   assert.ok(await loc('#mainMenu').isVisible());
   assert.equal(await loc('#gsMobile').isVisible(),false);
-  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, mobile stock shell and desktop resize');
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, local/online repair and integrity, mobile stock shell and desktop resize');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1});

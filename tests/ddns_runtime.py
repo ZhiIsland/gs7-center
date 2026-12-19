@@ -66,13 +66,13 @@ echo "PASS ddns-go v6.18.2 -noweb: no TCP listener in 10 IPv4/IPv6 samples; $res
 """
 
 
-def run(binary):
+def run(binary, probe=PROBE):
     cid = subprocess.check_output([
         'docker', 'create', '-i', '--pull=never', '--platform=linux/arm64',
         '--network=none', '--read-only', '--cap-drop=ALL', '--user=65534:65534',
         '--security-opt=no-new-privileges', '--memory=96m', '--pids-limit=32',
         '--tmpfs=/run:exec,nosuid,nodev,size=20m,mode=0700,uid=65534,gid=65534',
-        IMAGE, 'sh', '-ec', PROBE, 'probe', BINARY_SHA,
+        IMAGE, 'sh', '-ec', probe, 'probe', BINARY_SHA,
     ], text=True, timeout=15).strip()
     try:
         subprocess.run(['docker', 'start', '-ai', cid], input=binary, timeout=20, check=True)

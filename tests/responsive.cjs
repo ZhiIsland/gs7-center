@@ -11,7 +11,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<style>body{margin:0;background:#090a14}main{margin:auto;max-width:760px}</style><main>' +
   read('src/center.html').toString().replace('/*SCRIPT*/', () =>
-    read('src/center.js').toString().replace('/*CHART*/', () => read('src/plot.js').toString())) +
+    read('src/center.js').toString().replace('/*SPACE*/', () => read('src/space.js').toString()).replace('/*CHART*/', () => read('src/plot.js').toString())) +
   '</main></html>';
 
 (async () => {
@@ -93,6 +93,12 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await page.waitForSelector('#offersGS article');
       await check('market',true);
       await click('#toolsGS');
+      const sizes=page.locator('#spaceGS input');
+      await sizes.first().fill('12');
+      await sizes.last().fill('5');
+      assert.match(await page.locator('#spaceGS output').textContent(),/预计放得下/);
+      await sizes.first().fill('26');
+      assert.match(await page.locator('#spaceGS output').textContent(),/空间不足/);
       await check('tools-panel',true);
       await click('#homeGS');
     }

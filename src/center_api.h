@@ -59,7 +59,9 @@ static void gs_reply(FILE *stream,const char *op){
  unsigned i;
  const char *state;
  unsigned long memory[4]={0};
- int special=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||!strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
+ int special=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||
+             !strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1)||
+             !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
  if(gs_update(special?"status":op,bits)||gs_package(op,&state,memory)){fputs("{\"ok\":false}",stream);return;}
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
