@@ -1,0 +1,40 @@
+:root { color-scheme:dark; font:16px/1.65 system-ui,sans-serif; color:#f3f4fb; background:#090b13 }
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; background:radial-gradient(ellipse 56% 44% at 91% 0%,#53102780,transparent) }
+.wrap { width:min(1080px,91%); margin:auto }
+header { border-bottom:1px solid #ffffff16; background:#0b0b1580 }
+header .wrap,.bar,.top { display:flex; align-items:center; justify-content:space-between; gap:14px }
+header .wrap { padding:20px 0 }
+strong,a,label { display:inline-flex; align-items:center; gap:10px }
+strong { letter-spacing:1px }
+a { color:#e3e6f2; text-decoration:none; font-size:14px }
+a:hover { color:#ff869e }
+:focus-visible { outline:2px solid #83c6ff; outline-offset:4px }
+h1,h2,h3,p { margin:0 }
+h1 { font-size:clamp(34px,5vw,48px); letter-spacing:.04em }
+h2 { font-size:18px }
+h3 { font-size:21px; margin:18px 0 6px }
+p,ol,footer { color:#b1b9cd }
+.intro { padding:48px 0 36px }
+.bar { flex-wrap:wrap; margin-bottom:18px }
+#count,small { font:14px monospace; color:#aab2c7 }
+#count { margin-left:6px }
+svg { display:block }
+main svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+label { position:relative; color:#9ea9bf }
+label svg { position:absolute; left:12px; pointer-events:none }
+input { border-radius:8px; border:1px solid #33384b; background:#10121e; padding:10px 12px 10px 40px; font:14px system-ui; width:100% }
+input::placeholder { color:#9ea9bf }
+#cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr)); gap:18px }
+article { display:flex; flex-direction:column; border:1px solid #2c3145; background:linear-gradient(135deg,#181d2d,#111421); border-radius:14px; padding:24px }
+.top svg { width:50px; height:50px; padding:9px; border-radius:13px; color:#ff6e8d; background:#ff365e19 }
+article:nth-child(2) .top svg { color:#68cfff; background:#26adff19 }
+article:nth-child(3) .top svg { color:#56e1bf; background:#43ddb819 }
+article p { font-size:15px; flex:1; margin-bottom:26px }
+article a { justify-content:center; font-weight:600; border-radius:7px; color:white; background:#b70b35; padding:9px }
+article a:hover { color:white; background:#da1643 }
+#guide { margin-top:42px; border-top:1px solid #2c3145; padding-top:26px }
+ol { padding-left:24px; font-size:15px; line-height:2 }
+li::marker { color:#ff6e8d; font-weight:bold }
+footer { font-size:13px; padding:16px 0 38px }
+@media (max-width:560px) { label { width:100% } .intro { padding:26px 0 } }

@@ -1,0 +1,9 @@
+{
+  "id": "ram-balance",
+  "name": "内存余量",
+  "version": "1.0",
+  "metrics": [
+    "ram",
+    "free"
+  ]
+}

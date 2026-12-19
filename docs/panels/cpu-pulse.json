@@ -1,0 +1,8 @@
+{
+  "id": "cpu-pulse",
+  "name": "CPU 负载",
+  "version": "1.0",
+  "metrics": [
+    "cpu"
+  ]
+}

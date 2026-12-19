@@ -1,0 +1,9 @@
+{
+  "id": "system-pair",
+  "name": "双指标速览",
+  "version": "1.0",
+  "metrics": [
+    "cpu",
+    "ram"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "id": "cpu-pulse",
+      "name": "CPU 负载",
+      "version": "1.0",
+      "metrics": ["cpu"],
+      "description": "只看处理器使用率，方便对比开启服务前后的负载。"
+    },
+    {
+      "id": "ram-balance",
+      "name": "内存余量",
+      "version": "1.0",
+      "metrics": ["ram", "free"],
+      "description": "同时查看内存占用百分比和空闲容量，判断还有多少空间。"
+    },
+    {
+      "id": "system-pair",
+      "name": "双指标速览",
+      "version": "1.0",
+      "metrics": ["cpu", "ram"],
+      "description": "并排查看 CPU 和内存使用率，快速判断哪项资源更紧张。"
+    }
+  ]
+}
