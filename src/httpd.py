@@ -21,7 +21,7 @@ anchor='if (match(handler->pattern, url) || customized_match(handler->pattern, u
 amend('httpd.c',anchor,anchor+'''
             if (!strcmp(handler->pattern,"gs7_center.cgi")) {
                 if (strcmp(file,"gs7_center.cgi") || fromapp || !referer || !center_header ||
-                    strcasecmp(method,"POST") || cl<1 || cl>=32 || mime_exception ||
+                    strcasecmp(method,"POST") || cl<1 || cl>=4114 || mime_exception ||
                     !handler->auth || !x_Setting) {
                     send_error(403,"Forbidden",NULL,"Center request rejected.");
                     return;

@@ -17,6 +17,9 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     assert.equal(await page.locator('#cards article').count(),catalog.plugins.length);
     fs.mkdirSync('out',{recursive:true});
     await page.screenshot({path:'out/pages.png',fullPage:true});
+    const [pkg] = await Promise.all([page.waitForEvent('download'),page.click('#device a')]);
+    const expected = fs.readFileSync('docs/plugins/memcheck.sh');
+    assert.deepEqual(fs.readFileSync(await pkg.path()),expected);
     for(const {description,...panel} of catalog.plugins){
       await page.fill('#search',panel.id);
       const [download] = await Promise.all([page.waitForEvent('download'),page.click('#cards a')]);
@@ -27,6 +30,11 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth<=innerWidth));
     await page.route('http://gs7.invalid/',r=>r.fulfill({contentType:'text/html',body:'<title>Test</title>'}));
     await page.goto('http://gs7.invalid/');
+    const script = await page.evaluate(async url=>{
+      const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'});
+      return Array.from(new Uint8Array(await r.arrayBuffer()));
+    },base+'plugins/memcheck.sh');
+    assert.deepEqual(Buffer.from(script),expected);
     const live = await page.evaluate(async url=>{
       const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'});
       if(!r.ok||!r.headers.get('content-type').startsWith('application/json'))throw Error('Catalog unavailable');

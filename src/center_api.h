@@ -11,6 +11,7 @@
 #ifndef GS_HOME
 #define GS_HOME "/jffs/.gs7-center"
 #endif
+#include "package.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -56,10 +57,14 @@ done:
 static void gs_reply(FILE *stream,const char *op){
  char bits[GS_COUNT+1];
  unsigned i;
- if(gs_update(op,bits)){fputs("{\"ok\":false}",stream);return;}
+ const char *state;
+ unsigned long memory[4]={0};
+ int special=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||!strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
+ if(gs_update(special?"status":op,bits)||gs_package(op,&state,memory)){fputs("{\"ok\":false}",stream);return;}
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
- fputs("}",stream);
+ fprintf(stream,"},\"memcheck\":\"%s\"",state);
+ if(!strcmp(op,"run:memcheck"))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  if(bits[3]=='1'){
   struct statvfs space;
   long long avail=-1,total=-1;
@@ -72,7 +77,7 @@ static void gs_reply(FILE *stream,const char *op){
  if(bits[4]=='1')fprintf(stream,",\"hnat\":%d,\"wed\":%d",access("/sys/module/mtkhnat",F_OK)==0,access("/sys/module/mtk_wed",F_OK)==0);
  fputs("}",stream);
 }
-static char gs_op[32];
+static char gs_op[4114];
 static void gs_input(char *path,FILE *stream,int len,char *boundary){
  memset(gs_op,0,sizeof(gs_op));
  if(len<1||len>=(int)sizeof(gs_op))return;

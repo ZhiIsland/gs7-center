@@ -7,7 +7,7 @@ data = json.loads(catalog)
 assert set(data)=={'schema','plugins'} and data['schema']==1
 items = data['plugins']
 assert isinstance(items,list) and 0 < len(items) <= 100
-ids = {'monitor','subnet','storage','accel','tools'}
+ids = {'monitor','subnet','storage','accel','tools','memcheck'}
 files = set()
 for item in items:
     assert set(item)=={'id','name','version','description','metrics'}

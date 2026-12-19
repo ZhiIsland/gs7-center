@@ -40,7 +40,7 @@
 #gs .tabsGS{display:flex;border-bottom:1px solid var(--line);gap:24px;margin:12px 0 16px}
 #gs .tabsGS button{background:none;border:0;border-radius:0;padding:9px 2px;font-size:15px;color:var(--muted);border-bottom:3px solid transparent}
 #gs .tabsGS [aria-pressed=true]{border-color:#f22d51;color:white;font-weight:700}
-#gs #offersGS article,#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
+#gs #marketViewGS article,#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
 #gs #manageGS h2{font-size:16px}
 #gs #manageGS p{margin:6px 0 12px}
 #gs #manageGS .row{justify-content:flex-start}
@@ -50,13 +50,16 @@
 #gs #logsGS small{margin-right:16px}
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
-#gs #offersGS article{display:flex;align-items:center;gap:18px}
-#gs #offersGS article div{flex:1;overflow-wrap:anywhere}
-#gs #offersGS h2{font-size:16px}
-#gs #offersGS p{margin:4px 0}
-#gs #offersGS small{color:#72d9c0}
-#gs #offersGS img{width:52px;height:48px}
+#gs #marketViewGS article{display:flex;align-items:center;gap:18px}
+#gs #marketViewGS article div{flex:1;overflow-wrap:anywhere}
+#gs #marketViewGS h2{font-size:16px}
+#gs #marketViewGS p{margin:4px 0}
+#gs #marketViewGS small{color:#72d9c0}
+#gs #marketViewGS img{width:52px;height:48px}
 #gs #marketViewGS>.row{margin:12px 0}
+#gs #marketViewGS>h2{margin:10px 0;font-size:16px}
+#gs .sectionGS{grid-column:1/-1;color:#aab6c8;border-top:1px solid var(--line);padding-top:10px}
+#gs #gsBody .memoryGS{width:46%}
 </style>
 <section id="gs">
 <header><div><h1>软件中心</h1></div><button type="button" id="refreshgs">刷新状态</button></header>
@@ -66,19 +69,27 @@
 <div id="catalogGS"><div id="listGS"></div><div id="disksGS" class="row"></div></div>
 </div>
 <div id="marketViewGS" hidden>
-<p>从 GitHub Pages 获取 JSON 面板，仅安装到当前浏览器。可在「我的插件」中打开或卸载。</p>
+<h2>设备插件</h2>
+<article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2>内存诊断 · v1.0</h2>
+<p>安装到路由器 JFFS，按需读取内存和交换空间。无需 U 盘，不创建交换文件。</p>
+<small id="memStateGS"></small></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
+<h2>浏览器面板</h2>
+<p>来自 GitHub Pages 的 JSON 面板，仅保存在当前浏览器。</p>
 <div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
 <div id="offersGS"></div>
 </div>
 <div id="manageGS" hidden>
 <article><div class="row"><h2>环境检查</h2><small id="healthGS"></small></div><div id="envGS" class="row"></div></article>
+<article><div class="row"><h2>离线安装设备插件</h2><button type="button" id="chooseGS">选择 .sh 文件</button></div>
+<p>仅接受与固件内置校验内容完全一致的内存诊断 v1.0 包，最多 4 KiB。</p>
+<input type="file" id="packageGS" hidden accept=".sh"></article>
 <article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>
 <p>仅在本浏览器保存 JSON 面板，每份最多 4 KiB。暂不支持安装 tar.gz 插件包。</p>
 <div class="row"><button type="button" class="primaryGS" id="loadGS">导入面板</button><button type="button" id="exampleGS">下载示例</button><select id="pickGS" aria-label="选择导出的面板"></select><button type="button" id="exportGS">导出面板</button></div></article>
 <article><div class="row"><h2>操作日志</h2><small>当前页面 · 最近 50 条</small></div><p></p><div id="logsGS"></div>
 <div class="row" style="margin-top:12px"><button type="button" id="downloadGS">下载日志</button><button type="button" id="clearGS">清空日志</button></div></article>
 </div>
-<small>软件中心 v0.6</small>
+<small>软件中心 0.1.0-dev</small>
 <input type="file" hidden id="importgs" accept=".json">
 <dialog id="gsModal" aria-labelledby="gsTitle">
 <header><span id="gsIcon"></span><div><h2 id="gsTitle"></h2><small id="gsMeta"></small></div><button type="button" id="gsClose" aria-label="关闭" autofocus>×</button></header>

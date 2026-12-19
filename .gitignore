@@ -25,3 +25,6 @@
 !/docs/panels/
 !/docs/panels/*.json
 !/COMPATIBILITY.md
+
+!/docs/plugins/
+!/docs/plugins/memcheck.sh

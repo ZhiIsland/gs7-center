@@ -37,5 +37,5 @@ unsquashfs -no-progress -processors 4 -d /tmp/old router/aarch64-musl/target.ima
 python3 /src/compare.py
 '
 cp "$stage/GS7_Center.asp" "$stage/menuTree.js" "$stage/index_style.css" out/
-cp "$stage/center.trx" out/GS7-58624-Center-v0.6-OFFLINE-ONLY.trx
-(cd out && shasum -a 256 GS7-58624-Center-v0.6-OFFLINE-ONLY.trx >SHA256SUMS)
+cp "$stage/center.trx" out/GS7-58624-Center-0.1.0-dev-OFFLINE-ONLY.trx
+(cd out && shasum -a 256 GS7-58624-Center-0.1.0-dev-OFFLINE-ONLY.trx >SHA256SUMS)

@@ -1,8 +1,8 @@
-import tempfile,json,subprocess,pathlib
+import sys,tempfile,json,subprocess,pathlib
 def execute(op):
  return json.loads(subprocess.check_output(['./api',op],cwd=root))
 with tempfile.TemporaryDirectory() as root:
- subprocess.run(['cc','-Wall','-Werror','tests/api.c','-o',root+'/api'],check=True)
+ subprocess.run(['cc','-Wall','-Werror','tests/api.c','-o',root+'/api']+([] if sys.platform=='darwin' else ['-lcrypto']),check=True)
  path=pathlib.Path(root)/'config'/'state'
  r=execute('status')
  assert r['ok'] and sum(r['enabled'].values())==5 and not path.exists()
@@ -15,6 +15,21 @@ with tempfile.TemporaryDirectory() as root:
   assert not execute(bad)['ok']
  r=execute('on:storage')
  assert 'usb' not in r and 'jffs' in r
+ pkg=path.parent/'memcheck.sh'
+ install='install:memcheck\n'+pathlib.Path('docs/plugins/memcheck.sh').read_text()
+ assert not execute('run:memcheck')['ok']
+ assert not execute(install.replace('awk','bad'))['ok'] and not pkg.exists()
+ assert execute(install)['memcheck']=='installed' and pkg.stat().st_mode&0o777==0o600
+ assert execute('status')['memcheck']=='installed'
+ stamp=pkg.stat().st_mtime_ns
+ assert execute(install)['ok'] and stamp==pkg.stat().st_mtime_ns
+ pkg.write_bytes(b'X'+pkg.read_bytes()[1:])
+ assert execute('status')['memcheck']=='invalid'
+ assert not execute('run:memcheck')['ok']
+ assert execute('remove:memcheck')['memcheck']=='absent' and not pkg.exists()
+ pkg.symlink_to('state')
+ assert not execute(install)['ok'] and not execute('run:memcheck')['ok']
+ assert execute('remove:memcheck')['ok'] and path.exists()
  path.write_text('bad')
  assert not execute('status')['ok']
  path.unlink()

@@ -1,6 +1,6 @@
 const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict');
 const read=n=>fs.readFileSync('out/'+n,'utf8');
-const session='gs7-center-v06-58624-1238';
+const session='gs7-center-0.1.0-dev-58624-1238';
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
  let ctx;
@@ -13,11 +13,17 @@ const session='gs7-center-v06-58624-1238';
   let i=0,usage=0;
   const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
-  const requests=[];
+  const requests=[],packages=[];
+  const payload=fs.readFileSync('docs/plugins/memcheck.sh','utf8');
+  let memcheck='absent',runs=0,installs=0;
   await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
   const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
   await ctx.route('**/*',route=>{
    const url=new URL(route.request().url()),name=url.pathname.slice(1);
+   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh'){
+    packages.push(route.request());
+    return route.fulfill({body:payload,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
    if(url.href===marketURL){
     requests.push(route.request());
     if(!catalog)return route.abort();
@@ -30,7 +36,18 @@ const session='gs7-center-v06-58624-1238';
     if(req.method()!=='POST'||req.headers()['x-gs7-center']!=='1')return route.abort();
     const [op,id]=req.postData().split(':');
     if(op==='off'||op==='on')enabled[id]=Number(op==='on');
-    return route.fulfill({json:{ok:true,enabled,jffs:[26588,40252],hnat:1,wed:1}});
+    let memory;
+    if(op==='install'){
+     installs++;
+     if(req.postData()!=='install:memcheck\n'+payload)return route.fulfill({json:{ok:false}});
+     memcheck='installed';
+    }
+    if(op==='run'&&id==='memcheck'&&memcheck==='installed'){
+     runs++;
+     memory=[2097152,1572864,0,0];
+    }
+    if(op==='remove'&&id==='memcheck')memcheck='absent';
+    return route.fulfill({json:{ok:true,enabled,memcheck,memory,jffs:[26588,40252],hnat:1,wed:1}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
    if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync('out/'+name)});
@@ -93,7 +110,30 @@ const session='gs7-center-v06-58624-1238';
   const headers=await requests[0].allHeaders();
   assert.ok(!headers.cookie&&!headers.referer&&!headers.authorization);
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
+  assert.equal(packages.length,0);
   await shot('market');
+  await click('#installGS');await page.waitForSelector('#memStateGS:text("已安装")');
+  const packageHeaders=await packages[0].allHeaders();
+  assert.ok(!packageHeaders.cookie&&!packageHeaders.referer&&!packageHeaders.authorization);
+  assert.equal(memcheck,'installed');assert.equal(runs,0);
+  await click('#homeGS');await open('memcheck');await page.waitForSelector('#gsBody:has-text("未启用交换空间")');
+  assert.equal(runs,1);assert.match(await loc('#gsBody').innerText(),/1536.0 MiB/);
+  await shot('memcheck');await click('#gsActions button:text("刷新诊断")');
+  await page.waitForSelector('#gsActions button:not([disabled]):text("刷新诊断")');
+  assert.equal(runs,2);
+  page.once('dialog',d=>d.dismiss());await click('#gsActions button:text("卸载插件")');
+  assert.equal(memcheck,'installed');
+  page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载插件")');
+  await page.waitForSelector('#gsModal',{state:'hidden'});assert.equal(memcheck,'absent');
+  await click('#toolsGS');
+  const localPackage=body=>loc('#packageGS').setInputFiles({name:'memcheck.sh',mimeType:'text/plain',buffer:Buffer.from(body)});
+  await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
+  await localPackage(payload+'x');await page.waitForSelector('#chooseGS:not([disabled])');
+  assert.equal(installs,2);assert.equal(memcheck,'absent');
+  assert.match(await loc('#healthGS').innerText(),/已连接/);
+  await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
+  assert.equal(packages.length,1);assert.equal(memcheck,'installed');
+  await click('#marketGS');
   const panel=catalog.plugins[0];
   await loc('#findGS').fill(panel.id);
   const offer='#offersGS article button';
@@ -111,6 +151,6 @@ const session='gs7-center-v06-58624-1238';
   await click('#homeGS');await open(panel.id);
   assert.match(await loc('#gsMeta').innerText(),/9999\.99/);
   await click('#gsClose');
-  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update, invalid and offline catalogs');
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update, invalid and offline catalogs, device plugin install/run/refresh/remove/offline');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1});

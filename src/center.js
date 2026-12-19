@@ -11,7 +11,7 @@ const builtin=[
 ];
 const example={id:'memory',name:'内存看板',version:'1.0',metrics:['ram','free']};
 function validate(p){
- if(!p || !/^[a-z][a-z0-9-]{1,30}$/.test(p.id)||typeof p.id!=='string'||builtin.some(b=>b.id===p.id)||
+ if(!p || !/^[a-z][a-z0-9-]{1,30}$/.test(p.id)||typeof p.id!=='string'||p.id==='memcheck'||builtin.some(b=>b.id===p.id)||
  typeof p.name!=='string'||!p.name.trim()||p.name.length>32||typeof p.version!=='string'||!/^\d{1,4}(\.\d{1,4}){1,2}$/.test(p.version)||
  !Array.isArray(p.metrics)||!p.metrics.length||p.metrics.length>3||new Set(p.metrics).size!==p.metrics.length||
  !p.metrics.every(m=>Object.keys(titles).includes(m))||Object.keys(p).some(k=>!Object.keys(example).includes(k))) throw Error('面板格式无效，请按示例检查 ID、名称、版本和指标。');
@@ -47,25 +47,93 @@ function subnet(el){
  field.oninput=calc;calc();
 }
 let device=null,updating=false;
-async function refreshDevice(operation='status'){
+const memcheck={id:'memcheck',name:'内存诊断',version:'1.0'};
+const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh';
+async function packageText(file,signal){
+ let bytes;
+ if(file){
+  if(!/\.sh$/i.test(file.name)||file.size>4096)throw Error();
+  bytes=new Uint8Array(await file.arrayBuffer());
+ }else{
+  const response=await fetch(packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
+  if(!response.ok)throw Error();
+  bytes=await readBytes(response,4096);
+ }
+ if(!bytes.length||bytes.some(x=>x>127||x===0))throw Error();
+ return String.fromCharCode(...bytes);
+}
+async function refreshDevice(operation='status',file){
  if(updating)return;
+ const [op,id]=operation.split(':'),plugin=id==='memcheck';
  updating=true;render();
- const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),6000);
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
  try{
-  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body:operation});
+  const body=op==='install'?operation+'\n'+await packageText(file,abort.signal):operation;
+  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body});
   const info=await result.json();
   if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
+  if(plugin&&info.memcheck!==(op==='remove'?'absent':'installed'))throw Error();
+  if(op==='run'&&(!Array.isArray(info.memory)||info.memory.length!==4||!info.memory.every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error();
   device=info;
-  const [op,id]=operation.split(':');
-  record(id?builtin.find(p=>p.id===id).name+' · '+label(op==='on'):'已读取路由器状态');
-  $('msgGS').textContent=operation==='status'?'':'内置模块状态已保存到路由器';
+  if(plugin){
+   if(op==='install'){active=null;$('querygs').value=''}
+   const msg={install:'内存诊断已安装到路由器',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
+   record(msg);$('msgGS').textContent=msg;
+  }else{
+   record(id?builtin.find(p=>p.id===id).name+' · '+label(op==='on'):'已读取路由器状态');
+   $('msgGS').textContent=operation==='status'?'':'内置模块状态已保存到路由器';
+  }
+  return info;
  }catch(e){
-  device=null;record('读取或保存路由器状态失败');
-  $('msgGS').textContent='未能确认路由器状态，请检查登录会话后刷新。';
+  if(!plugin)device=null;
+  const msg=plugin?(op==='install'?'安装失败，请检查网络、插件包或刷新设备状态。':'内存诊断操作失败，请刷新设备状态。'):'未能确认路由器状态，请检查登录会话后刷新。';
+  record(msg);$('msgGS').textContent=msg;
  }finally{
   clearTimeout(timer);updating=false;render();
  }
 }
+function showMemory(){
+ resetDialog();
+ const panel=$('gsBody'),buttons=$('gsActions'),stamp=generation;
+ const valid=device.memcheck==='installed';
+ $('gsTitle').textContent=memcheck.name;
+ $('gsMeta').textContent=valid?'设备插件 · v1.0 · 按需运行':'设备插件 · 校验异常';
+ icon($('gsIcon'),memcheck);
+ const remove=button(buttons,'卸载插件',async()=>{
+  if(!confirm('从路由器卸载内存诊断？'))return;
+  remove.disabled=run.disabled=true;
+  const result=await refreshDevice('remove:memcheck');
+  if(stamp!==generation||!modal.open)return;
+  if(result)modal.close();
+  else{remove.disabled=false;run.disabled=!valid;panel.replaceChildren();add(panel,'p','卸载失败，请刷新设备状态。')}
+ });
+ remove.className='dangerGS';
+ const run=button(buttons,'刷新诊断',async()=>{
+  remove.disabled=run.disabled=true;
+  panel.replaceChildren();add(panel,'p','读取中…');
+  const result=await refreshDevice('run:memcheck');
+  if(stamp!==generation||!modal.open)return;
+  remove.disabled=run.disabled=false;
+  panel.replaceChildren();
+  if(!result){add(panel,'p','诊断失败，请刷新设备状态。');return}
+  ['物理内存','可用内存','交换空间','空闲交换空间'].forEach((label,i)=>{
+   const item=add(panel,'div','','memoryGS');add(item,'small',label);
+   add(item,'b',(result.memory[i]/1024).toFixed(1)+' MiB');
+  });
+  add(panel,'p',result.memory[2]?'当前已启用交换空间。':'当前未启用交换空间。');
+ });
+ run.className='primaryGS';run.disabled=!valid;
+ button(buttons,'关闭',()=>modal.close());
+ modal.showModal();
+ if(valid)run.click();
+ else add(panel,'p','插件文件未通过校验，无法运行。请先卸载。');
+}
+$('installGS').onclick=()=>device.memcheck==='absent'?refreshDevice('install:memcheck'):showMemory();
+$('chooseGS').onclick=()=>$('packageGS').click();
+$('packageGS').onchange=e=>{
+ const file=e.target.files[0];e.target.value='';
+ if(file&&device&&device.memcheck==='absent')refreshDevice('install:memcheck',file);
+};
 function drawDevice(p,panel){
  if(p.id==='storage'){
   const slot=add(panel,'div','','metricDisk'),v=device.jffs;
@@ -96,6 +164,7 @@ function icon(parent,p){
 let generation=0,interval;
  /*CHART*/
 function status(p){
+ if(p===memcheck)return device.memcheck==='installed';
  return builtin.includes(p)?(device?!!device.enabled[p.id]:null):!state.off.includes(p.id);
 }
 const label=on=>on===null?'待确认':on?'已启用':'已停用';
@@ -156,20 +225,36 @@ function showImport(){
 }
 function render(){
  renderTools();renderOffers();
- const list=$('listGS'),query=$('querygs').value.toLowerCase().trim(),items=[...builtin,...state.plugins];
+ const list=$('listGS'),query=$('querygs').value.toLowerCase().trim(),items=[...builtin];
+ const mode=device&&device.memcheck;
+ if(mode==='installed'||mode==='invalid')items.push(memcheck);
+ items.push(...state.plugins);
+ $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
+ $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':'安装到设备';
+ $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
+ $('chooseGS').disabled=updating||mode!=='absent';
+ $('refreshgs').disabled=updating;
  list.replaceChildren();
  for(const [id,tag,filter] of [['allgs','全部',null],['activegs','已启用',true],['offgs','已停用',false]]){
   $(id).setAttribute('aria-pressed',String(active===filter));
   $(id).textContent=tag+'  '+items.filter(p=>filter===null||status(p)===filter).length;
   $(id).onclick=()=>{active=filter;render()};
  }
+ let panelHeading=false;
  for(const p of items){
-  const on=status(p),custom=!builtin.includes(p),desc=custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
+  const on=status(p),custom=state.plugins.includes(p),desc=p===memcheck?'Swap 交换空间':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
   if((active!==null&&active!==on)||!(p.name+' '+p.id+' '+desc).toLowerCase().includes(query))continue;
-  const box=button(list,'',()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
+  if(custom&&!panelHeading){add(list,'div','浏览器面板','sectionGS');panelHeading=true}
+  const box=button(list,'',p===memcheck?showMemory:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
   box.setAttribute('aria-haspopup','dialog');box.disabled=updating&&!custom;
   icon(box,p);
   const indicator=add(box,'span','',on?'flag onGS':'flag');
+  if(p===memcheck){
+   box.dataset.device='memcheck';
+   indicator.title=on?'已安装':'校验异常';
+   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v1.0':'校验异常');
+   add(box,'span',on?'运行':'查看','launch');continue;
+  }
   indicator.title=label(on);
   box.setAttribute('aria-label',p.name+'，'+label(on));
   add(box,'span',p.name,'titleGS');add(box,'small',on?'v'+p.version:label(on));
@@ -250,15 +335,7 @@ const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
 let offers=null;
 async function readCatalog(response){
  if(!response.ok||!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw Error();
- const reader=response.body.getReader(),data=new Uint8Array(65536);
- let bytes=0;
- while(true){
-  const {done,value}=await reader.read();
-  if(done)break;
-  if(bytes+value.length>data.length){reader.cancel();throw Error()}
-  data.set(value,bytes);bytes+=value.length;
- }
- const doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,bytes)));
+ const doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBytes(response,65536)));
  if(doc.schema!==1||Object.keys(doc).length!==2||!Array.isArray(doc.plugins)||doc.plugins.length>100)throw Error();
  const ids=new Set();
  return doc.plugins.map(({description,...panel})=>{
@@ -267,6 +344,17 @@ async function readCatalog(response){
   ids.add(panel.id);
   return {description,panel};
  });
+}
+async function readBytes(response,limit){
+ const reader=response.body.getReader(),data=new Uint8Array(limit);
+ let bytes=0;
+ while(true){
+  const {done,value}=await reader.read();
+  if(done)break;
+  if(bytes+value.length>data.length){reader.cancel();throw Error()}
+  data.set(value,bytes);bytes+=value.length;
+ }
+ return data.subarray(0,bytes);
 }
 function newer(next,current){
  const a=next.split('.').map(Number),b=current.split('.').map(Number);

@@ -12,13 +12,30 @@
   <header>
     <div class="wrap">
       <strong><svg width="26" height="23" viewBox="0 0 26 23" aria-hidden="true"><path fill="#ff365e" d="M9 0h7L7 23H0zm11 0h6l-9 23h-6z"/></svg>GS7 软件中心</strong>
-      <a href="#guide">导入指南 ↓</a>
+      <a href="#guide">使用指南 ↓</a>
     </div>
   </header>
   <main class="wrap">
     <section class="intro">
       <h1>插件市场</h1>
-      <p>为 GS7 软件中心添加监控面板。配置仅保存在当前浏览器，无需 U 盘。</p>
+      <p>在 GS7 上安装设备插件，或为当前浏览器添加监控面板。两种方式均无需 U 盘。</p>
+    </section>
+    <section id="device">
+      <h2>设备插件</h2>
+      <article>
+        <div class="top">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6h26v20H3z M7 16h4l3-6 4 12 3-6h4"/></svg>
+        </div>
+        <div>
+          <h3>内存诊断 <small>v1.0</small></h3>
+          <p>读取内存总量、可用内存和交换空间用量。只读检查，不会启用交换空间。</p>
+          <span>GS7 软件中心 0.1.0-dev · 离线安装 · 634 字节</span>
+        </div>
+        <a href="plugins/memcheck.sh" download="memcheck.sh">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          下载 memcheck.sh
+        </a>
+      </article>
     </section>
     <div class="bar">
       <h2>浏览器面板 <span id="count" aria-live="polite"></span></h2>
@@ -30,14 +47,19 @@
     <p id="notice" role="status">正在加载目录…</p>
     <div id="cards"></div>
     <section id="guide">
-      <h2>如何导入面板</h2>
+      <h2>如何离线安装设备插件</h2>
+      <ol>
+        <li>下载并保留原始 <code>memcheck.sh</code> 文件，无需在电脑上执行。</li>
+        <li>在 GS7 软件中心 0.1.0-dev 中，通过设备插件的离线安装入口选择该文件。</li>
+      </ol>
+      <h2>如何导入浏览器面板</h2>
       <ol>
         <li>下载所选面板的 JSON 文件。</li>
         <li>在路由器后台打开「软件中心」→「中心工具」→「导入面板」，选择下载的文件。</li>
         <li>返回「我的插件」，点击面板查看实时数据。</li>
       </ol>
     </section>
-    <footer>此站点仅提供 JSON 配置，不运行安装脚本，也不会连接你的路由器。</footer>
+    <footer>JSON 面板仅保存在当前浏览器。设备插件在路由器上运行。本站不会连接你的路由器。</footer>
   </main>
   <template id="card">
     <article>
