@@ -21,6 +21,12 @@ with tempfile.TemporaryDirectory() as root:
  assert not execute(install.replace('awk','bad'))['ok'] and not pkg.exists()
  assert execute(install)['memcheck']=='installed' and pkg.stat().st_mode&0o777==0o600
  assert execute('status')['memcheck']=='installed'
+ if sys.platform.startswith('linux'):
+  snap=execute('run:memcheck')
+  assert snap['ok'] and snap['memcheck']=='installed'
+  total,available,swap,free=snap['memory']
+  assert total>0 and 0<=available<=total and 0<=free<=swap
+  print('PASS Linux diagnostic execution and memory bounds')
  stamp=pkg.stat().st_mtime_ns
  assert execute(install)['ok'] and stamp==pkg.stat().st_mtime_ns
  pkg.write_bytes(b'X'+pkg.read_bytes()[1:])

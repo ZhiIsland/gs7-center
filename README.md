@@ -1,5 +1,7 @@
 # GS7 软件中心 0.1.0-dev
 
+[工程手册](handbook/README.md) · [P0–P10 路线图](handbook/planning/roadmap.md) · [改版固件源码](https://github.com/ZhiIsland/gs7-firmware) · [持续集成](https://github.com/ZhiIsland/gs7-center/actions/workflows/ci.yml)
+
 [打开插件市场](https://zhiisland.github.io/gs7-center/) · [JSON 目录](docs/catalog.json) · [Koolshare 兼容性与存储方案](COMPATIBILITY.md)
 
 面向华硕 GS7 标准版 3.0.0.6.102_58624 的社区实验项目。软件中心作为原厂管理后台的一级菜单，使用现有 httpd 登录和端口。本仓库提供集成代码和静态站点。未验证实机启动、签名、升级接受性和恢复，不提供刷机包。
@@ -36,6 +38,8 @@ python3 tests/api.py
 本地预览可运行 `python3 -m http.server 8080 --directory docs --bind 127.0.0.1`。部署后使用已安装 Playwright 与 Chrome 的环境运行 `node tests/pages.cjs`，检查线上搜索、下载、移动端宽度和跨域响应。
 
 ## 离线集成
+
+完整固件统一从 [gs7-firmware](https://github.com/ZhiIsland/gs7-firmware) 构建。下文为中心仓早期回归入口。
 
 src/ 保存页面、图标、接口与原厂补丁。build.sh 依赖自行准备的 GS7 GPL 构建产物、Docker 卷 gs7-58624-validation 和工具镜像 gs7-58624:deps、gs7-58624:audit。卷内工作目录为 /work/src/asuswrt/release/src-mtk-7988_7990。仓库不包含厂商源码、预编译对象、编译环境和固件。仅克隆仓库无法完成整机打包。
 

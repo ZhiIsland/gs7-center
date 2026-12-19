@@ -1,0 +1,26 @@
+name: Center checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check source and handbook
+        run: |
+          for f in src/*.js docs/*.js tests/*.cjs; do node --check "$f"; done
+          for f in *.sh src/*.sh tests/*.sh; do bash -n "$f"; done
+          sh -n docs/plugins/memcheck.sh
+          python3 tests/handbook.py
+      - name: Validate catalog, storage and native interface
+        run: |
+          python3 tests/catalog.py
+          python3 tests/storage.py
+          python3 tests/api.py

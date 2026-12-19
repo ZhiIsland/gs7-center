@@ -28,3 +28,11 @@
 
 !/docs/plugins/
 !/docs/plugins/memcheck.sh
+!/AGENTS.md
+!/CONTEXT.md
+!/handbook/
+!/handbook/**/
+!/handbook/**/*.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/ci.yml
