@@ -16,6 +16,12 @@
 
 CI 不包含刷机和完整固件编译。每次改动应分别列出通过、失败和未运行的检查。
 
+## 修改页面时如何跳过整机编译
+
+只改插件页面和弹窗时，先用 `node tests/responsive.cjs` 直接测试源码。如果需要同时检查原厂菜单、导航和状态栏，已有本地基线卷的开发者可运行 `bash tests/run.sh --source`。脚本只读挂载基线卷，在临时目录重新注入当前页面，截图和日志保存在 `out/source-ui/`，不替换已有镜像和打包页面。两种测试都需要 Playwright 与 Chrome，设备响应由测试模拟。
+
+涉及原生接口或镜像内容时，仍需离线打包，再用不带参数的 `bash tests/run.sh` 验证打包时导出的页面。只有验证全量复现或更新基线时才需要从原始源码重新编译整机。
+
 ## 维护市场与早期构建入口
 
 GitHub Pages 发布 main 分支的 /docs，无需自建服务。若使用自己的仓库，请同步修改 src/center.js 与测试中的站点地址。新增面板时，在 docs/catalog.json 添加 id、name、version、metrics、description，在 docs/panels/ 保存同名 JSON，去掉 description。更新请递增版本。提交前运行以下检查。Linux 本机测试需要 OpenSSL 开发库，macOS 使用系统 CommonCrypto。

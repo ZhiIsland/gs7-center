@@ -1,5 +1,6 @@
 const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict');
-const read=n=>fs.readFileSync('out/'+n,'utf8');
+const [input='out',report='out']=process.argv.slice(2);
+const read=n=>fs.readFileSync(input+'/'+n,'utf8');
 const session='gs7-center-shell-'+process.pid;
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -62,7 +63,7 @@ const session='gs7-center-shell-'+process.pid;
     return route.fulfill({json:{ok:true,enabled,memcheck,memory,jffs:[26588,40252],hnat:1,wed:1}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
-   if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync('out/'+name)});
+   if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync(input+'/'+name)});
    if(name.endsWith('.css'))return route.fulfill({contentType:'text/css',body:['form_style.css','index_style.css'].includes(name)?read(name):''});
    if(name==='cpu_ram_status.asp'){
     i++;usage+=Math.round(22+6*Math.sin(i*.45)+4*Math.cos(i*1.7)+(i%17===0?17:0));
@@ -78,7 +79,7 @@ const session='gs7-center-shell-'+process.pid;
   await page.waitForSelector('#disksGS b');
   assert.equal(await loc('.tileGS[data-id]').count(),5);
   await page.waitForFunction(()=>[...document.querySelectorAll('.tileGS img')].filter(x=>x.naturalWidth).length===6);
-  const shot=async name=>{await page.mouse.move(1,1);await page.screenshot({path:'out/'+name+'.png',fullPage:true})};
+  const shot=async name=>{await page.mouse.move(1,1);await page.screenshot({path:report+'/'+name+'.png',fullPage:true})};
   assert.match(await loc('#disksGS').innerText(),/无需连接 U 盘/);
   await shot('preview');assert.equal(i,0);
   await page.clock.install();
