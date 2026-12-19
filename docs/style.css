@@ -5,8 +5,8 @@ body { margin:0; min-height:100vh; background:radial-gradient(ellipse 56% 44% at
 header { border-bottom:1px solid #ffffff16; background:#0b0b1580 }
 header .wrap,.bar,.top { display:flex; align-items:center; justify-content:space-between; gap:14px }
 header .wrap { padding:20px 0 }
-strong,a,label { display:inline-flex; align-items:center; gap:10px }
-strong { letter-spacing:1px }
+a,label { display:inline-flex; align-items:center; gap:10px }
+.brand { font-size:20px; font-weight:750; letter-spacing:-.5px }
 a { color:#e3e6f2; text-decoration:none; font-size:14px }
 a:hover { color:#ff869e }
 :focus-visible { outline:2px solid #83c6ff; outline-offset:4px }

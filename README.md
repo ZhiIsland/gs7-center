@@ -1,38 +1,50 @@
-# GS7 软件中心
+<div align="center">
+  <img src="docs/logo.svg" alt="GS7 Center" width="104" height="104">
+  <h1>GS7 Center</h1>
+  <p><strong>华硕 GS7 软件中心 · 在路由器后台查看负载、诊断网络、管理插件</strong></p>
+  <p>
+    <a href="https://github.com/ZhiIsland/gs7-center/actions/workflows/ci.yml"><img alt="GitHub Actions" src="https://github.com/ZhiIsland/gs7-center/actions/workflows/ci.yml/badge.svg"></a>
+    <img alt="ASUSWRT 58624" src="https://img.shields.io/badge/ASUSWRT-58624-3864af?style=flat">
+    <img alt="ARM64" src="https://img.shields.io/badge/MTK-ARM64-7953bc?style=flat">
+    <img alt="开发预览" src="https://img.shields.io/badge/status-preview-e42a50?style=flat">
+  </p>
+  <p><a href="https://zhiisland.github.io/gs7-center/">插件市场</a> &nbsp; · &nbsp; <a href="handbook/guide.md">使用指南</a> &nbsp; · &nbsp; <a href="https://github.com/ZhiIsland/gs7-firmware">改版固件</a> &nbsp; · &nbsp; <a href="https://github.com/ZhiIsland/gs7-center/issues">问题反馈</a></p>
+</div>
 
-在华硕 GS7 路由器的管理后台查看资源占用、排查网络问题、安装小工具。软件中心沿用原有登录和管理端口，使用内置功能无需连接 U 盘。
+![软件中心首页和资源监控窗口，使用模拟设备数据](handbook/images/showcase.png)
 
-[浏览插件市场](https://zhiisland.github.io/gs7-center/) · [使用指南](handbook/guide.md) · [改版固件](https://github.com/ZhiIsland/gs7-firmware) · [反馈问题](https://github.com/ZhiIsland/gs7-center/issues)
+## 功能特性
 
-> **开发预览** · 面向华硕 GS7 标准版。软件中心需要随固件集成，原厂后台不能直接安装。现在可以在线浏览市场和下载示例，尚无经过实机验证的刷机包。
+- **原生入口**　从华硕后台打开软件中心，沿用现有账号和端口，无需单独登录。
+- **资源监控**　每 4 秒采集 CPU 和内存占用，展示最近 6 分钟的趋势，关闭窗口即停止采样。
+- **网络工具**　查看硬件加速模块、计算 IPv4 子网，一键进入路由表、无线日志和实时流量。
+- **插件管理**　支持在线安装和离线导入。无需 U 盘，断网时仍可使用已安装的本地工具。
 
-![我的插件页面，包含资源监控、存储空间、硬件加速检查、子网计算器和网络诊断工具箱](handbook/images/preview.png)
+## 快速开始
 
-*软件中心开发版界面，数据来自模拟环境。*
+**先看效果**　打开[插件市场](https://zhiisland.github.io/gs7-center/)，浏览可用工具和面板。上图使用模拟数据，市场网页不会访问你的路由器。
 
-## 能做什么
+**在集成版后台安装第一个插件**
 
-- **查看路由器负载**。打开资源监控，查看 CPU 和内存曲线。关闭窗口后停止采样。
-- **检查存储和网络**。查看内置 JFFS 剩余空间、检查硬件加速模块、计算 IPv4 子网，或直接打开原厂路由表和无线日志。
-- **安装和管理工具**。从市场安装内存诊断，也可在「中心工具」里离线导入。已安装的工具在市场断网时仍可使用。
+1. 在左侧菜单打开 **软件中心 → 在线市场**。
+2. 找到「内存诊断」，点击 **安装到设备**。
+3. 回到 **我的插件**，打开「内存诊断」查看可用内存和交换空间。
 
-## 选设备插件还是浏览器面板？
+> 目前面向华硕 GS7 标准版开发。原厂固件没有软件中心入口，尚未发布可刷写的集成固件。
 
-| 想做的事 | 选择 | 换浏览器后 |
+## 插件与面板
+
+| 名称 | 用途 | 保存位置 |
 |---|---|---|
-| 查看可用内存和交换空间 | 设备插件「内存诊断」 | 仍能从同一台路由器的后台打开 |
-| 只看 CPU、内存余量或两项对比 | 浏览器面板 | 在新浏览器重新导入 |
+| 内存诊断 | 查看物理内存和 Swap，按需运行 | 路由器，换浏览器仍可用 |
+| CPU 负载 | 单独查看处理器使用率 | 当前浏览器 |
+| 内存余量 | 查看内存占比及空闲容量 | 当前浏览器 |
+| 双指标速览 | 同时查看 CPU 和内存 | 当前浏览器 |
 
-设备端目前只支持经过校验的内存诊断插件。暂不支持通用 Shell 脚本、Koolshare 安装包或常驻服务。
-
-## 开始体验
-
-**正在使用原厂固件？** 先看[市场和界面预览](handbook/guide.md)。市场网页不会连接路由器，也不会更改设备设置。
-
-**已有集成版测试环境？** 打开「软件中心 → 在线市场」，在内存诊断旁选择「安装到设备」。回到「我的插件」打开它，即可读取当前内存数据。诊断只在打开或刷新时运行，不会启用交换空间。
+[离线安装与卸载](handbook/guide.md) · [插件兼容性](COMPATIBILITY.md)
 
 ## 参与项目
 
-欢迎在 [Issues](https://github.com/ZhiIsland/gs7-center/issues) 提交使用反馈或插件建议。请注明设备型号、固件版本和复现步骤，并遮盖账号、令牌及网络地址。
+欢迎[提交问题或插件建议](https://github.com/ZhiIsland/gs7-center/issues)。目前设备端只接受校验通过的内存诊断插件，暂不支持直接安装 Koolshare 压缩包。
 
-[贡献指南](CONTRIBUTING.md) · [兼容性说明](COMPATIBILITY.md) · [工程手册](handbook/README.md)
+[贡献指南](CONTRIBUTING.md) · [开发文档](handbook/README.md)

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="GS7">
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#31354b"/><stop offset=".5" stop-color="#16182a"/><stop offset="1" stop-color="#090a14"/>
+    </linearGradient>
+    <linearGradient id="signal" x1=".2" y1="0" x2=".8" y2="1">
+      <stop stop-color="#ff775c"/><stop offset=".42" stop-color="#ff3356"/><stop offset="1" stop-color="#d60951"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="32" fill="url(#shell)" stroke="#43445b" stroke-width="2"/>
+  <path fill="url(#signal)" d="M19 73 40 36 64 22H108L98 39H68L53 48 39 73 45 84H59L68 68H49L57 54H93L66 101H35Z"/>
+  <path fill="#fff" d="M111 45H67L59 59H85L61 101H79Z"/>
+</svg>
