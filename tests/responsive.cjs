@@ -85,7 +85,8 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           }
           assert.match(await page.locator('[data-metric=cpu] b').innerText(),/^[0-9]+%$/);
         }
-        await check(id,id==='monitor');
+        if(id==='storage')assert.match(await page.locator('#gsCapacity').innerText(),/39[.]3 MiB，可用 66[.]1%/);
+        await check(id,id==='monitor'||id==='storage');
         await click('#gsClose');
       }
       await click('#marketGS');

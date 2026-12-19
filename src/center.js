@@ -17,10 +17,20 @@ function validate(p){
  !p.metrics.every(m=>Object.keys(titles).includes(m))||Object.keys(p).some(k=>!Object.keys(example).includes(k))) throw Error('面板格式无效，请按示例检查 ID、名称、版本和指标。');
  return p;
 }
-let state={plugins:[],off:[]},active=null,last=null,busy=false;
+let state={plugins:[],off:[],previous:[]},active=null,last=null,busy=false;
 try{
  const data=JSON.parse(localStorage.getItem(key));
- if(data && Array.isArray(data.off)&&data.plugins.length<=20) state={plugins:data.plugins.map(validate),off:data.off};
+ if(data&&Array.isArray(data.off)&&Array.isArray(data.plugins)&&data.plugins.length<=20){
+  state={plugins:data.plugins.map(validate),off:data.off,previous:[]};
+  // Older browser profiles have no history. A damaged backup must not hide installed panels.
+  if(Array.isArray(data.previous)&&data.previous.length<=20){
+   for(const entry of data.previous){
+    try{validate(entry)}catch(e){continue}
+    const current=state.plugins.find(p=>p.id===entry.id);
+    if(current&&newer(current.version,entry.version)&&!state.previous.some(p=>p.id===entry.id))state.previous.push(entry);
+   }
+  }
+ }
 }catch(e){$('msgGS').textContent='无法恢复浏览器中的插件列表。'}
 function save(next,msg){
  try{localStorage.setItem(key,JSON.stringify(next));}
@@ -144,6 +154,11 @@ function drawDevice(p,panel){
   add(ext,'small','软件中心运行位置');
   add(ext,'b','内置固件');
   add(ext,'small','无需连接 U 盘');
+  if(panel.id==='gsBody'&&v&&v[1]>0&&v[0]>=0&&v[0]<=v[1]){
+   const summary=add(panel,'p','内置 JFFS 总容量 '+(v[1]/1024).toFixed(1)+' MiB，可用 '+(100*v[0]/v[1]).toFixed(1)+'%。');
+   summary.id='gsCapacity';
+   add(panel,'p','插件开关和内存诊断脚本保存在 JFFS。个人面板和上一版备份保存在当前浏览器。');
+  }
  }
  if(p.id==='accel'){
   for(const key of ['hnat','wed']){
@@ -199,11 +214,19 @@ function showPlugin(p){
   if(p.id==='subnet')subnet(panel);
   if(p.id==='tools')for(const [name,url] of [['路由表','Main_RouteStatus_Content'],['网络连接','Main_Netstat_Content'],['无线日志','Main_WStatus_Content'],['实时流量','Main_TrafficMonitor_realtime']])add(panel,'a',name).href='/'+url+'.asp';
  }else add(panel,'p',on===null?'暂时无法读取状态，请关闭窗口后刷新。':'此插件已停用，启用后即可使用。');
- if(custom)button(buttons,'卸载面板',()=>{
-  if(!confirm('从当前浏览器移除此面板？'))return;
-  modal.close();save({plugins:state.plugins.filter(i=>i.id!==p.id),off:state.off.filter(i=>i!==p.id)},'已移除面板 · '+p.name);
- }).className='dangerGS';
- else add(buttons,'small',p.metrics&&on?'每 4 秒更新':'开关只影响本插件');
+ if(custom){
+  const backup=state.previous.find(item=>item.id===p.id);
+  const previous=state.previous.filter(item=>item.id!==p.id);
+  if(backup)button(buttons,'回退到 v'+backup.version,()=>{
+   if(!confirm('将浏览器面板「'+p.name+'」从 v'+p.version+' 回退到 v'+backup.version+'？保留启用状态，回退后清除这份备份。'))return;
+   const plugins=state.plugins.map(item=>item===p?backup:item);
+   modal.close();save({...state,plugins,previous},'已回退浏览器面板 · '+backup.name+' v'+backup.version);
+  });
+  button(buttons,'卸载面板',()=>{
+   if(!confirm(backup?'从当前浏览器移除此面板和上一版备份？':'从当前浏览器移除此面板？'))return;
+   modal.close();save({plugins:state.plugins.filter(i=>i.id!==p.id),off:state.off.filter(i=>i!==p.id),previous},'已移除面板 · '+p.name);
+  }).className='dangerGS';
+ }else add(buttons,'small',p.metrics&&on?'每 4 秒更新':'开关只影响本插件');
  const toggle=button(buttons,on?'停用插件':'启用插件',()=>{
   modal.close();
   if(!custom)refreshDevice((on?'off:':'on:')+p.id);
@@ -381,12 +404,16 @@ function renderOffers(){
   add(info,'h2',p.name+' · v'+p.version);
   add(info,'p',description);
   add(info,'small',p.metrics.map(m=>titles[m]).join(' · ')+(old?'  /  本地 v'+old.version:''));
-  const action=button(card,!old?'安装':canUpdate?'更新':'已安装',()=>{
-   if(old&&!confirm('将替换本地面板「'+old.name+'」v'+old.version+'，保留启用状态。继续更新？'))return;
+  const installed=old&&newer(old.version,p.version)?'本地版本较新':'已安装';
+  const action=button(card,!old?'安装':canUpdate?'更新':installed,()=>{
+   if(old&&!canUpdate)return;
+   if(old&&!confirm('将浏览器面板「'+old.name+'」从 v'+old.version+' 更新到 v'+p.version+'？保留启用状态，仅备份当前版本，可在「我的插件」中回退。'))return;
    if(!old&&state.plugins.length>=20){$('msgGS').textContent='最多安装 20 个浏览器面板，请先卸载不用的面板。';return}
    const plugins=old?state.plugins.map(x=>x===old?p:x):[...state.plugins,p];
    active=null;$('querygs').value='';
-   save({...state,plugins},(old?'已更新':'已安装')+'浏览器面板 · '+p.name);
+   const previous=state.previous.filter(item=>item.id!==p.id);
+   if(old)previous.push(old);
+   save({...state,plugins,previous},(old?'已更新':'已安装')+'浏览器面板 · '+p.name+' v'+p.version);
   });
   action.disabled=!!old&&!canUpdate;
   if(!action.disabled)action.className='primaryGS';

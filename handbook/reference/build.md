@@ -14,11 +14,11 @@
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
-CI 不包含刷机和完整固件编译。每次改动应分别列出通过、失败和未运行的检查。
+推送检查不包含刷机和完整固件编译。固件仓另有[手动整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
 
 ## 日常开发
 
-在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、存储边界、接口、并发、超时和浏览器布局七项检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
+在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、设备下载包、存储边界、接口、并发、超时和浏览器布局八项检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
 
 完整的日常回归可运行 `python3 tests/dev.py --native --shell`，两个选项可单独使用。
 
@@ -26,6 +26,16 @@ CI 不包含刷机和完整固件编译。每次改动应分别列出通过、�
 - `--shell` 使用本机已准备的原厂基线卷测试菜单和页面。无需重新编译固件。
 
 Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归通过后，涉及设备接口的改动仍需执行 `bash tests/arm.sh` 复核目标 SDK，并做离线集成。以上命令均不刷机。
+
+## ddns-go 隔离检查
+
+从上游 v6.18.2 获取 Linux ARM64 压缩包与 checksums.txt，按 `tests/ddns_runtime.py` 的 IMAGE 预先拉取固定的 ARM64 Alpine 镜像。进入中心仓运行以下命令，将文件路径换成本机保存位置。
+
+```sh
+python3 -B tests/ddns_runtime.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
+```
+
+脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。此检查不访问真实 DNS 服务。
 
 ## 修改页面时如何跳过整机编译
 

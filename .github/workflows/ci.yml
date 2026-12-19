@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 tests/handbook.py
           python3 tests/catalog.py
+          python3 tests/package_catalog.py
           python3 tests/storage.py
           python3 tests/api.py
           python3 tests/package_lock.py
