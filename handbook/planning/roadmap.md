@@ -2,7 +2,7 @@
 
 适用目标为华硕 GS7 标准版，原厂基线 3.0.0.6.102_58624，软件中心开发版本 `0.1.0-dev`。**P0 规划文档已建立，P1 已复用既有基线完成离线打包。改版固件尚未实机验收，暂无正式刷机包。**
 
-[已定决策](decisions.md) · [待定问题](pending-decisions.md) · [待实机验证](pending-manual-tests.md) · [架构](../architecture/overview.md)
+[公开项目计划](../../ROADMAP.md) · [已定决策](decisions.md) · [待定问题](pending-decisions.md) · [待实机验证](pending-manual-tests.md) · [架构](../architecture/overview.md)
 
 [gs7-firmware](https://github.com/ZhiIsland/gs7-firmware) 负责基线、集成、整机验证与恢复方案。[gs7-center](https://github.com/ZhiIsland/gs7-center) 负责软件中心源码、插件和市场。固件提交 [93c4be7](https://github.com/ZhiIsland/gs7-firmware/commit/93c4be7) 固定中心 c1907f9，见[离线检查记录](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)。P0 仅评估 ddns-go 这一个新增常驻插件，保留已有功能作为回归对象。阶段按依赖安排，已有原型可以跨阶段，是否完成以验收证据为准。
 
@@ -19,6 +19,15 @@
 | P8 Koolshare 插件兼容 | 已核对 MTK 平台与上游接口差异。未支持直接安装第三方包 | 按插件记录来源、许可、架构、依赖和支持范围。逐项验证安装、运行、升级和卸载，明确列出不支持项 |
 | P9 系统优化精简与稳定性测试 | 已有精简候选与离线体积试验，未确认实机收益 | 按相同负载对比原厂与改版的启动、吞吐、时延、资源和稳定性。每项精简有功能回归与撤销记录 |
 | P10 实机验收与正式发布 | 未开始改版整机验收 | 完成适用的人工验证，归档两仓提交、构建记录、校验值、限制和恢复说明，确认分发许可后才决定发布 |
+
+## 当前阶段 · P1 固件构建与恢复验证
+
+| 任务 | 状态 | 验收依据 |
+|---|---|---|
+| P1-01 复用基线打包 | 已完成离线检查 | 固件提交 4baa11c 与此前样本对比，文件内容、路径、属主和权限无差异，7 条路径仅修改时间变化 |
+| P1-02 独立构建 | 进行中 | 从已校验的原始压缩包解到空卷，复用工具镜像。待确认完整编译、重新集成和两组差异报告。全新工具环境仍需单独验证 |
+| P1-03 恢复能力 | 官方资料已核对，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
+| P1-04 授权边界 | 组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
 
 ## 下一步
 

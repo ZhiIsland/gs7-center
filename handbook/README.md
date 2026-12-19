@@ -7,7 +7,7 @@
 | 分类 | 入口 |
 |---|---|
 | 协作 | [协作约定](../AGENTS.md) · [术语](../CONTEXT.md) · [产品说明](../README.md) |
-| 规划 | [已定决策](planning/decisions.md) · [待定问题](planning/pending-decisions.md) · [待实机验证](planning/pending-manual-tests.md) |
+| 规划 | [公开项目计划](../ROADMAP.md) · [已定决策](planning/decisions.md) · [待定问题](planning/pending-decisions.md) · [待实机验证](planning/pending-manual-tests.md) |
 | 架构 | [总体架构](architecture/overview.md) · [插件生命周期](architecture/plugin-system.md) · [存储](architecture/storage.md) · [安全](architecture/security.md) · [市场](architecture/marketplace.md) |
 | 固件 | [基线和构建](https://github.com/ZhiIsland/gs7-firmware/blob/main/baseline/README.md) · [镜像检查与恢复前提](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md) |
 | 参考 | [硬件与约束](reference/hardware.md) · [当前插件接口与 SDK 缺口](reference/plugin-sdk.md) · [构建与测试](reference/build.md) |

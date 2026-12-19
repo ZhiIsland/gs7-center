@@ -7,6 +7,7 @@
     <img alt="ASUSWRT 58624" src="https://img.shields.io/badge/ASUSWRT-58624-3864af?style=flat">
     <img alt="ARM64" src="https://img.shields.io/badge/MTK-ARM64-7953bc?style=flat">
     <img alt="开发预览" src="https://img.shields.io/badge/status-preview-e42a50?style=flat">
+    <a href="LICENSE"><img alt="非商业源码共享许可" src="https://img.shields.io/badge/license-NC%20Share--Alike-0d7964?style=flat"></a>
   </p>
   <p><a href="https://zhiisland.github.io/gs7-center/">插件市场</a> &nbsp; · &nbsp; <a href="handbook/guide.md">使用指南</a> &nbsp; · &nbsp; <a href="https://github.com/ZhiIsland/gs7-firmware">改版固件</a> &nbsp; · &nbsp; <a href="https://github.com/ZhiIsland/gs7-center/issues">问题反馈</a></p>
 </div>
@@ -43,8 +44,22 @@
 
 [离线安装与卸载](handbook/guide.md) · [插件兼容性](COMPATIBILITY.md)
 
+## 项目计划
+
+当前优先验证固件能否从干净环境重复构建，以及设备出现故障时如何恢复。之后再完善插件升级、回滚和 ddns-go 支持。
+
+[查看项目计划与进度](ROADMAP.md)
+
 ## 参与项目
 
 欢迎[提交问题或插件建议](https://github.com/ZhiIsland/gs7-center/issues)。目前设备端只接受校验通过的内存诊断插件，暂不支持直接安装 Koolshare 压缩包。
 
-[贡献指南](CONTRIBUTING.md) · [开发文档](handbook/README.md)
+[插件上架规则](PLUGIN_POLICY.md) · [贡献指南](CONTRIBUTING.md) · [开发文档](handbook/README.md)
+
+## 授权与安全
+
+**非商业使用免费，禁止商用。** 自研部分采用 [GS7 非商业源码共享许可 1.0](LICENSE)。发布二次开发版本或对外提供修改版网络服务时，必须免费公开对应源码、保留署名并沿用相同许可。个人非商业自用的未发布修改无需公开。
+
+本项目采用源码可用许可。第三方组件和受 GPL 约束的部分遵循各自许可。设备插件还须遵守[市场上架规则](PLUGIN_POLICY.md)。
+
+[第三方与品牌声明](NOTICE.md) · [使用风险](DISCLAIMER.md) · [私密报告漏洞](SECURITY.md) · [社区准则](CODE_OF_CONDUCT.md)
