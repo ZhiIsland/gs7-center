@@ -50,3 +50,4 @@
 
 !/LICENSE
 !/ROADMAP.md
+!/tests/arm.Dockerfile

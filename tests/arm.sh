@@ -1,9 +1,28 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-docker volume inspect gs7-58624-validation >/dev/null
-docker run --rm --network none --platform linux/amd64 --cap-drop=ALL -v gs7-58624-validation:/work:ro -v "$PWD:/project" -w /project -e STAGING_DIR=/opt/openwrt-gcc840_musl.aarch64 gs7-58624:deps /opt/openwrt-gcc840_musl.aarch64/bin/aarch64-openwrt-linux-musl-gcc -static -Os -I/work/src/asuswrt/release/src-mtk-7988_7990/router/aarch64-musl/stage/usr/include -o out/test-api-arm64 tests/api.c /work/src/asuswrt/release/src-mtk-7988_7990/router/aarch64-musl/stage/usr/lib/libcrypto.a -ldl -pthread
-docker run --rm --platform linux/arm64 --read-only --tmpfs /tmp:rw,noexec -v "$PWD/docs/plugins:/packages:ro" -v "$PWD/out:/out:ro" -w /tmp --network none --cap-drop=ALL alpine:3.22 sh -ec '
+# Native Linux exercise uses Alpine libraries. The default uses the target SDK.
+opts=(--rm --platform linux/arm64 --read-only --tmpfs /tmp:rw,noexec --network none --cap-drop=ALL
+      -v "$PWD/docs/plugins:/packages:ro" -w /tmp)
+if [[ $# == 1 && $1 == --native ]]; then
+  if ! docker image inspect gs7-dev:arm64 >/dev/null 2>&1; then
+    docker build --platform linux/arm64 -t gs7-dev:arm64 - < tests/arm.Dockerfile
+  fi
+  opts+=(--tmpfs /out:rw,exec,nosuid,nodev,size=16m -v "$PWD/src:/src:ro" -v "$PWD/tests:/tests:ro" gs7-dev:arm64)
+elif [[ $# == 0 ]]; then
+  mkdir -p out
+  docker volume inspect gs7-58624-validation >/dev/null
+  docker run --rm --network none --platform linux/amd64 --cap-drop=ALL -v gs7-58624-validation:/work:ro -v "$PWD:/project" -w /project -e STAGING_DIR=/opt/openwrt-gcc840_musl.aarch64 gs7-58624:deps /opt/openwrt-gcc840_musl.aarch64/bin/aarch64-openwrt-linux-musl-gcc -static -Os -I/work/src/asuswrt/release/src-mtk-7988_7990/router/aarch64-musl/stage/usr/include -o out/test-api-arm64 tests/api.c /work/src/asuswrt/release/src-mtk-7988_7990/router/aarch64-musl/stage/usr/lib/libcrypto.a -ldl -pthread
+  opts+=(-v "$PWD/out:/out:ro" alpine:3.22)
+else
+  echo 'Usage: bash tests/arm.sh [--native]' >&2
+  exit 2
+fi
+docker run "${opts[@]}" sh -ec '
+test "$(uname -m)" = aarch64
+if [ -f /tests/api.c ]; then
+  cc -Os -Wall -Werror /tests/api.c -lcrypto -o /out/test-api-arm64
+fi
 /out/test-api-arm64 status
 echo
 /out/test-api-arm64 off:storage |grep -q "\"storage\":0"

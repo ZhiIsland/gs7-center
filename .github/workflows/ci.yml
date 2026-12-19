@@ -18,16 +18,17 @@ jobs:
           for f in src/*.js docs/*.js tests/*.cjs; do node --check "$f"; done
           for f in *.sh src/*.sh tests/*.sh; do bash -n "$f"; done
           sh -n docs/plugins/memcheck.sh
-          python3 tests/handbook.py
       - name: Validate catalog, storage and native interface
+        if: matrix.os == 'ubuntu-24.04-arm'
         run: |
+          python3 tests/handbook.py
           python3 tests/catalog.py
           python3 tests/storage.py
           python3 tests/api.py
           python3 tests/package_lock.py
           python3 tests/runner.py
-      - name: Check center layouts and sampling recovery in Chrome
+      - name: Run parallel developer checks including Chrome
         if: matrix.os == 'ubuntu-24.04'
         run: |
           npm install --prefix "$RUNNER_TEMP/gs7-ui" --ignore-scripts --no-audit --no-fund playwright@1.56.1
-          NODE_PATH="$RUNNER_TEMP/gs7-ui/node_modules" node tests/responsive.cjs
+          NODE_PATH="$RUNNER_TEMP/gs7-ui/node_modules" python3 tests/dev.py
