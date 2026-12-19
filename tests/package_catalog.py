@@ -53,8 +53,10 @@ def check(root):
     assert len(octets) == 32 and all(re.fullmatch(r'0x[\da-fA-F]{2}', b.strip()) for b in octets)
     assert bytes(int(b, 16) for b in octets) == sha256(data).digest(), 'firmware SHA-256 mismatch'
 
+    page = (docs/'index.html').read_text(encoding='utf-8')
+    assert re.findall(r'<code id="digest">([a-f0-9]{64})</code>', page) == [sha256(data).hexdigest()]
     site = Market()
-    site.feed((docs/'index.html').read_text(encoding='utf-8'))
+    site.feed(page)
     site.close()
     assert site.downloads == [(True, DEVICE, package.name)], 'unexpected market download'
     label = ' '.join(' '.join(site.labels).split())

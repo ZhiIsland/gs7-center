@@ -11,6 +11,7 @@
 | python3 tests/integration.py | 固件仓 GitHub Actions 和本机 | 子模块指针、合成页面注入和脚本语法 |
 | bash tests/arm.sh | 已准备工具链的本机 | ARM64 容器中执行诊断、损坏拦截、修复、重新运行及卸载 |
 | bash tests/run.sh | 有中心构建输出的本机 | 原厂菜单片段和模拟响应，需安装 Playwright 和 Chrome |
+| node tests/pages.cjs --offline | 中心仓 x86 CI 和本机 | 使用本地市场文件模拟下载，检查原始包、同长度篡改、长度异常和文件选择期间的网络请求 |
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 

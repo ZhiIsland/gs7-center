@@ -50,3 +50,9 @@ footer { font-size:13px; padding:16px 0 38px }
   #device article { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:16px }
   #device a { grid-column:1/-1; margin-left:0 }
 }
+#verify { margin:10px 0; padding:0 12px; font-size:14px; color:#c0c9dd }
+#verify summary { cursor:pointer; padding:9px 0; color:#c6baff }
+#verify code { display:block; overflow-wrap:anywhere; user-select:all; margin:8px 0 }
+#localPackage { max-width:360px; padding:9px }
+#verdict { display:block; margin-top:8px; color:#ffaf99 }
+#verdict[data-ok="true"] { color:#68ebc6 }

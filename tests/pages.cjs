@@ -11,6 +11,15 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     context = await browser.newContext({ viewport: {width:1200,height:850}, serviceWorkers:'block' });
     const page = await context.newPage();
     page.setDefaultTimeout(14000);
+    if(process.argv.includes('--offline')){
+      await context.route('**/*',route=>{
+        const url = route.request().url();
+        if(url==='http://gs7.invalid/')return route.fallback();
+        const name=url.slice(base.length)||'index.html';
+        if(!url.startsWith(base)||!/^([a-z0-9-]+\/)?[a-z0-9.-]+\.(json|js|html|css|svg|sh)$/.test(name))return route.abort();
+        return route.fulfill({path:'docs/'+name,headers:{'Access-Control-Allow-Origin':'*'}});
+      });
+    }
     const response = await page.goto(base);
     assert.equal(response.status(),200);
     await page.waitForSelector('#cards article');
@@ -28,6 +37,19 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     await page.fill('#search','');
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth<=innerWidth));
+    await page.click('#verify summary');
+    const changed=Buffer.from(expected);
+    changed[changed.length-1]^=1;
+    const requests=[];
+    const trace=request=>requests.push(request.url());
+    page.on('request',trace);
+    for(const [buffer,message] of [[changed,'SHA-256 不符'],[expected,'校验通过'],[expected.subarray(1),'文件大小不符']]){
+      await page.setInputFiles('#localPackage',{name:'memcheck.sh',mimeType:'text/plain',buffer});
+      await page.waitForFunction(text=>document.querySelector('#verdict').textContent.includes(text),message);
+    }
+    page.off('request',trace);
+    assert.deepEqual(requests,[]);
+    assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth<=innerWidth));
     await page.route('http://gs7.invalid/',r=>r.fulfill({contentType:'text/html',body:'<title>Test</title>'}));
     await page.goto('http://gs7.invalid/');
     const script = await page.evaluate(async url=>{
@@ -41,7 +63,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       return r.json();
     },base+'catalog.json');
     assert.deepEqual(live,catalog);
-    console.log(session,'PASS live site, search, downloads, mobile width and cross-origin catalog');
+    console.log(session,process.argv.includes('--offline')?'offline':'live','PASS local integrity check, search, downloads, mobile width and cross-origin catalog');
   } finally {
     try { await context?.close(); } finally { await browser.close(); }
   }

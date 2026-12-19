@@ -37,6 +37,13 @@
           下载 memcheck.sh
         </a>
       </article>
+      <details id="verify">
+        <summary>校验已下载的内存诊断文件</summary>
+        <p>选择 memcheck.sh，在当前浏览器比对文件大小和 SHA-256。文件不会上传或执行，安装时路由器仍会独立校验。</p>
+        <code id="digest">d3a771363778d761c7aa42314a3009420bc851a63c51c214c8b9e3bd0b82b100</code>
+        <input type="file" id="localPackage" accept=".sh" aria-label="选择内存诊断文件">
+        <output id="verdict" role="status"></output>
+      </details>
     </section>
     <div class="bar">
       <h2>浏览器面板 <span id="count" aria-live="polite"></span></h2>
@@ -51,7 +58,7 @@
       <h2>如何离线安装设备插件</h2>
       <ol>
         <li>下载并保留原始 <code>memcheck.sh</code> 文件，无需在电脑上执行。</li>
-        <li>在 GS7 软件中心 0.1.0-dev 中，通过设备插件的离线安装入口选择该文件。</li>
+        <li>在「软件中心 → 中心工具 → 设备插件管理」选择「离线安装 .sh」。已安装的文件损坏时，选择「本地修复 .sh」并确认。</li>
       </ol>
       <h2>如何导入浏览器面板</h2>
       <ol>
