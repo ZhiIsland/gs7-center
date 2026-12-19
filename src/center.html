@@ -1,5 +1,5 @@
 <style>
-#gs{--line:#303947;--muted:#aab6c8;background:#090a14;color:#edf1fa;font:14px/1.6 system-ui,sans-serif;text-align:left;padding:24px;min-height:525px}
+#gs{--line:#303947;--muted:#aab6c8;background:#090a14;color:#edf1fa;font:14px/1.6 system-ui,sans-serif;text-align:left;padding:clamp(12px,3.5%,24px);min-height:525px;container:gs7 / inline-size;overflow-wrap:anywhere}
 #gs *{box-sizing:border-box}#gs h1,#gs h2,#gs p{margin:0;color:inherit}#gs h1{font-size:26px;letter-spacing:1px}#gs h2{font-size:19px}
 #gs small,#gs p{color:var(--muted);font-size:13px}#gs header,#gs nav,#gs .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#gs header,#gs .row{justify-content:space-between}
 #gs strong{color:#ff596d;font:700 12px monospace;letter-spacing:2px}
@@ -60,6 +60,47 @@
 #gs #marketViewGS>h2{margin:10px 0;font-size:16px}
 #gs .sectionGS{grid-column:1/-1;color:#aab6c8;border-top:1px solid var(--line);padding-top:10px}
 #gs #gsBody .memoryGS{width:46%}
+#gs dialog header>div{min-width:0;flex:1}
+#gs #gsBody>.row,#gs #gsBody input{min-width:0;max-width:100%}
+@container gs7 (max-width:540px){
+ #gs h1{font-size:22px}
+ #gs button,#gs a,#gs input,#gs select{min-height:42px}
+ #gs input{font-size:16px}
+ #gs .tabsGS{justify-content:space-between;gap:6px;margin:10px 0}
+ #gs nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:12px 0}
+ #gs nav button{padding:7px 2px}
+ #gs nav input,#gs #findGS{grid-column:1/-1;width:100%;min-width:0}
+ #gs #catalogGS{padding:8px}
+ #gs #listGS{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ #gs .tileGS{min-height:134px;padding:10px 2px}
+ #gs .tileGS .titleGS{font-size:14px}
+ #gs .tileGS .glyph{width:74px;height:64px}
+ #gs .flag{left:calc(50% + 37px)}
+ #gs .launch{display:none}
+ #gs #disksGS:not(:empty){gap:10px;padding:12px 6px 4px;margin-top:8px}
+ #gs #manageGS article,#gs #marketViewGS article{padding:14px 12px}
+ #gs #marketViewGS article{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:start;gap:10px}
+ #gs #marketViewGS img{width:40px;height:40px}
+ #gs #marketViewGS article button{grid-column:1/-1}
+ #gs #envGS{gap:12px}
+ #gs #envGS .metricDisk:last-child{flex-basis:100%}
+ #gs #marketStatusGS{flex:1}
+ #gs dialog{padding:14px;max-width:calc(100vw - 20px)}
+ #gs #gsMeta{font-size:12px}
+ #gs #gsIcon .glyph{width:38px;height:36px}
+ #gs #disksGS:not(:empty){align-items:flex-start}
+ #gs dialog h2{font-size:17px}
+ #gs #gsClose{min-width:40px}
+ #gs #gsBody{margin:14px 0;padding:16px 0;gap:14px 10px}
+ #gs #gsActions small{width:100%}
+ #gs #gsActions button{flex:auto;padding:7px 9px}
+ #gs #gsBody b{font-size:17px}
+ #gs #gsBody .metric:last-child:nth-of-type(4){flex-basis:100%}
+}
+@container gs7 (max-width:270px){
+ #gs #listGS{grid-template-columns:minmax(0,1fr)}
+ #gs .tabsGS{flex-wrap:wrap}
+}
 </style>
 <section id="gs">
 <header><div><h1>软件中心</h1></div><button type="button" id="refreshgs">刷新状态</button></header>

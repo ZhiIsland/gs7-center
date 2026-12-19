@@ -5,6 +5,9 @@
 | 检查 | 执行位置 | 证据范围 |
 |---|---|---|
 | python3 tests/handbook.py、catalog.py、storage.py、api.py（均在 tests 下） | 中心仓 GitHub Actions 和本机 | 文档链接、目录一致性、外置路径检查、临时目录 C 接口测试 |
+| python3 tests/package_lock.py、python3 tests/runner.py | 中心仓 GitHub Actions 和本机 | 多进程互斥、异常退出重试、超时和直接子进程回收 |
+| node tests/responsive.cjs | 中心仓 x86 CI 和本机 Chrome | 无需固件，模拟不同容器宽度和采样中断 |
+| python3 -B tools/test_check_recovery.py | 固件仓 GitHub Actions 和本机 | 使用合成文件验证恢复工具的判定逻辑 |
 | python3 tests/integration.py | 固件仓 GitHub Actions 和本机 | 子模块指针、合成页面注入和脚本语法 |
 | bash tests/arm.sh | 已准备工具链的本机 | ARM64 容器中执行诊断、损坏拦截及卸载 |
 | bash tests/run.sh | 有中心构建输出的本机 | 原厂菜单片段和模拟响应，需安装 Playwright 和 Chrome |

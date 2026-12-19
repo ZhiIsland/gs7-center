@@ -273,6 +273,9 @@ function poll(){
  const stamp=generation;busy=true;
  const script=document.createElement('script');
  const done=ok=>{
+  if(!script.onload)return;
+  clearTimeout(timeout);
+  script.onload=script.onerror=null;
   script.remove();busy=false;if(!modal.open)return;if(stamp!==generation){poll();return;}
   const m=window.memInfo,c=window.cpuInfo;
   const values={cpu:null,ram:null,free:null};
@@ -294,6 +297,7 @@ function poll(){
  };
  window.cpuInfo=null;window.memInfo=null;
  script.onload=()=>done(true);script.onerror=()=>done(false);
+ const timeout=setTimeout(()=>done(false),3000);
  script.src='/cpu_ram_status.asp?_='+Date.now();document.head.appendChild(script);
 }
 const logs=[];

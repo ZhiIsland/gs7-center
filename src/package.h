@@ -34,6 +34,16 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4])
  if(dir<0)return errno==ENOENT&&!run&&!install?0:-1;
  if(fstat(dir,&st)||st.st_uid!=geteuid()||(st.st_mode&0077)||flock(dir,LOCK_EX|LOCK_NB))goto done;
  if(remove_pkg){
+  /* The directory serializes name changes. A running diagnostic owns only
+     the file lock. Never follow a corrupt symlink when removing it. */
+  if(lstat(GS_FILE,&st)){
+   if(errno==ENOENT)rc=0;
+   goto done;
+  }
+  if(S_ISREG(st.st_mode)){
+   fd=open(GS_FILE,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+   if(fd<0||flock(fd,LOCK_EX|LOCK_NB))goto done;
+  }
   if(unlink(GS_FILE)&&errno!=ENOENT)goto done;
   rc=fsync(dir);goto done;
  }
@@ -56,8 +66,12 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4])
  *state=valid?"installed":"invalid";
  if(run){
   int stream[2];
+  /* Acquire in directory -> file order, then let status and unrelated
+     updates proceed while the parent retains the diagnostic's lock. */
+  if(!valid||flock(fd,LOCK_EX|LOCK_NB))goto done;
+  close(dir);dir=-1;
   /* Only execute the verified snapshot, never reopen the path in the shell. */
-  if(!valid||pipe(stream))goto done;
+  if(pipe(stream))goto done;
   if(write(stream[1],data,sizeof(data))!=GS_BYTES){close(stream[1]);close(stream[0]);goto done;}
   close(stream[1]);
   rc=gs_memrun(stream[0],memory);
@@ -65,7 +79,7 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4])
  }else if(!install||valid)rc=0;
 done:
  if(fd>=0)close(fd);
- close(dir);
+ if(dir>=0)close(dir);
  return rc;
 }
 #endif

@@ -1,6 +1,6 @@
 const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:assert/strict');
 const read=n=>fs.readFileSync('out/'+n,'utf8');
-const session='gs7-center-0.1.0-dev-58624-1238';
+const session='gs7-center-shell-'+process.pid;
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
  let ctx;
@@ -10,6 +10,18 @@ const session='gs7-center-0.1.0-dev-58624-1238';
   page.on('pageerror',err=>errors.push(err.message));page.setDefaultTimeout(5500);
   const menu=read('menuTree.js').match(/\{\nmenuName: "软件中心",[\s\S]*?index: "menu_Setting",[\s\S]*?\n\]\n\}/)[0].replace('<#609#>','系统管理');
   const js='var webWrapper=true,based_modelid="GS7",ui_lang="CN",menuExclude={tabs:[],menus:[]},clickedItem={menu:0},menuList=['+menu+'];function goToPage(i,t,o){location.href=o.title}'+read('menu-renderer.js')+';function show_menu(){document.getElementById("mainMenu").innerHTML=getMenuCode()}';
+  // Exercise the stock negative menu offset and fixed-width shell without a router.
+  const mobileJS=js.replace('webWrapper=true','webWrapper=false')+`
+   const renderMenu=show_menu;
+   function logout(){window.logoutRequested=true}
+   show_menu=function(){
+    renderMenu();
+    document.getElementById('TopBanner').innerHTML='<div style="width:998px;height:132px">GS7</div>';
+    document.getElementById('footer').innerHTML='<div style="width:765px;margin-left:205px">ASUS</div>';
+    document.getElementById('FormTitle').style.height='1986px';
+   };
+  `;
+  let mobile=false;
   let i=0,usage=0;
   const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
@@ -57,7 +69,7 @@ const session='gs7-center-0.1.0-dev-58624-1238';
     const used=Math.round(880000+40000*Math.sin(i*.15));
     return route.fulfill({contentType:'text/javascript',body:'var cpuInfo={cpu0:{total:'+i*100+',usage:'+usage+'}},memInfo={total:2097152,used:'+used+',free:'+(2097152-used)+'}'});
    }
-   return route.fulfill({contentType:'text/javascript',body:name==='state.js'?js:''});
+   return route.fulfill({contentType:'text/javascript',body:name==='state.js'?(mobile?mobileJS:js):''});
   });
   await page.goto('http://gs7.invalid/GS7_Center.asp');
   assert.deepEqual(await page.locator('.menu_Desc').allTextContents(),['软件中心','系统管理']);
@@ -151,6 +163,42 @@ const session='gs7-center-0.1.0-dev-58624-1238';
   await click('#homeGS');await open(panel.id);
   assert.match(await loc('#gsMeta').innerText(),/9999\.99/);
   await click('#gsClose');
-  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update, invalid and offline catalogs, device plugin install/run/refresh/remove/offline');
+  assert.equal(await loc('#gsMobile').isVisible(),false);
+  assert.equal(await loc('#mainMenu').isVisible(),true);
+  assert.equal(await loc('#FormTitle').evaluate(el=>el.offsetWidth),760);
+  await page.evaluate(()=>localStorage.clear());
+  memcheck='absent';mobile=true;
+  for(const width of [320,390]){
+   await page.setViewportSize({width,height:844});
+   await page.reload();
+   await page.waitForSelector('#disksGS b');
+   assert.match(await loc('meta[name=viewport]').getAttribute('content'),/width=device-width/);
+   const menuToggle='#gsMobile [aria-controls=mainMenu]';
+   const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+   assert.ok(await fits());
+   assert.equal(await loc('#mainMenu').isVisible(),false);
+   assert.equal(await loc('#listGS').evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(' ').length),2);
+   await click(menuToggle);await page.waitForSelector('#GS7_Center_menu');
+   assert.ok(await fits());
+   assert.ok((await loc('#GS7_Center_menu').boundingBox()).y>=0);
+   await page.keyboard.press('Escape');assert.equal(await loc('#mainMenu').isVisible(),false);
+   await click('#gsMobile [aria-controls=TopBanner]');
+   assert.ok(await loc('#TopBanner').isVisible());assert.ok(await fits());
+   await click(menuToggle);
+   assert.equal(await loc('#TopBanner').isVisible(),false);
+   await shot('shell-menu-'+width);
+   await Promise.all([page.waitForEvent('load'),click('#GS7_Center_menu')]);
+   await page.waitForSelector('#disksGS b');
+   await shot('shell-home-'+width);
+   await open('monitor');await page.waitForSelector('#gsModal[open]');
+   assert.ok(await fits());await click('#gsClose');
+   await click('#toolsGS');assert.ok(await fits());
+   await click('#gsMobile button:text("退出登录")');
+   assert.ok(await page.evaluate(()=>window.logoutRequested));
+  }
+  await page.setViewportSize({width:1120,height:870});
+  assert.ok(await loc('#mainMenu').isVisible());
+  assert.equal(await loc('#gsMobile').isVisible(),false);
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, mobile stock shell and desktop resize');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1});

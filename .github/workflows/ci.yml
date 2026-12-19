@@ -24,3 +24,10 @@ jobs:
           python3 tests/catalog.py
           python3 tests/storage.py
           python3 tests/api.py
+          python3 tests/package_lock.py
+          python3 tests/runner.py
+      - name: Check center layouts and sampling recovery in Chrome
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/gs7-ui" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          NODE_PATH="$RUNNER_TEMP/gs7-ui/node_modules" node tests/responsive.cjs
