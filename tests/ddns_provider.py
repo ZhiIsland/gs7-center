@@ -4,7 +4,11 @@ Requires local Go 1.20+ (standard library only), the cached gs7-dev:arm64 image
 and pinned release inputs used by ddns_service.py. No online dependencies.
 The test CA, TLS key, host mappings and all listeners live in the isolated
 container. Success means the client made the expected requests only.
+--sustained exercises DNSPod retry, stable address, and changed address in
+separate processes using the default interval and no external network.
 """
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
@@ -190,13 +194,78 @@ func serveCloudflare(w http.ResponseWriter, r *http.Request, phase int, update b
 	}
 }
 
+var first time.Time
+var rounds, writes int
+
+func sustained(w http.ResponseWriter, r *http.Request) {
+	lock.Lock()
+	defer lock.Unlock()
+	check(r.TLS != nil && r.TLS.ServerName == r.Host && r.Header.Get("Authorization") == "")
+	mode := os.Getenv("SCENARIO")
+	address := next
+	if r.Host == "api.ipify.org" {
+		check(r.Method == "GET" && r.RequestURI == "/" && r.ContentLength == 0)
+		rounds++
+		if rounds == 1 {
+			first = time.Now()
+		}
+		elapsed := time.Since(first)
+		fmt.Printf("%s address poll %d after %.2fs\n", mode, rounds, elapsed.Seconds())
+		check(rounds == 1 || (rounds == 2 && elapsed >= 295*time.Second && elapsed < 330*time.Second))
+		if rounds == 2 && mode == "change" {
+			address = "192.0.2.43"
+		}
+		_, err := io.WriteString(w, address)
+		must(err)
+		must(os.WriteFile(fmt.Sprintf("poll-%d", rounds), nil, 0600))
+		return
+	}
+	check(rounds > 0 && r.Host == "dnsapi.cn" && r.Method == "POST")
+	check(r.ContentLength > 0 && r.ContentLength < 2048 && r.ParseForm() == nil)
+	check(r.PostForm.Get("login_token") == "8123456,"+strings.Repeat("Test09AB", 4))
+	check(r.PostForm.Get("domain") == "example.invalid" && r.PostForm.Get("sub_domain") == "router" && r.PostForm.Get("record_type") == "A")
+	w.Header().Set("Content-Type", "application/json")
+	if r.RequestURI == "/Record.List" {
+		value := old
+		if rounds == 2 && mode != "retry" {
+			value = next
+		}
+		_, err := fmt.Fprintf(w, `{"status":{"code":"1"},"records":[{"id":"913","name":"router","type":"A","value":"%s","enabled":"1"}]}`, value)
+		must(err)
+		return
+	}
+	check(r.RequestURI == "/Record.Modify" && r.PostForm.Get("record_id") == "913")
+	writes++
+	check(writes == rounds && (rounds == 1 || mode != "same"))
+	if mode == "change" && rounds == 2 {
+		address = "192.0.2.43"
+	}
+	check(r.PostForm.Get("value") == address)
+	code := 200
+	if rounds == 1 && mode == "retry" {
+		code = 503
+		w.WriteHeader(code)
+		_, err := io.WriteString(w, `{"status":{"code":"-2","message":"temporary failure"}}`)
+		must(err)
+	} else {
+		_, err := io.WriteString(w, `{"status":{"code":"1"}}`)
+		must(err)
+	}
+	fmt.Printf("%s Modify %d %s HTTP %d\n", mode, writes, address, code)
+	must(os.WriteFile(fmt.Sprintf("write-%d", writes), nil, 0600))
+}
+
 func main() {
 	// The CA is public within this throwaway container. Private keys never leave RAM.
 	cfg := &tls.Config{Certificates: []tls.Certificate{certificate()}, MinVersion: tls.VersionTLS12}
 	must(os.Chmod("/rom/etc/ssl/certs/ca-certificates.crt", 0644))
 	listener, err := net.Listen("tcp4", "127.0.0.1:443")
 	must(err)
-	srv := &http.Server{Handler: http.HandlerFunc(serve), ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
+	handler := serve
+	if os.Getenv("SCENARIO") != "" {
+		handler = sustained
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(handler), ReadTimeout: 3 * time.Second, WriteTimeout: 3 * time.Second}
 	must(os.WriteFile("ready", nil, 0600))
 	must(srv.Serve(tls.NewListener(listener, cfg)))
 }
@@ -243,6 +312,47 @@ await_success(){
     exit 1
 }
 await_file ready
+if test -n "$SCENARIO"; then
+    ./ctl configure < pod | grep -q '"state":"configured"'
+    ./ctl start | grep -q '"state":"running"'
+    await_file write-1
+    sleep 1
+    client_pid(){ awk '$1=="Uid:"&&$2==48731 {split(FILENAME,p,"/");print p[3]}' /proc/[0-9]*/status; }
+    pid=$(client_pid)
+    test -n "$pid"
+    before=$(./ctl status)
+    echo "$SCENARIO $before"
+    for tick in $(seq 1 335); do
+        kill -0 "$server"
+        if test -e poll-2; then break; fi
+        sleep 1
+    done
+    test -e poll-2
+    if test "$SCENARIO" != same; then await_file write-2; fi
+    sleep 2
+    kill -0 "$server"
+    test "$(client_pid)" = "$pid"
+    after=$(./ctl status)
+    echo "$SCENARIO $after"
+    if test "$SCENARIO" = retry; then
+        echo "$before" | grep -q '"activity":3,"lastSuccess":0'
+    else
+        echo "$before" | grep -Eq '"activity":5,"lastSuccess":[1-9][0-9]*'
+    fi
+    stamp(){ echo "$1" | sed -n 's/.*"lastSuccess":\([0-9]*\)}$/\1/p'; }
+    if test "$SCENARIO" = same; then
+        test ! -e write-2
+        test "$(stamp "$after")" = "$(stamp "$before")"
+    else
+        await_success poll-2
+        test "$(stamp "$after")" -gt "$(stamp "$before")"
+    fi
+    ./ctl stop | grep -q '"state":"stopped"'
+    ./ctl clear | grep -q '"state":"cleared"'
+    ./ctl remove
+    echo "PASS default interval $SCENARIO"
+    exit 0
+fi
 for marker in step-4 step-8 step-11 step-14; do
     if test "$marker" = step-11; then
         ./ctl configure < pod | grep -q '"state":"configured"'
@@ -284,8 +394,7 @@ def archive():
     return data.getvalue()
 
 
-def main():
-    payload = archive()
+def run(payload, scenario):
     hosts = ['--add-host=' + name + ':127.0.0.1'
              for name in ('alidns.aliyuncs.com', 'api.ipify.org', 'api.cloudflare.com', 'dnsapi.cn')]
     cmd = ['docker', 'create', '-i', '--init', '--pull=never', '--platform=linux/arm64',
@@ -294,13 +403,26 @@ def main():
            '--security-opt=no-new-privileges', '--pids-limit=64', '--memory=192m',
            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=96m,mode=1777',
            '--tmpfs=/rom/etc/ssl/certs:rw,noexec,nosuid,nodev,size=1m,mode=0755',
-           *hosts, '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
+           '-e', 'SCENARIO=' + scenario, *hosts, '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
            '-v', str(ROOT/'src')+':/src:ro', 'gs7-dev:arm64', 'sh', '-ec', PROBE]
-    cid = subprocess.check_output(cmd, text=True, timeout=20).strip()
+    cid = subprocess.check_output(cmd, text=True, timeout=120).strip()
     try:
-        subprocess.run(['docker', 'start', '-ai', cid], input=payload, check=True, timeout=60)
+        subprocess.run(['docker', 'start', '-ai', cid], input=payload, check=True, timeout=440 if scenario else 120)
     finally:
         subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=20, stdout=subprocess.DEVNULL)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--sustained', action='store_true', help='test one default 300-second cycle in three parallel containers')
+    args = parser.parse_args()
+    payload = archive()
+    if not args.sustained:
+        return run(payload, '')
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(run, payload, name) for name in ('retry', 'same', 'change')]
+        for job in jobs:
+            job.result()
 
 
 if __name__ == '__main__':

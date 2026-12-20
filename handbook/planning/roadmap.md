@@ -59,6 +59,7 @@ P1 的两次集成固定使用中心 c1907f9，以便比较构建差异。下列
 | P6-06 外置卷与交换文件 | ARM64 容器和[虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/65092ba/docs/validation.md)通过，待 M07、M08 | tests/volume_cli.py 模拟系统调用。标准版和紧凑版的工具在 Alpine 6.12 虚拟机实际换页，验证 16 MiB 交换文件及活动时禁止删除。未验证 GS7 内核 |
 | P6-07 HTTPS 存储弹窗 | 隔离测试通过，待 M03、M07、M08 | [七项手动操作](../reference/usb.md#在-https-后台操作)沿用原厂会话。tests/volume_web.py 和 tests/responsive.cjs 的接口与布局模拟验证通过。检查单任务、查询不重复执行、关窗和 40 秒轮询超时 |
 | P7-09 停止时释放目录锁 | 待 M09 | 监管进程先回收客户端并解锁，再确认停止。断网测试覆盖立即清除和重新配置 |
+| P7-10 默认轮询间隔 | 断网 ARM64 回环通过，待 M09 | tests/ddns_provider.py --sustained 验证同一客户端在约 300 秒后重试 DNSPod 503、地址不变不重复提交和地址变更更新。未验证公网解析 |
 | P7-08 HTTPS 服务管理 | 断网 ARM64 与浏览器模拟，待 M09 | tests/ddns_service.py、tests/ddns_provider.py、tests/ui.cjs 验证配置、降权、受控重启、状态与模拟服务商请求 |
 | P9-01 紧凑布局与性能采样 | 离线测试，待 M11 | 固件仓可选 compact、回读核验与 router_benchmark.py 对比。未证明设备提速 |
 | P9-02 子进程启动 | Linux ARM64 隔离测试通过，待 M11 | tests/child_fds.c 对照已打开项和按上限关闭的 CPU 时间，验证保留任务锁及流。待实机测量 |
