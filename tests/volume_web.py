@@ -1,0 +1,217 @@
+"""P6-07 isolated ARM64 center_api.h tests. No mounts, USB or swap commands.
+
+The harness calls gs_input/gs_output directly, modelling the server's HTTPS
+flag. It does not exercise an ASUS httpd authentication or transport layer.
+Only the mock /tmp/volume executable can receive volume operation arguments.
+"""
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+LABEL = 'GS7_Test-2'
+DEVICE = '8:17'
+MARKER = 'synthetic-volume-223344'
+PLUGIN = 'sample_1-x'
+ACTIONS = {
+    'prepare': (PLUGIN, 'ready'), 'check': (PLUGIN, 'ready'),
+    'remove-empty': (PLUGIN, 'absent'), 'swap-prepare': ('16', 'ready'),
+    'swap-on': ('32', 'active'), 'swap-off': ('64', 'inactive'),
+    'swap-remove': ('128', 'absent'),
+}
+ERRORS = {
+    1: 'denied', 2: 'usage', 3: 'unavailable', 4: 'busy', 5: 'not_empty',
+    6: 'uncertain', 7: 'active', 8: 'low_memory', 9: 'swap_failed', 124: 'timeout', 127: 'uncertain',
+}
+
+SETUP = r"""
+set -eu
+umask 077
+test "$(uname -m)" = aarch64
+test "$(awk -F: 'NR>2{gsub(/ /,"",$1);print $1}' /proc/net/dev)" = lo
+test ! -e /tmp/mnt
+cat > web.c <<'C'
+#define GS_HOME "/tmp/test-center"
+#define GS_JOB_HOME "/tmp/jobs"
+#define GS_VOLUME_CTL "/tmp/volume"
+static int https;
+#define GS_DDNS_WEB https
+#include "center_api.h"
+int main(int argc,char **argv){
+    (void)argv;
+    https=argc==1;
+    char body[8192];
+    size_t n=fread(body,1,sizeof(body),stdin);
+    FILE *f=fmemopen(body,n,"r");
+    if(!f||n==sizeof(body))return 2;
+    gs_input(NULL,f,n,NULL);
+    fclose(f);
+    gs_output(NULL,stdout);
+    for(size_t i=0;i<sizeof(gs_op);i++)if(gs_op[i])return 3;
+    return 0;
+}
+C
+cc -Wall -Werror -Os -I/src web.c -lcrypto -o web
+cat > volume <<'SH'
+#!/bin/sh
+set -eu
+printf '%s\n' "$@" >> /tmp/args
+while test -f /tmp/hold; do sleep .05; done
+read -r code < /tmp/code
+# Deliberately contradict the exit status. No helper output may reach the UI.
+if test "$code" = 0; then
+    echo '{"ok":false,"error":"mock_failed"}'
+else
+    echo '{"ok":true,"state":"active"}'
+fi
+echo 'mock diagnostic' >&2
+exit "$code"
+SH
+chmod 700 volume
+echo 0 > code
+: > args
+"""
+
+
+def request(action):
+    return f'volume:{action} {LABEL} {DEVICE} {MARKER} {ACTIONS[action][0]}'
+
+
+def expected_args(action):
+    result = [action, '/tmp/mnt/' + LABEL, DEVICE, MARKER, ACTIONS[action][0]]
+    if action in ('prepare', 'check'):
+        result += ['8388608', '67108864']
+    return result
+
+
+def exercise(cid):
+    def run(*args, data=b''):
+        return subprocess.run(['docker', 'exec', '-i', cid, *args], input=data,
+                              stdout=subprocess.PIPE, check=True, timeout=8).stdout
+
+    def api(body, https=True):
+        data = body.encode() if isinstance(body, str) else body
+        raw = run('./web', *([] if https else ['http']), data=data)
+        result = json.loads(raw)
+        assert isinstance(result, dict) and type(result.get('ok')) is bool, result
+        assert b'mock' not in raw and MARKER.encode() not in raw, raw
+        return result
+
+    def reject(body, https=True):
+        result = api(body, https)
+        assert result['ok'] is False, (body, result)
+
+    known = set()
+
+    def start(action):
+        reply = api(request(action))
+        assert reply['ok'] and reply['state'] == 'running', reply
+        job = reply['jobId']
+        assert re.fullmatch('[a-f0-9]{32}', job) and job not in known, job
+        known.add(job)
+        return 'volume:poll ' + job
+
+    def finish(poll, action, code=0):
+        deadline = time.monotonic() + 6
+        while True:
+            reply = api(poll)
+            assert reply['ok'], reply
+            if reply['state'] != 'running':
+                break
+            assert time.monotonic() < deadline, 'volume job did not finish'
+            time.sleep(.05)
+        if code:
+            assert reply['state'] == 'failed' and reply['error'] == ERRORS[code], reply
+        else:
+            assert reply['state'] == ACTIONS[action][1] and 'error' not in reply, reply
+        argv = run('cat', 'args').decode().splitlines()
+        assert argv == expected_args(action), argv
+
+    run('sh', '-s', data=SETUP.encode())
+    assert api('status').get('volumeControl') is True
+    assert not api('status', False).get('volumeControl')
+    status = api('volume:status')
+    assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
+    for key in ('memAvailableKiB', 'swapTotalKiB', 'swapFreeKiB', 'activeSwaps'):
+        assert type(status[key]) is int and status[key] >= -1, status
+    assert status['memAvailableKiB'] > 0
+    assert status['swapTotalKiB'] >= status['swapFreeKiB']
+    registered = run('cat', '/proc/filesystems').decode().splitlines()
+    assert status['ext4Registered'] == int(any(s.strip() == 'ext4' for s in registered))
+
+    valid = request('prepare')
+    reject('volume:status', False)
+    for action in ACTIONS:
+        reject(request(action), False)
+    for body in ('volume:', 'volume:status extra', 'volume:poll', 'volume:poll ' + 'A'*32,
+                 'volume:poll ' + '0'*31, 'volume:poll ' + '0'*33, 'volume:poll ' + '0'*32,
+                 valid.replace('prepare', 'format'), valid.rsplit(' ', 1)[0], valid + ' 99',
+                 valid + '\n', valid + '\x00ignored', valid.replace(' ', '\t'), 'volume:' + 'a'*4200):
+        reject(body)
+    for part, values in [
+        (LABEL, ('../disk', '/tmp/mnt/disk', '-disk', 'x'*65, '盘')),
+        (MARKER, ('a'*15, 'b'*65, 'bad/marker-file-sample')),
+        (PLUGIN, ('gs7-swap', 'a'*65, '../other', '_private', 'bad.plugin')),
+        (DEVICE, ('8', '8:', ':1', '8:1:2', '08:1', '8:01', '-1:0', '8:a', '4294967296:0', '8:4294967296')),
+    ]:
+        for value in values:
+            reject(valid.replace(part, value))
+    for value in ('0', '8', '15', '17', '256', '-16', '16MiB', PLUGIN):
+        reject(request('swap-on').rsplit(' ', 1)[0] + ' ' + value)
+    disabled = api('off:storage')
+    assert disabled['enabled']['storage'] == 0 and not disabled.get('volumeControl')
+    reject('volume:status')
+    reject(valid)
+    enabled = api('on:storage')
+    assert enabled['enabled']['storage'] == 1 and enabled['volumeControl'] is True
+    assert run('cat', 'args') == b'', 'invalid request or status invoked mock'
+    print('PASS volume status, HTTP rejection, storage switch and invalid input')
+
+    run('touch', 'hold')
+    first = start('prepare')
+    assert api(first)['state'] == 'running'
+    reject(first, False)
+    reject(request('swap-on'))
+    reject('volume:poll ' + '0'*32)
+    assert api('volume:status')['ok']
+    run('rm', 'hold')
+    finish(first, 'prepare')
+    slot = run('cat', 'jobs/volume')
+    assert first.split()[1].encode() in slot and MARKER.encode() not in slot
+    assert run('stat', '-c', '%a', 'jobs', 'jobs/volume').splitlines() == [b'700', b'600']
+    assert api('off:storage')['enabled']['storage'] == 0
+    reject(first)
+    assert api('on:storage')['enabled']['storage'] == 1
+    for action in ACTIONS:
+        if action == 'prepare':
+            continue
+        run('sh', '-ec', ': > args')
+        poll = start(action)
+        reject(first)
+        finish(poll, action)
+    print('PASS mutual exclusion, stale jobs, seven exact CLI argument vectors and states')
+
+    for code in ERRORS:
+        run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
+        finish(start('check'), 'check', code)
+    assert run('sh', '-ec', 'test ! -e /tmp/mnt') == b''
+    print('PASS volume exit code errors and ignored contradictory helper output')
+
+
+def main():
+    cmd = ['docker', 'create', '--init', '--pull=never', '--platform=linux/arm64',
+           '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
+           '--pids-limit=48', '--memory=192m', '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=48m,mode=1777',
+           '-w', '/tmp', '-v', str(ROOT/'src') + ':/src:ro', 'gs7-dev:arm64', 'sleep', '120']
+    cid = subprocess.check_output(cmd, text=True, timeout=20).strip()
+    try:
+        subprocess.run(['docker', 'start', cid], check=True, timeout=20, stdout=subprocess.DEVNULL)
+        exercise(cid)
+    finally:
+        subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=20, stdout=subprocess.DEVNULL)
+
+
+if __name__ == '__main__':
+    main()

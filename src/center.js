@@ -292,7 +292,7 @@ function icon(parent,p){
  img.src='/images/gs7-center/'+(!p?'import':builtin.includes(p)?p.id:'monitor')+'.png';
  img.alt='';
 }
-let generation=0,interval,closeDdns;
+let generation=0,interval,closeDdns,closeVolume;
  /*CHART*/
 function status(p){
  if(p===memcheck)return device.memcheck==='installed';
@@ -300,6 +300,7 @@ function status(p){
 }
 const label=on=>on===null?'待确认':on?'已启用':'已停用';
 function resetDialog(){
+ closeVolume?.();closeVolume=null;
  closeDdns?.();closeDdns=null;
  diagnosis?.abort();diagnosis=null;
  generation++;clearInterval(interval);samples.length=0;
@@ -352,9 +353,146 @@ function showPlugin(p){
  });
  toggle.disabled=on===null||(!custom&&updating);
  if(!on)toggle.className='primaryGS';
+ if(p.id==='storage'&&on&&location.protocol==='https:'&&device?.volumeControl===true)
+  volumeControls(panel,toggle);
  button(buttons,'关闭',()=>modal.close());
  modal.showModal();
  if(p.metrics&&on){poll();interval=setInterval(poll,4000)}
+}
+function volumeControls(panel,toggle){
+ const disk=Array.from(panel.children),tabs=add(panel,'div','','tabsGS');
+ tabs.id='volumeTabsGS';panel.prepend(tabs);
+ const internal=button(tabs,'内置空间',()=>show(false)),external=button(tabs,'USB 与交换空间',()=>show(true));
+ const box=add(panel,'div');box.id='volumeGS';
+ const header=add(box,'div','','row');
+ add(header,'span','全系统状态');
+ const refresh=button(header,'读取状态',()=>submit(true));
+ const stats=add(box,'div');stats.id='volumeStatsGS';
+ function snapshot(info){
+  const kib=n=>Number.isSafeInteger(n)&&n>=0?(n/1024).toFixed(1)+' MiB':'未知';
+  const count=info.activeSwaps;
+  const rows=[
+   ['可用内存',kib(info.memAvailableKiB)],
+   ['ext4',info.ext4Registered===1?'已登记':info.ext4Registered===0?'未登记':'未知'],
+   ['交换可用 / 总量',kib(info.swapFreeKiB)+' / '+kib(info.swapTotalKiB)],
+   ['活动交换项',Number.isSafeInteger(count)&&count>=0?String(count):'未知']
+  ];
+  stats.replaceChildren();
+  for(const [name,value] of rows){
+   const pair=add(stats,'div');add(pair,'small',name);add(pair,'span',value);
+  }
+ }
+ add(stats,'small','手动读取内存与交换总量，不扫描 U 盘。');
+ const title=add(box,'div','','row');
+ add(title,'span','手动操作');
+ const help=add(title,'a','专用盘准备指南 ↗');
+ help.href='https://github.com/ZhiIsland/gs7-center/blob/main/handbook/reference/usb.md';
+ help.target='_blank';help.rel='noopener noreferrer';
+ const fields=add(box,'div');fields.id='volumeFieldsGS';
+ function field(name,id,example){
+  const wrap=add(fields,'label',name),input=add(wrap,example?'input':'select');
+  input.id='volume'+id+'GS';input.autocomplete='off';
+  if(example){input.placeholder=example;input.spellcheck=false;input.autocapitalize='none'}
+  return input;
+ }
+ const label=field('卷名','Label','仅填卷名'),number=field('设备号','Device','如 8:1');
+ const marker=field('卷标识','Marker','离线记录中的 16–64 位标识');
+ marker.type='password';marker.autocomplete='new-password';marker.parentElement.className='wideGS';
+ const action=field('操作','Action'),plugin=field('插件 ID','Plugin','如 example');
+ const size=field('交换文件大小','Size');
+ for(const n of [16,32,64,128])add(size,'option',n+' MiB').value=n;
+ const options={
+  check:['检查插件目录','ready','核对目录和可用空间，不写入。','目录检查通过，未预分配空间。'],
+  prepare:['创建插件目录','ready','只创建缺少的目录，不会迁移现有插件。','插件目录已就绪。'],
+  'remove-empty':['移除空目录','absent','请先停止相关插件并备份。只移除空目录。','插件目录已不存在。'],
+  'swap-prepare':['创建交换文件','ready','写入专用文件，另留 64 MiB。创建后仍需手动启用。','交换文件已就绪，尚未启用。'],
+  'swap-on':['启用交换空间','active','请先确认专用盘能持续供电，启用后严禁拔盘。','已启用。请核对活动项，切勿拔盘。'],
+  'swap-off':['停用交换空间','inactive','可用内存必须大于文件大小再加 64 MiB。','已停用指定文件。拔盘前仍需核对所有活动项和写入。'],
+  'swap-remove':['删除交换文件','absent','须先确认全系统没有活动交换项。删除无法安全擦除残留。','专用交换文件已不存在。']
+ };
+ for(const [key,[name]] of Object.entries(options))add(action,'option',name).value=key;
+ const hint=add(box,'p'),risk=add(box,'p','','note');
+ const message=add(box,'output');message.id='volumeResultGS';message.setAttribute('role','status');
+ const execute=button(box,'',()=>submit(false));execute.id='volumeSubmitGS';
+ const inputs=[label,number,marker,plugin];
+ const wipe=()=>{for(const input of inputs)input.value=''};
+ let pending,closed=false;
+ closeVolume=()=>{closed=true;pending?.abort();wipe()};
+ function show(usb){
+  for(const el of [...disk,toggle,toggle.previousElementSibling])el.hidden=usb;
+  internal.setAttribute('aria-pressed',String(!usb));external.setAttribute('aria-pressed',String(usb));
+  box.hidden=!usb;
+  if(!usb)wipe();
+ }
+ function report(text,warn=true){
+  message.classList.toggle('note',warn);message.textContent=text;
+ }
+ action.onchange=()=>{
+  const op=action.value,swap=op.startsWith('swap-');
+  plugin.parentElement.hidden=swap;size.parentElement.hidden=!swap;
+  hint.textContent=options[op][2]+(['check','prepare'].includes(op)?' 需 8 MiB，另留 64 MiB。':'');
+  risk.textContent=swap?'交换内容可能包含明文凭据。掉盘或断电可能导致系统卡死、数据损坏。':'仅限已登记、已备份的专用 ext4 卷。插拔后须重新核对设备号。';
+  execute.textContent=options[op][0];execute.className=op==='check'?'primaryGS':'dangerGS';
+  report('');
+ };
+ action.onchange();show(false);
+ const unknown='结果未确认。请先核对卷、文件和活动交换项，勿重试或拔盘。';
+ const failures={
+  busy:'已有操作正在执行，请等待并核对结果。',not_empty:'目录非空，已保留内容。',
+  denied:'检查未通过，请核对挂载、标识、权限和余量。',usage:'参数不符合要求，请重新核对。',
+  unavailable:'系统接口不可用，请核对内核支持。',active:'存在活动交换项，请勿拔盘。',
+  low_memory:'可用内存不足，请先减轻负载，保持设备连接。',swap_failed:'内核交换操作失败，请核对实际状态，勿拔盘。',
+  timeout:'设备操作超时。'+unknown,uncertain:unknown
+ };
+ async function submit(statusOnly){
+  if(pending||closed||!modal.open||box.hidden||location.protocol!=='https:'||device?.volumeControl!==true)return;
+  const op=action.value,swap=op.startsWith('swap-'),valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+  if(!statusOnly){
+   if(!valid.test(label.value))return report('请填卷名，不含路径。首位为字母或数字，只用英文、数字、下划线和连字符，最多 64 位。');
+   if(!/^(0|[1-9]\d{0,9}):(0|[1-9]\d{0,9})$/.test(number.value)||number.value.split(':').some(x=>Number(x)>4294967295))return report('请核对设备号，例如 8:1，数字不可带前导零。');
+   if(!valid.test(marker.value)||marker.value.length<16)return report('卷标识应为 16–64 位，字符规则与卷名相同。');
+   if(!swap&&(!valid.test(plugin.value)||plugin.value==='gs7-swap'))return report('请填写有效插件 ID，不能使用保留名 gs7-swap。');
+   const target='卷名 '+label.value+' · 设备号 '+number.value+' · '+(swap?size.value+' MiB':'插件 ID '+plugin.value);
+   if(!confirm(options[op][0]+'？\n'+target+'\n'+hint.textContent+'\n'+risk.textContent+'\n关闭弹窗只会停止查询，已提交的操作仍可能继续。'))return;
+  }
+  const controller=new AbortController(),signal=controller.signal;
+  pending=controller;
+  const timer=setTimeout(()=>controller.abort(),40000);
+  const controls=[...inputs,action,size,internal,refresh,execute,toggle];
+  controls.forEach(el=>el.disabled=true);
+  report(statusOnly?'正在读取全系统状态…':'已提交，正在查询。关窗不会取消操作。',false);
+  try{
+   if(statusOnly){
+    const info=await postCenter('volume:status',signal);
+    if(!closed){snapshot(info);report('',false)}
+    return;
+   }
+   const start=postCenter('volume:'+op+' '+label.value+' '+number.value+' '+marker.value+' '+(swap?size.value:plugin.value),signal);
+   wipe();
+   if(op!=='check')stats.replaceChildren();
+   const {jobId,state}=await start;
+   if(state!=='running'||typeof jobId!=='string'||!/^[a-f0-9]{32}$/.test(jobId))throw Error();
+   while(!closed&&modal.open&&!signal.aborted){
+    await new Promise(resolve=>{
+     const next=setTimeout(finish,500);
+     function finish(){clearTimeout(next);signal.removeEventListener('abort',finish);resolve()}
+     signal.addEventListener('abort',finish,{once:true});
+    });
+    if(closed||!modal.open)return;
+    if(signal.aborted)throw Error();
+    const result=await postCenter('volume:poll '+jobId,signal);
+    if(result.state==='running')continue;
+    if(result.state==='failed')return report(Object.hasOwn(failures,result.error)?failures[result.error]:unknown);
+    if(result.state!==options[op][1])throw Error();
+    return report(options[op][3],false);
+   }
+  }catch(e){
+   if(!closed)report(statusOnly?'无法读取全系统状态。':(signal.aborted?'查询超时。':'')+unknown);
+  }finally{
+   clearTimeout(timer);pending=null;
+   controls.forEach(el=>el.disabled=false);
+  }
+ }
 }
 function showImport(){
  resetDialog();

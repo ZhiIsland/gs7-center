@@ -93,6 +93,24 @@
 #gs #gsBody .memoryGS{width:46%}
 #gs dialog header>div{min-width:0;flex:1}
 #gs #gsBody>.row,#gs #gsBody input{min-width:0;max-width:100%}
+#gs #volumeTabsGS{width:100%;margin:0;justify-content:flex-start;gap:20px}
+#gs #gsBody:has(#volumeGS:not([hidden])){padding:0 0 12px;margin:12px 0;border-top:0;gap:12px}
+#gs #volumeGS{width:100%;min-width:0}
+#gs #volumeGS .row{font-weight:600}
+#gs #volumeGS .row button,#gs #volumeGS .row a{width:auto;font-size:13px;padding:6px 9px}
+#gs #volumeStatsGS,#gs #volumeFieldsGS{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin:10px 0 14px}
+#gs #volumeStatsGS{border-radius:8px;background:#0f1521;padding:8px 12px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);row-gap:4px}
+#gs #volumeStatsGS span{display:block;font-size:14px;font-variant-numeric:tabular-nums}
+#gs #volumeStatsGS>small,#gs #volumeGS .wideGS{grid-column:1/-1}
+#gs #volumeFieldsGS label{min-width:0;color:var(--muted);font-size:13px}
+#gs #volumeFieldsGS input,#gs #volumeFieldsGS select{display:block;width:100%;max-width:none;margin-top:4px;padding:9px 7px}
+#gs #volumeGS p.note{color:#ffd498;margin-top:6px}
+#gs #volumeGS output{font-size:13px}
+#gs #volumeSubmitGS{width:100%;margin-top:10px}
+@media(max-width:360px){
+ #gs #volumeFieldsGS{gap:8px}
+ #gs #volumeFieldsGS select{font-size:13px;padding-inline:3px}
+}
 @container gs7 (max-width:540px){
  #gs h1{font-size:22px}
  #gs button,#gs a,#gs input,#gs select{min-height:42px}

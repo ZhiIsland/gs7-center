@@ -21,14 +21,14 @@ struct gs_job_record {
 };
 
 /* One volatile slot. No request values in file names or process IDs. */
-static int gs_job_slot(int start){
+static int gs_job_slot(const char *name,int start){
  struct stat st;
  int dir,fd=-1;
  if(start&&mkdir(GS_JOB_HOME,0700)&&errno!=EEXIST)return -1;
  dir=open(GS_JOB_HOME,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
  if(dir<0)return -1;
  if(!fstat(dir,&st)&&st.st_uid==geteuid()&&(st.st_mode&07777)==0700){
-  fd=openat(dir,"memory",O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|
+  fd=openat(dir,name,O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|
             (start?(O_RDWR|O_CREAT):O_RDONLY),0600);
   if(fd>=0&&(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||
       (st.st_mode&07777)!=0600||st.st_nlink!=1)){
@@ -39,12 +39,12 @@ static int gs_job_slot(int start){
  return fd;
 }
 
-static int gs_job_prepare(int input,int lock,int slot){
+static int gs_job_isolate(int input,int lock,int slot,unsigned seconds){
  int i,nullfd;
  long limit=sysconf(_SC_OPEN_MAX);
  struct sigaction def;
  sigset_t empty;
- if(limit<6||limit>INT_MAX||input<3||lock<3||slot<3)return -1;
+ if(limit<6||limit>INT_MAX||slot<3)return -1;
  memset(&def,0,sizeof(def));
  def.sa_handler=SIG_DFL;
  sigemptyset(&def.sa_mask);
@@ -52,7 +52,7 @@ static int gs_job_prepare(int input,int lock,int slot){
   if(i!=SIGSTOP&&i!=SIGKILL&&sigaction(i,&def,NULL)&&errno!=EINVAL)return -1;
  sigemptyset(&empty);
  if(chdir("/")||sigprocmask(SIG_SETMASK,&empty,NULL))return -1;
- alarm(4);
+ alarm(seconds);
  nullfd=open("/dev/null",O_RDWR);
  if(nullfd<0)return -1;
  for(i=0;i<3;i++)if(dup2(nullfd,i)<0)return -1;
@@ -63,28 +63,35 @@ static int gs_job_prepare(int input,int lock,int slot){
 #endif
  for(i=3;i<limit;i++)
   if(i!=input&&i!=lock&&i!=slot&&close(i)<0&&errno!=EBADF)return -1;
- return gs_mem_identity();
+ return 0;
 }
 
-static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_reply *reply){
- struct gs_job_record rec={0};
+static int gs_job_token(char id[33]){
+ int rng,i;
  unsigned char token[16];
  const char hex[]="0123456789abcdef";
- sigset_t all,previous;
- int rng,slot,rc=-1,i;
- pid_t pid;
  rng=open("/dev/urandom",O_RDONLY|O_CLOEXEC);
  if(rng<0)return -1;
  ssize_t n=read(rng,token,sizeof(token));
  close(rng);
  if(n!=sizeof(token))return -1;
  for(i=0;i<16;i++){
-  rec.id[2*i]=hex[token[i]>>4];
-  rec.id[2*i+1]=hex[token[i]&15];
+  id[2*i]=hex[token[i]>>4];
+  id[2*i+1]=hex[token[i]&15];
  }
+ id[32]=0;
+ return 0;
+}
+
+static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_reply *reply){
+ struct gs_job_record rec={0};
+ sigset_t all,previous;
+ int slot,rc=-1;
+ pid_t pid;
+ if(gs_job_token(rec.id))return -1;
  rec.started=gs_mem_ms();
  rec.device=st->st_dev;rec.inode=st->st_ino;rec.changed=st->st_ctim;
- slot=gs_job_slot(1);
+ slot=gs_job_slot("memory",1);
  if(slot<0)return -1;
  if(rec.started<0||flock(slot,LOCK_EX|LOCK_NB)||ftruncate(slot,0)||
     pwrite(slot,&rec,sizeof(rec),0)!=sizeof(rec))goto done;
@@ -93,7 +100,7 @@ static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_r
  pid=fork();
  if(pid==0){
   /* Keep both inherited file locks until exit. Publish completion last. */
-  if(gs_job_prepare(input,lock,slot)||gs_memrun(input,rec.values))_exit(1);
+  if(input<3||lock<3||gs_job_isolate(input,lock,slot,4)||gs_mem_identity()||gs_memrun(input,rec.values))_exit(1);
   if(pwrite(slot,rec.values,sizeof(rec.values),offsetof(struct gs_job_record,values))!=sizeof(rec.values))_exit(1);
   rec.complete=1;
   _exit(pwrite(slot,&rec.complete,1,offsetof(struct gs_job_record,complete))==1?0:1);
@@ -113,7 +120,7 @@ static int gs_job_poll(const char *id,const struct stat *st,struct gs_job_reply 
  int slot,busy,rc=-1;
  long long now=gs_mem_ms();
  if(strlen(id)!=32||strspn(id,"0123456789abcdef")!=32)return -1;
- slot=gs_job_slot(0);
+ slot=gs_job_slot("memory",0);
  if(slot<0)return -1;
  busy=flock(slot,LOCK_SH|LOCK_NB);
  if(busy&&errno!=EWOULDBLOCK)goto done;

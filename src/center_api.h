@@ -15,6 +15,7 @@
 #include "package.h"
 #include "ddns_status.h"
 #include "ddns_control.h"
+#include "volume_web.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -70,6 +71,11 @@ static void gs_reply(FILE *stream,const char *op){
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
 #if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(!strncmp(op,"volume:",7)){
+  if(!GS_DDNS_WEB||gs_update("status",bits)||bits[3]!='1'||gs_volume_command(stream,op+7))
+   fputs("{\"ok\":false,\"error\":\"volume_rejected\"}",stream);
+  return;
+ }
  if(!strncmp(op,"ddns:",5)){
   if(gs_ddns_command(stream,op+5))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
   return;
@@ -86,6 +92,9 @@ static void gs_reply(FILE *stream,const char *op){
 #endif
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  gs_ddns_status(stream);
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true",stream);
+#endif
  if(bits[3]=='1'){
   struct statvfs space;
   long long avail=-1,total=-1;

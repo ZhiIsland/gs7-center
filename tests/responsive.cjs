@@ -20,6 +20,9 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   try {
     ctx = await browser.newContext({serviceWorkers:'block'});
     const errors = [];
+    const volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
+    const system={ok:true,ext4Registered:1,memAvailableKiB:1048576,swapTotalKiB:32768,swapFreeKiB:16384,activeSwaps:1};
+    let volumeControl=true,reply,invalidJob=false;
     let tick=0,cpu=0,stall=false,held;
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -28,13 +31,23 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       const request = route.request(), url = new URL(request.url());
       if (url.href === 'https://zhiisland.github.io/gs7-center/catalog.json')
         return route.fulfill({json:JSON.parse(read('docs/catalog.json')),headers:{'Access-Control-Allow-Origin':'*'}});
-      if (url.origin + '/' !== base) return route.abort();
+      if (url.origin + '/' !== base && url.origin + '/' !== base.replace('https:', 'http:')) return route.abort();
       if (url.pathname === '/') return route.fulfill({contentType:'text/html', body:html});
       if (/^\/images\/gs7-center\/[a-z]+\.png$/.test(url.pathname))
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252]}});
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl}});
+      if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('volume:')) {
+        const body=request.postData();
+        volumeRequests.push(body);
+        assert.equal(url.protocol,'https:');
+        assert.equal(request.method(),'POST');
+        assert.equal(request.headers()['x-gs7-center'],'1');
+        const json=body==='volume:status'?system:body===poll?reply:
+          {ok:true,state:'running',jobId:invalidJob?'bad':jobId};
+        return route.fulfill({json});
+      }
       if (url.pathname === '/cpu_ram_status.asp') {
         if(stall){stall=false;held=route;return;}
         cpu+=Math.round(19+Math.sin(++tick*1.2)*6);
@@ -87,6 +100,18 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         }
         if(id==='storage')assert.match(await page.locator('#gsCapacity').innerText(),/39[.]3 MiB，可用 66[.]1%/);
         await check(id,id==='monitor'||id==='storage');
+        if(id==='storage'){
+          await click('#volumeTabsGS button:last-child');
+          assert.equal(volumeRequests.length,0);
+          await click('#volumeGS button:text("读取状态")');
+          await page.waitForSelector('#volumeStatsGS:has-text("1024.0 MiB")');
+          assert.deepEqual(volumeRequests.splice(0),['volume:status']);
+          await check('usb',true);
+          await page.locator('#volumeActionGS').selectOption('swap-on');
+          await check('swap',true);
+          await click('#volumeTabsGS button:first-child');
+          assert.ok(await page.locator('#gsCapacity').isVisible());
+        }
         await click('#gsClose');
       }
       await click('#marketGS');
@@ -113,6 +138,76 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await page.waitForFunction(()=>document.querySelector('[data-metric=ram] b').innerText.endsWith('%'));
     await held.abort();
     await click('#gsClose');
+    const openUSB=async()=>{
+      await click('.tileGS[data-id=storage]');
+      await click('#volumeTabsGS button:last-child');
+    };
+    await openUSB();
+    const fill=async(op,volume='TESTVOL')=>{
+      await page.locator('#volumeActionGS').selectOption(op);
+      await page.locator('#volumeLabelGS').fill(volume);
+      await page.locator('#volumeDeviceGS').fill('8:1');
+      await page.locator('#volumeMarkerGS').fill('synthetic-marker-01');
+      if(op.startsWith('swap-'))await page.locator('#volumeSizeGS').selectOption('32');
+      else await page.locator('#volumePluginGS').fill('demo');
+    };
+    const submit=async(accept=true)=>{
+      let prompt;
+      page.once('dialog',d=>{prompt=d.message();return accept?d.accept():d.dismiss()});
+      await click('#volumeSubmitGS');
+      assert.match(prompt,/TESTVOL · 设备号 8:1 · (插件 ID demo|32 MiB)/);
+      assert.ok(!prompt.includes('synthetic-marker-01'));
+    };
+    const message=text=>page.waitForSelector('#volumeResultGS:has-text("'+text+'")');
+    await fill('prepare','../bad');await click('#volumeSubmitGS');await message('请填卷名');
+    await fill('check');await page.locator('#volumeDeviceGS').fill('08:01');
+    await click('#volumeSubmitGS');await message('前导零');
+    await fill('check');await page.locator('#volumeMarkerGS').fill('short');
+    await click('#volumeSubmitGS');await message('卷标识应');
+    await fill('remove-empty');await page.locator('#volumePluginGS').fill('gs7-swap');
+    await click('#volumeSubmitGS');await message('保留名');
+    await fill('swap-on');await submit(false);
+    assert.deepEqual(volumeRequests,[]);
+    for(const [op,state,text] of [
+      ['check','ready','检查通过'],['prepare','ready','目录已就绪'],['remove-empty','absent','目录已不存在'],
+      ['swap-prepare','ready','尚未启用'],['swap-on','active','已启用'],['swap-off','inactive','已停用'],
+      ['swap-remove','absent','文件已不存在'],['prepare','failed','已有操作']
+    ]){
+      reply={ok:true,state,error:state==='failed'?'busy':undefined};
+      await fill(op);await submit();await message(text);
+      assert.deepEqual(volumeRequests.splice(0),['volume:'+op+' TESTVOL 8:1 synthetic-marker-01 '+(op.startsWith('swap-')?'32':'demo'),poll]);
+      assert.equal(await page.locator('#volumeMarkerGS').inputValue(),'');
+    }
+    invalidJob=true;
+    await fill('swap-off');await submit();await message('结果未确认');
+    assert.equal(volumeRequests.splice(0).length,1);
+    invalidJob=false;
+    reply={ok:true,state:'running'};
+    const running=async()=>{
+      const sent=page.waitForRequest(req=>req.postData()===poll);
+      await fill('prepare');await submit();await sent;
+      assert.ok(await page.locator('#volumeSubmitGS').isDisabled());
+      assert.ok(await page.locator('#gsActions button:text("停用插件")').isDisabled());
+    };
+    await running();await page.clock.fastForward(41000);await message('查询超时');
+    assert.equal(volumeRequests.splice(0).filter(item=>item!==poll).length,1);
+    await running();await page.keyboard.press('Escape');
+    await page.waitForSelector('#volumeGS',{state:'detached'});
+    const prior=volumeRequests.length;
+    await page.clock.fastForward(45000);assert.equal(volumeRequests.length,prior);
+    assert.ok(await page.evaluate(()=>['TESTVOL','synthetic-marker-01'].every(s=>
+      ![JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.body.innerText].some(v=>v.includes(s)))));
+    await openUSB();
+    assert.equal(await page.locator('#volumeLabelGS').inputValue(),'');
+    await click('#gsClose');
+    for(const origin of [base.replace('https:','http:'),base]){
+      volumeControl=origin!==base;
+      await page.goto(origin);await page.waitForSelector('#disksGS b');
+      await click('.tileGS[data-id=storage]');
+      assert.equal(await page.locator('#volumeTabsGS').count(),0);
+      await click('#gsClose');
+    }
+    assert.equal(volumeRequests.length,prior);
     assert.deepEqual(errors,[]);
     console.log(session,'PASS 320, 390, desktop and narrow desktop container (mock center only)');
   } finally {

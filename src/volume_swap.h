@@ -106,7 +106,7 @@ static int handle_swap(const struct request *r,const struct sample *a) {
     }
     if (r->action==SWAP_OFF) {
         if (!mine) return DENIED;
-        long long available=memory_kib("MemAvailable:");
+        long long available=gs_volume_memory(NULL,NULL);
         if (available<=(long long)((r->swap_bytes+SWAP_RESERVE)/1024)) return LOW_MEMORY;
         if (swapoff(path)) return SWAP_FAILURE;
     } else if (swapon(path,0)) return SWAP_FAILURE;

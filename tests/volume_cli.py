@@ -218,7 +218,7 @@ def run(uid):
             '--tmpfs', f'/work:rw,exec,nosuid,nodev,size=32m,uid={uid},mode=0700',
             '--tmpfs', f'/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,uid={uid},mode=0700',
             '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
-    for header in ('volume_cli.h', 'volume_swap.h'):
+    for header in ('volume_cli.h', 'volume_swap.h', 'volume_stats.h'):
         args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
     args.extend(['gs7-dev:arm64', 'sh', '-s'])
     cid = subprocess.check_output(args, text=True, timeout=15).strip()

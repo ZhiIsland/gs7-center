@@ -6,40 +6,9 @@
 enum { BUSY=4, NOT_EMPTY=5, UNCERTAIN=6 };
 static int isolated(const struct request *r);
 
-static long long memory_kib(const char *field) {
-    FILE *f=fopen("/proc/meminfo","re");
-    char line[256],key[64];
-    long long result=-1,n;
-    if (!f) return -1;
-    while (fgets(line,sizeof(line),f))
-        if (sscanf(line,"%63s %lld kB",key,&n)==2 && !strcmp(key,field)) {
-            result=n; break;
-        }
-    fclose(f);
-    return result;
-}
+#include "volume_stats.h"
 
 static int volume_status(void) {
-    char line[256],name[64];
-    int ext4=-1,swaps=-1;
-    FILE *f=fopen("/proc/filesystems","re");
-    if (f) {
-        ext4=0;
-        while (fgets(line,sizeof(line),f))
-            if (sscanf(line,"%63s",name)==1 && !strcmp(name,"ext4")) ext4=1;
-        if (ferror(f)) ext4=-1;
-        fclose(f);
-    }
-    f=fopen("/proc/swaps","re");
-    if (f) {
-        if (fgets(line,sizeof(line),f) && !strncmp(line,"Filename",8)) swaps=0;
-        while (swaps>=0 && fgets(line,sizeof(line),f)) {
-            if (!strchr(line,'\n')) { swaps=-1; break; }
-            swaps++;
-        }
-        if (ferror(f)) swaps=-1;
-        fclose(f);
-    }
     struct statfs fs;
     long long free_kib=-1;
     int fd=open("/jffs",DIRECTORY);
@@ -48,10 +17,7 @@ static int volume_status(void) {
             free_kib=(long long)fs.f_bavail*fs.f_bsize/1024;
         close(fd);
     }
-    printf("{\"ok\":true,\"ext4Registered\":%d,\"jffsFreeKiB\":%lld,"
-           "\"memAvailableKiB\":%lld,\"swapTotalKiB\":%lld,"
-           "\"swapFreeKiB\":%lld,\"activeSwaps\":%d}\n",ext4,free_kib,
-           memory_kib("MemAvailable:"),memory_kib("SwapTotal:"),memory_kib("SwapFree:"),swaps);
+    gs_volume_stats(stdout,free_kib);
     return 0;
 }
 
