@@ -70,6 +70,11 @@ set -eu
 printf '%s\n' "$@" >> /tmp/args
 while test -f /tmp/hold; do sleep .05; done
 read -r code < /tmp/code
+if test "$1" = swap-info; then
+    test "$#" = 4
+    cat /tmp/listing
+    exit "$code"
+fi
 if test "$1" = devices || test "$1" = candidates; then
     test "$#" = 1
     cat /tmp/listing
@@ -146,7 +151,7 @@ def exercise(cid):
 
     run('sh', '-s', data=SETUP.encode())
     secure, plain = api('status'), api('status', False)
-    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker', 'volumeSetup'):
+    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker', 'volumeSetup', 'volumeSwapInfo'):
         assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
@@ -276,7 +281,36 @@ def exercise(cid):
             if result.get('state') != 'running':
                 return query,result
             time.sleep(.05)
-        raise AssertionError('unfinished registration task')
+        raise AssertionError('unfinished volume task')
+
+    info = f'volume:swap-info {LABEL} {DEVICE} {MARKER}'
+    reject(info, False)
+    for bad in (info+' 16',info.replace(LABEL,'../x'),info.replace(DEVICE,'8:01'),
+                info.replace(MARKER,'short'),info.rsplit(' ',1)[0]):
+        reject(bad)
+    assert 'volumeSwapInfo' not in api('off:storage')
+    reject(info)
+    assert api('on:storage')['volumeSwapInfo']
+    def snapshot(raw,code=0):
+        run('sh','-ec',f'echo {code} >code; : >args; cat >listing',data=raw)
+        poll,reply=completed(info)
+        assert run('cat','args').decode().splitlines()==['swap-info','/tmp/mnt/'+LABEL,DEVICE,MARKER]
+        return poll,reply
+    for state in ('absent','inactive','active'):
+        for size in ([0] if state=='absent' else [16,32,64,128]):
+            record=dict(ok=True,state=state,sizeMiB=size)
+            raw=(json.dumps(record,separators=(',',':'))+chr(10)).encode()
+            poll,reply=snapshot(raw)
+            assert reply==record
+            reject(poll)
+            assert not run('cat','jobs/volume')
+    assert snapshot(raw,6)[1]==dict(ok=True,state='failed',error='uncertain')
+    for bad in (raw[:-1],raw+raw,raw+b'junk',raw+b'\x00',b'x'*2048,
+                raw.replace(b'128',b'0'),raw.replace(b'128',b'48'),raw.replace(b'128',b'0128'),
+                raw.replace(b'active',b'absent'),raw.replace(b'active',b'unknown'),
+                raw.replace(b'128',b'128,"extra":"mock"')):
+        assert snapshot(bad)[1]==dict(ok=True,state='failed',error='unavailable')
+    print('PASS swap-info: HTTPS/storage, exact target, all capacities, single-use and malformed output')
 
     def listing(items):
         data = json.dumps(dict(ok=True,state='ready',devices=items),separators=(',',':'))

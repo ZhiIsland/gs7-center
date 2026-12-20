@@ -80,7 +80,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P6-04 外置卷只读探测 | ARM64 容器原型通过，待 M07 | tests/volume_probe.py 在 tmpfs 上核对挂载表、卷标记、权限与余量，验证目录替换及模拟超时后重试。未接入启动或测试真实掉盘 |
 | P6-05 挂载变化 | ARM64 模拟通过，待 M07 | tests/volume_probe.py 覆盖挂载 ID 变化、叠加挂载和最后一次容量查询中目录丢失 |
 | P6-06 外置卷与交换文件 | ARM64 容器和[虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/65092ba/docs/validation.md)通过，待 M07、M08 | tests/volume_cli.py 模拟系统调用。标准版和紧凑版的工具在 Alpine 6.12 虚拟机实际换页，验证 16 MiB 交换文件及活动时禁止删除。未验证 GS7 内核 |
-| P6-07 HTTPS 存储弹窗 | 隔离测试通过，待 M03、M07、M08 | [七项手动操作](../reference/usb.md#在-https-后台操作)沿用原厂会话。tests/volume_web.py 和 tests/responsive.cjs 的接口与布局模拟验证通过。另有[虚拟机管理接口验证](https://github.com/ZhiIsland/gs7-firmware/blob/a02d310/docs/validation.md)。检查单任务、查询不重复执行、关窗和 40 秒轮询超时 |
+| P6-07 HTTPS 存储弹窗 | 隔离测试通过，待 M03、M07、M08 | [含单盘虚拟内存检查的手动操作](../reference/usb.md#在-https-后台操作)沿用原厂会话。tests/volume_web.py 和 tests/responsive.cjs 的接口与布局模拟验证通过。另有[虚拟机管理接口验证](https://github.com/ZhiIsland/gs7-firmware/blob/a02d310/docs/validation.md)。检查单任务、查询不重复执行、关窗和 40 秒轮询超时 |
 | P7-01 ddns-go 启停 | 隔离容器通过，待 M09 | tests/ddns_runtime.py 验证 v6.18.2 的 -noweb 参数，十次采样未见 TCP 监听，SIGTERM 停止退出码 143。未验证真实解析或接入设备 |
 | P7-02 实例监管 | 断网容器原型通过，待 M09 | tests/ddns_lifecycle.py 和 tests/ddns_supervisor.py 验证重复启动、限次重启及停止隔离。该原型仅支持测试配置 |
 | P7-03 回环服务验证 | 隔离容器通过，待 M09 | tests/ddns_mock.py 断网对照组无请求。仅在测试容器内映射联网探测域名后，原版客户端向本地模拟服务提交 A 记录请求并识别 HTTP 200 与 503。未更新真实域名 |

@@ -424,11 +424,17 @@ function volumeControls(panel,toggle,usbAction){
   add(more,'small','ext4 支持 · '+(info.ext4Registered===1?'已登记':info.ext4Registered===0?'未登记':'未知'));
  }
  const groups=add(tasks,'div');groups.id='volumeGroupsGS';
+ const swapInfo=add(tasks,'div');swapInfo.id='volumeSwapInfoGS';
+ const swapHead=add(swapInfo,'div','','row');
+ add(swapHead,'small','只查看虚拟内存文件，不做更改。');
+ const inspect=button(swapHead,'检查这只 U 盘',()=>submit('swap-info'));inspect.id='volumeInspectGS';
+ const swapNote=add(swapInfo,'output');swapNote.id='volumeSwapNoteGS';swapNote.setAttribute('role','status');
  const actions=add(tasks,'div');actions.id='volumeActionGS';
  const choices=add(tasks,'div');choices.id='volumeChoicesGS';
  const plugin=field(choices,'插件 ID','Plugin','如 example');
  const size=field(choices,'虚拟内存大小','Size');
- for(const n of [16,32,64,128])add(size,'option',n+' MiB').value=n;
+ const swapSizes=[16,32,64,128];
+ for(const n of swapSizes)add(size,'option',n+' MiB').value=n;
  const options={
   check:['检查文件夹','ready','只检查文件夹和可用空间。','目录检查通过，未预分配空间。'],
   prepare:['创建文件夹','ready','仅创建缺少的文件夹，不移动已有文件。','插件目录已就绪。'],
@@ -488,10 +494,41 @@ function volumeControls(panel,toggle,usbAction){
  const free=item=>item.freeKiB>=1048576?(item.freeKiB/1048576).toFixed(1)+' GiB':Math.floor(item.freeKiB/1024)+' MiB';
  const identity=item=>'可用 '+free(item)+' · 核对码 '+item.marker.slice(-4);
  let selected,candidate,expires=0,manualMode=!picker,action,pending,closed=false;
- let usingFile=false,binary;
+ let usingFile=false,binary,swapState;
+ const canInspect=()=>selected&&!manualMode&&device?.volumePicker===true&&device.volumeSwapInfo===true&&groupOf(action)==='swap';
+ const allowedSwap={active:['swap-off'],inactive:['swap-on','swap-remove'],absent:['swap-prepare']};
+ function resetSwap(keepSize=false){
+  swapState=null;swapNote.textContent='';swapNote.classList.remove('note');
+  if(!keepSize)size.selectedIndex=0;
+ }
+ function updateSwap(){
+  swapInfo.hidden=!canInspect();
+  const known=swapState==='active'||swapState==='inactive';
+  size.disabled=!!pending||known;
+  for(const [op,el] of Object.entries(buttons)){
+   if(groupOf(op)==='swap')el.disabled=!!pending||!!swapState&&!allowedSwap[swapState].includes(op);
+  }
+  if(groupOf(action)==='swap'){
+   hint.textContent=known&&action==='swap-off'?'关闭前，请确保路由器可用内存超过 '+(Number(size.value)+64)+' MiB。可点「读取状态」查看。':
+    known&&action==='swap-on'?'可在内存不足时临时使用 U 盘。开启后严禁拔盘。':options[action][2];
+  }
+ }
+ function displaySwap({state,sizeMiB}){
+  if(!canInspect()||typeof state!=='string'||!Object.hasOwn(allowedSwap,state)||
+     (state==='absent'?sizeMiB!==0:!swapSizes.includes(sizeMiB)))throw Error();
+  swapState=state;
+  if(state!=='absent')size.value=String(sizeMiB);
+  if(!allowedSwap[state].includes(action))choose(allowedSwap[state][0]);
+  const summary=state==='active'?sizeMiB+' MiB 正在使用，严禁拔盘。需要停用时，请确认关闭虚拟内存。':
+   state==='inactive'?sizeMiB+' MiB 文件已创建，当前未开启。可按需开启或删除。移除 U 盘前仍须核对其他读写并安全卸载。':
+   '未找到虚拟内存文件。需要时可选择大小并创建。此结果不能判断能否拔盘。';
+  swapNote.textContent=selected.label+' · '+summary;
+  swapNote.classList.toggle('note',state==='active');
+ }
  const canImport=()=>!closed&&selected&&!manualMode&&action==='ddns-install'&&canInstallDdnsUsb()&&
   device.volumePicker===true&&device.volumeDdnsImport===true&&device.ddnsGo.upload===true;
  function sourceState(){
+  updateSwap();
   source.hidden=!canImport();fileBox.hidden=source.hidden||!usingFile;
   online.setAttribute('aria-pressed',String(!usingFile));local.setAttribute('aria-pressed',String(usingFile));
   browse.disabled=!!pending||!window.crypto?.subtle;
@@ -508,7 +545,7 @@ function volumeControls(panel,toggle,usbAction){
  }
  function setPending(controller){
   pending=controller;
-  const controls=[...inputs,...Object.values(buttons),...Object.values(groupButtons),...drives.children,manual,discover,candidates,register,size,internal,refresh,execute,toggle,prepare,manage,online,local,input];
+  const controls=[...inputs,...Object.values(buttons),...Object.values(groupButtons),...drives.children,manual,discover,candidates,register,size,inspect,internal,refresh,execute,toggle,prepare,manage,online,local,input];
   controls.forEach(el=>el.disabled=!!pending);
   sourceState();
  }
@@ -527,7 +564,7 @@ function volumeControls(panel,toggle,usbAction){
   finally{clearTimeout(timer);setPending(null)}
  };
  function forget(){
-  selected=null;candidate=null;expires=0;usingFile=false;binary=null;sourceState();
+  selected=null;candidate=null;expires=0;usingFile=false;binary=null;resetSwap();sourceState();
   registration.hidden=true;targetDisk.textContent='';newDisk.hidden=!setup||manualMode;
   tasks.hidden=!manualMode;drives.replaceChildren();found.textContent=initial;
   result.classList.remove('note');
@@ -603,6 +640,8 @@ function volumeControls(panel,toggle,usbAction){
   message.classList.toggle('note',warn);message.textContent=text;
  }
  function choose(op){
+  if(groupOf(op)!=='swap')resetSwap();
+  else if(swapState&&!allowedSwap[swapState].includes(op))op=allowedSwap[swapState][0];
   action=op;usingFile=false;binary=null;
   const key=groupOf(op),swap=key==='swap',ddns=key==='ddns';
   actions.dataset.group=key;
@@ -633,7 +672,7 @@ function volumeControls(panel,toggle,usbAction){
  };
  async function submit(op){
   if(pending||closed||!modal.open||box.hidden||location.protocol!=='https:'||device?.volumeControl!==true)return;
-  const blank=op==='candidates',registering=op==='register';
+  const blank=op==='candidates',registering=op==='register',inspecting=op==='swap-info';
   const statusOnly=op==='status',searching=op==='devices'||blank,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
   const preparing=op==='prepare'&&['ddns-install','ddns-export'].includes(action);
   let parameter,body='volume:'+op;
@@ -649,7 +688,12 @@ function volumeControls(panel,toggle,usbAction){
    }
    forget();
    if(blank)expires=performance.now()+60000;
+  }else if(inspecting){
+   if(!canInspect())return;
+   body+=' '+selected.label+' '+selected.device+' '+selected.marker;
+   resetSwap();swapNote.textContent='正在检查，请勿拔盘…';report('');
   }else if(!statusOnly){
+   if(swap&&swapState&&!allowedSwap[swapState].includes(op))return;
    if(!Object.hasOwn(options,op)||((ddns||preparing)&&device.volumeDdns!==true)||(op==='ddns-install'&&!canInstallDdnsUsb()))return;
    if(!manualMode&&(!selected||device.volumePicker!==true)){
     discover.focus();return report('请先查找并选择 U 盘。');
@@ -678,6 +722,7 @@ function volumeControls(panel,toggle,usbAction){
    const description=preparing?'只创建 DDNS-Go 文件夹，不安装或运行程序。':hint.textContent;
    if(!confirm(options[op][0]+'？\n'+target+'\n'+description+'\n'+risk.textContent+'\n关闭弹窗只会停止查询，已提交的操作仍可能继续。'))return;
    body+=' '+disk.label+' '+disk.device+' '+disk.marker+' '+parameter;
+   if(swap)resetSwap(true);
   }
   const controller=new AbortController(),signal=controller.signal;
   setPending(controller);
@@ -687,7 +732,7 @@ function volumeControls(panel,toggle,usbAction){
   if(registering){found.textContent='正在登记，请勿拔盘…';newDisk.hidden=true}
   else if(searching){found.textContent=blank?'正在查找可登记的空盘…':'正在查找 U 盘…';report('')}
   else if(statusOnly){stats.hidden=false;stats.replaceChildren();add(stats,'small','正在读取全系统状态…')}
-  else report('已提交，正在查询。关窗不会取消操作。',false);
+  else if(!inspecting)report('已提交，正在查询。关窗不会取消操作。',false);
   try{
    if(statusOnly){
     const info=await postCenter(body,signal);
@@ -696,7 +741,7 @@ function volumeControls(panel,toggle,usbAction){
    }
    const start=postCenter(body,signal);
    body='';wipe();
-   if(swap)stats.hidden=true;
+   if(swap&&!inspecting)stats.hidden=true;
    const {jobId,state}=await start;
    if(state!=='running'||typeof jobId!=='string'||!/^[a-f0-9]{32}$/.test(jobId))throw Error();
    while(!closed&&modal.open&&!signal.aborted){
@@ -709,6 +754,7 @@ function volumeControls(panel,toggle,usbAction){
     if(signal.aborted)throw Error();
     const answer=await postCenter('volume:poll '+jobId,signal);
     if(answer.state==='running')continue;
+    if(inspecting)return displaySwap(answer);
     if(searching){
      if(answer.state!=='ready')throw Error();
      return listDrives(answer.devices,blank);
@@ -737,7 +783,10 @@ function volumeControls(panel,toggle,usbAction){
    }
   }catch(e){
    if(!closed){
-    if(registering&&e?.registrationRejected){
+    if(inspecting){
+     resetSwap();swapNote.classList.add('note');
+     swapNote.textContent=(signal.aborted?'检查超时。':'未能确认这只 U 盘的状态。')+'请勿拔盘，稍后点「检查这只 U 盘」重试。';
+    }else if(registering&&e?.registrationRejected){
      forget();result.classList.add('note');result.textContent='登记请求被拒绝。'+repeat;
     }else if(registering){
      forget();newDisk.hidden=true;result.classList.add('note');

@@ -36,11 +36,13 @@ static int manage(const struct request *r) {
     if (r->action==REGISTER) return register_volume(r);
     struct sample a,b,c;
     if (!sample_volume(r,&a,1)) return DENIED;
-    if (flock(a.held[0],(r->action==CHECK?LOCK_SH:LOCK_EX)|LOCK_NB)) return BUSY;
+    int lock=r->action==CHECK || r->action==SWAP_INFO ? LOCK_SH : LOCK_EX;
+    if (flock(a.held[0],lock|LOCK_NB)) return BUSY;
     if (!sample_volume(r,&b,1) || !same_tree(&a,&b) ||
         !sample_volume(r,&c,0) || !same_tree(&a,&c)) return DENIED;
     if (r->action>=DDNS_EXPORT) return a.held[3]<0?DENIED:handle_ddns(r,&a);
     if (r->action==CHECK) return ELIGIBLE;
+    if (r->action==SWAP_INFO) return inspect_swap(r,&a);
     if (r->action==REMOVE_EMPTY) {
         if (a.held[3]<0) return ELIGIBLE;
         if (unlinkat(a.held[2],r->plugin,AT_REMOVEDIR))
@@ -82,7 +84,8 @@ int main(int argc,char **argv) {
         return rc?failure(rc):0;
     }
     struct request r={0};
-    if (argc==5 && !strcmp(argv[1],"register")) {
+    if (argc==5 && !strcmp(argv[1],"swap-info")) r.action=SWAP_INFO;
+    else if (argc==5 && !strcmp(argv[1],"register")) {
         uint64_t id;
         if (argv[4][0]=='0' || !decimal(argv[4],&id) || id>UINT_MAX) return failure(INVALID);
         r.action=REGISTER;
@@ -128,9 +131,13 @@ int main(int argc,char **argv) {
         !device_ok(r.device)) return failure(INVALID);
     if (r.action!=REGISTER) {
         r.marker=argv[4];
-        r.plugin=r.action>=SWAP_PREPARE && r.action<=SWAP_REMOVE?"gs7-swap":argv[5];
+        r.plugin=r.action>=SWAP_PREPARE && r.action<=SWAP_INFO?"gs7-swap":argv[5];
         if (!component(r.marker) || strlen(r.marker)<16 || !component(r.plugin) ||
             (r.action<SWAP_PREPARE && !strcmp(r.plugin,"gs7-swap"))) return failure(INVALID);
+    }
+    if (r.action==SWAP_INFO) {
+        int rc=swap_info_command(&r);
+        return rc?failure(rc):0;
     }
     int rc=isolated(&r);
     if (rc) return failure(rc);

@@ -22,7 +22,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     const errors = [];
     const serviceRequests=[],volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
     const system={ok:true,ext4Registered:1,memAvailableKiB:1048576,swapTotalKiB:32768,swapFreeKiB:16384,activeSwaps:1};
-    let volumeControl=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,volumeSetup=true,reply,invalidJob=false,rejectSetup=false;
+    let volumeControl=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,volumeSetup=true,volumeSwapInfo=true,reply,invalidJob=false,rejectSetup=false;
     let tick=0,cpu=0,stall=false,held,serviceState='running';
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +37,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeDdnsImport:true,
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeSwapInfo,volumeDdnsImport:true,
           ddnsGo:{control:true,state:'absent',upload:true,download:true,freeKiB:6000,requiredKiB:14721}}});
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
         const body=request.postData();
@@ -83,6 +83,13 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await click('#volumeFindGS');
       await page.waitForSelector('#volumeFindGS:enabled');
       assert.deepEqual(volumeRequests.splice(0),['volume:devices',poll]);
+    };
+    const swapNote=page.locator('#volumeSwapNoteGS'),swapSize=page.locator('#volumeSizeGS');
+    const inspectSwap=async(state,sizeMiB,disk=firstDrive)=>{
+      reply={ok:true,state,sizeMiB};
+      await click('#volumeInspectGS');
+      await page.waitForSelector('#volumeInspectGS:enabled');
+      assert.deepEqual(volumeRequests.splice(0),['volume:swap-info '+disk.label+' '+disk.device+' '+disk.marker,poll]);
     };
     const blank={label:'DATA16',device:'8:19',mountId:123456789,freeKiB:15*1024*1024};
     const spare={label:'EXPAND',device:'8:17',mountId:4294967295,freeKiB:30*1024*1024};
@@ -173,6 +180,14 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           await click('#volumeSourceGS button:text("在线下载")');
           assert.ok(await page.locator('#volumeBrowseGS').isHidden());
           assert.ok(await page.locator('#volumeSubmitGS').isEnabled());
+          await choose('swap-on');assert.deepEqual(volumeRequests,[]);
+          await inspectSwap('active',64);
+          assert.equal(await chosen(),'swap-off');
+          assert.equal(await swapSize.inputValue(),'64');assert.ok(await swapSize.isDisabled());
+          assert.match(await swapNote.innerText(),/TESTVOL · 64 MiB 正在使用，严禁拔盘/);
+          assert.match(await page.locator('#volumeTasksGS').innerText(),/关闭前，请确保路由器可用内存超过 128 MiB。可点「读取状态」查看。/);
+          await check('swap-active',true);
+          await choose('ddns-install');assert.equal(await swapNote.textContent(),'');
           await click('#volumeGS button:text("读取状态")');
           await page.waitForSelector('#volumeStatsGS:has-text("1024.0 MiB")');
           assert.deepEqual(volumeRequests.splice(0),['volume:status']);
@@ -322,6 +337,42 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await pickedSubmit('#volumeSubmitGS');
     await page.waitForSelector('#volumeResultGS:has-text("已安装到 USB")');
     assert.deepEqual(volumeRequests.splice(0),['volume:ddns-install BACKUP 8:2 synthetic-marker-02 ddns-go',poll]);
+    await choose('swap-on');assert.deepEqual(volumeRequests,[]);
+    await inspectSwap('inactive',128,otherDrive);
+    assert.equal(await chosen(),'swap-on');assert.equal(await swapSize.inputValue(),'128');
+    assert.match(await swapNote.innerText(),/BACKUP · 128 MiB 文件已创建/);
+    await choose('swap-remove');assert.ok(await swapSize.isDisabled());
+    await inspectSwap('absent',0,otherDrive);
+    assert.equal(await chosen(),'swap-prepare');assert.ok(await swapSize.isEnabled());
+    assert.match(await swapNote.innerText(),/未找到虚拟内存文件/);
+    for(const [state,size] of [['active',0],['inactive',31],['absent',16],['inactive','64'],['invalid',16],['failed',undefined]]){
+      await inspectSwap(state,size,otherDrive);
+      assert.match(await swapNote.innerText(),/未能确认.*重试/);
+    }
+    reply={ok:true,state:'running'};
+    const inspecting=page.waitForRequest(req=>req.postData()===poll);
+    await click('#volumeInspectGS');await inspecting;
+    assert.ok(await page.locator('#volumeSubmitGS').isDisabled());
+    await page.clock.fastForward(41000);
+    await page.waitForSelector('#volumeSwapNoteGS:has-text("检查超时")');
+    assert.deepEqual(volumeRequests.splice(0).filter(item=>item!==poll),['volume:swap-info BACKUP 8:2 synthetic-marker-02']);
+    await inspectSwap('active',64,otherDrive);
+    for(const accept of [false,true]){
+      let prompt;
+      reply={ok:true,state:'inactive'};
+      page.once('dialog',d=>{prompt=d.message();return accept?d.accept():d.dismiss()});
+      await click('#volumeSubmitGS');
+      assert.match(prompt,/BACKUP · 可用 120 MiB · 核对码 r-02 · 64 MiB/);
+      assert.ok(!/synthetic-marker|8:2/.test(prompt));
+      if(!accept){assert.match(await swapNote.innerText(),/正在使用/);assert.deepEqual(volumeRequests,[])}
+    }
+    await page.waitForSelector('#volumeResultGS:has-text("已停用指定文件")');
+    assert.deepEqual(volumeRequests.splice(0),['volume:swap-off BACKUP 8:2 synthetic-marker-02 64',poll]);
+    assert.equal(await swapNote.textContent(),'');assert.ok(await swapSize.isEnabled());
+    await inspectSwap('inactive',64,otherDrive);
+    await find();await click('#volumeDrivesGS button:has-text("TESTVOL")');
+    await choose('swap-on');assert.equal(await swapNote.textContent(),'');
+    assert.equal(await swapSize.inputValue(),'16');assert.deepEqual(volumeRequests,[]);
     await find([]);
     assert.ok(await page.locator('#volumeTasksGS').isHidden());
     await click('#volumeManualGS');
@@ -330,7 +381,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await page.locator('#volumeLabelGS').fill(volume);
       await page.locator('#volumeDeviceGS').fill('8:1');
       await page.locator('#volumeMarkerGS').fill('synthetic-marker-01');
-      if(op.startsWith('swap-'))await page.locator('#volumeSizeGS').selectOption('32');
+      if(op.startsWith('swap-')){assert.ok(await page.locator('#volumeInspectGS').isHidden());await swapSize.selectOption('32')}
       else if(op.startsWith('ddns-')){
         assert.ok(await page.locator('#volumePluginGS').isHidden());
         assert.ok(await page.locator('#volumeSizeGS').isHidden());
@@ -463,13 +514,17 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await click('#gsClose');
     for(const capability of [undefined,false,1]){
       serviceState='running';
-      volumeSetup=capability;volumeDdnsInstall=capability;
+      volumeSetup=capability;volumeDdnsInstall=capability;volumeSwapInfo=capability;
       await page.goto(base);await page.waitForSelector('#disksGS b');
       await openUSB();
       assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
       assert.ok(await page.locator('#volumeFindGS').isVisible());
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-install"]').count(),0);
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-export"]').count(),1);
+      reply={ok:true,state:'ready',devices:[firstDrive]};
+      await click('#volumeFindGS');await click('#volumeDrivesGS button:has-text("TESTVOL")');
+      await choose('swap-on');assert.ok(await page.locator('#volumeInspectGS').isHidden());
+      assert.deepEqual(volumeRequests.splice(prior),['volume:devices',poll]);
       await click('#gsClose');
       await click('#toolsGS');await click('#ddnsOpenGS');
       await page.waitForSelector('#ddnsStatusGS:has-text("服务运行中")');
@@ -479,7 +534,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       assert.equal(await page.locator('#ddnsUsbGS').count(),0);
       await click('#gsClose');
     }
-    volumeSetup=true;volumeDdnsInstall=true;
+    volumeSetup=true;volumeDdnsInstall=true;volumeSwapInfo=true;
     for(const capability of [undefined,false,1]){
       volumePicker=capability;volumeDdns=capability;
       await page.goto(base);await page.waitForSelector('#disksGS b');

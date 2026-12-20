@@ -26,7 +26,14 @@ cat > test.c <<'C'
 static int flag(const char *name){ return !access(name,F_OK); }
 static FILE *mock_fopen(const char *path,const char *mode) {
     if (!strcmp(path,"/proc/self/mountinfo")) path="mountinfo";
-    if (!strcmp(path,"/proc/swaps")) path="swaps";
+    if (!strcmp(path,"/proc/swaps")) {
+        static int queries;
+        path="swaps";
+        if (++queries==2) {
+            if (flag("swap_change")) path="swaps-alternate";
+            if (flag("swap_lost")) unlink("mountinfo");
+        }
+    }
     if (!strcmp(path,"/proc/meminfo")) path="meminfo";
     return fopen(path,mode);
 }
@@ -122,6 +129,7 @@ run() {
 }
 if [ "$(id -u)" != 0 ]; then
     expect 1 status
+    run 1 swap-info
     expect 1 devices
     expect 1 candidates
     expect 1 register "$mnt" "$dev" 1
@@ -196,33 +204,89 @@ echo 'PASS no automatic setup, USB identity, permissions, lock, timeout, late mo
 
 dir=$base/gs7-swap
 file=$dir/swap-v1
+info(){
+    ./fixture swap-info "$mnt" "$dev" "$token" >actual
+    printf '{"ok":true,"state":"%s","sizeMiB":%s}\n' "$1" "$2" >expected
+    cmp expected actual
+}
+header='Filename Type Size Used Priority'
+run 2 swap-info 16
+expect 1 swap-info "$mnt" "$dev" wrong-volume-00999
+expect 1 swap-info "$mnt" 8:999999 "$token"
+info absent 0
+test ! -e "$dir"
+(
+    exec 9<"$mnt"; flock -n 9
+    run 4 swap-info
+)
+touch readonly; run 1 swap-info; rm readonly
+touch internal; run 1 swap-info; rm internal
+touch drop; run 1 swap-info; rm drop; cp ext4 mountinfo
+echo "$file file 16380 0 -2" >>swaps
+run 3 swap-info
+test ! -e "$dir"
+echo "$header" >swaps
 run 2 swap-prepare 17
 run 1 swap-prepare 128
 test ! -e "$dir"
 run 0 swap-prepare 16
+touch -a -t 200001010000 "$file"
+access=$(stat -c '%X:%Y:%Z:%i' "$file")
+info inactive 16
+test "$(stat -c '%X:%Y:%Z:%i' "$file")" = "$access"
+for row in "$file file" "$file file 16380" "$file\\040(deleted) file 16380 0 -2" "$file file 16384 0 -2" "$file partition 16380 0 -2" "$file file 16380 16384 -2" "$file file 16380 0 x" "$file file 16380 0 -2 extra" 'not a row'; do
+    printf '%s\n%s\n' "$header" "$row" >swaps
+    run 3 swap-info
+done
+printf '%s\n%s\n%s\n' "$header" "$file file 16380 0 -2" "$file file 16380 0 -2" >swaps
+run 3 swap-info
+printf '%s\n%s' "$header" "$file file 16380 0 -2" >swaps
+run 3 swap-info
+echo 'Filename Type Size' >swaps
+run 3 swap-info
+printf '%s\n%s\n' "$header" "$file file 16380 0 -2" >swaps-alternate
+echo "$header" >swaps
+touch swap_change; run 6 swap-info; rm swap_change
+touch swap_lost; run 6 swap-info; rm swap_lost; cp ext4 mountinfo
+echo '/dev/zram0 partition 32768 0 5' >>swaps
+info inactive 16
+echo "$header" >swaps
 test "$(stat -c %u:%a:%s "$file")" = 0:600:16777216
 test "$(stat -c %b "$file")" -ge 32768
 test "$(dd if="$file" bs=1 skip=4086 count=10 2>/dev/null)" = SWAPSPACE2
 run 1 swap-prepare 16
 run 1 swap-on 32
 mv "$file" "$file.orig"
+info absent 0
+mkfifo "$file"
+run 1 swap-info
+rm "$file"
 ln -s "$file.orig" "$file"
+run 1 swap-info
 run 1 swap-on 16
 run 1 swap-remove 16
 rm "$file"
 dd if="$file.orig" of="$file" bs=4096 count=1 2>/dev/null
 truncate -s 16777216 "$file"
+run 1 swap-info
 run 1 swap-on 16
 run 1 swap-remove 16
 rm "$file"
 mv "$file.orig" "$file"
 chmod 0644 "$file"
+run 1 swap-info
 run 1 swap-on 16
 chmod 0600 "$file"
+mv "$file" "$file.orig"
+echo malformed >"$file"
+run 1 swap-info
+mv "$file.orig" "$file"
 ln "$file" "$dir/link"
+run 1 swap-info
 run 1 swap-on 16
 rm "$dir/link"
 printf X | dd of="$file" bs=1 seek=4086 count=1 conv=notrunc 2>/dev/null
+run 1 swap-info
 run 1 swap-on 16
 run 1 swap-remove 16
 printf S | dd of="$file" bs=1 seek=4086 count=1 conv=notrunc 2>/dev/null
@@ -231,6 +295,7 @@ touch fail
 run 9 swap-on 16
 rm fail
 run 0 swap-on 16
+info active 16
 run 7 swap-on 16
 run 7 swap-remove 16
 echo 'MemAvailable: 81920 kB' >meminfo
@@ -239,11 +304,32 @@ test "$(wc -l <calls)" = 2
 test -f "$file"
 echo 'MemAvailable: 81921 kB' >meminfo
 run 0 swap-off 16
+info inactive 16
 echo '/other file 10000 0 0' >>swaps
 run 7 swap-remove 16
 echo 'Filename Type Size Used Priority' >swaps
 run 0 swap-remove 16
 test ! -e "$file"
+info absent 0
+# Additional supported sizes on a second, larger disposable tmpfs only.
+(
+    mnt=/tmp/mnt/disk1
+    dev=$(awk -v disk="$mnt" '$5==disk{print $3}' /proc/self/mountinfo)
+    awk -v disk="$mnt" '$5==disk' /proc/self/mountinfo | sed 's/ - tmpfs / - ext4 /' >mountinfo
+    token=$token-1
+    file=$mnt/gs7-plugins/gs7-swap/swap-v1
+    for mib in 32 64 128; do
+        run 0 swap-prepare "$mib"
+        info inactive "$mib"
+        printf '%s\n%s\n' "$header" "$file file $((mib*1024-4)) 0 -2" >swaps
+        info active "$mib"
+        echo "$header" >swaps
+        run 0 swap-remove "$mib"
+        info absent 0
+    done
+)
+cp ext4 mountinfo
+echo 'PASS swap-info exact sizes, no changes, missing, stale entries, ambiguous tables and late loss'
 test "$(cat calls)" = "$(printf '1\n1\n0')"
 test "$(cat "$marker")" = "$token"
 echo 'PASS mock-only swap, reserve, bounded file, holes, links, active removal refusal, low memory and syscall failure'
@@ -454,7 +540,8 @@ def run(uid):
             '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
     if uid==0:
         for i in range(1,9):
-            args.extend(['--tmpfs', f'/tmp/mnt/disk{i}:rw,noexec,nosuid,nodev,size=1m,mode=0700'])
+            size=208 if i==1 else 1
+            args.extend(['--tmpfs', f'/tmp/mnt/disk{i}:rw,noexec,nosuid,nodev,size={size}m,mode=0700'])
     for header in ('volume_cli.h', 'volume_devices.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h'):
         args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
     args.extend(['gs7-dev:arm64', 'sh', '-s'])

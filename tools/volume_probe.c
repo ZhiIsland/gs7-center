@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL, DDNS_IMPORT };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, SWAP_INFO, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL, DDNS_IMPORT };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
@@ -28,6 +28,7 @@ struct request {
 #ifdef GS_VOLUME_CLI
     char *devices;
     unsigned int requested_mount;
+    struct swap_snapshot *swap_info;
 #endif
 };
 struct sample {
@@ -130,7 +131,8 @@ static unsigned int mount_id(const struct request *r) {
         if (!dev || !root || !path || !options) goto bad;
         if (covers_target(path,r)) goto bad;
         if (strcmp(path,r->mount)) {
-            if ((r->action==CANDIDATES || r->action==REGISTER) && !strcmp(dev,r->device))
+            if ((r->action==CANDIDATES || r->action==REGISTER || r->action==SWAP_INFO) &&
+                !strcmp(dev,r->device))
                 goto bad; /* Do not register an alias of another mount. */
             continue;
         }
@@ -311,7 +313,9 @@ static int isolated(const struct request *r) {
         _exit(inspect(r)?ELIGIBLE:DENIED);
 #endif
     }
-    int limit=(r->action==DEVICES || r->action==CANDIDATES || r->action==REGISTER) ? 3000 : r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
+    int limit=(r->action==DEVICES || r->action==CANDIDATES || r->action==REGISTER ||
+               r->action==SWAP_INFO) ? 3000 : r->action==DDNS_INSTALL ? 90000 :
+               r->action>=SWAP_PREPARE ? 30000 : 1000;
     while ((now=now_ms())>=0 && now-start<limit) {
         pid_t result=waitpid(pid,&status,WNOHANG);
         if (result==pid)

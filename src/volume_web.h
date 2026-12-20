@@ -12,7 +12,7 @@ struct gs_volume_job {
 };
 /* Keep existing indices stable for the volatile job slot. Arguments and
  * completion states belong to a single reviewed operation definition. */
-enum gs_volume_scope { GS_VOL_DIRECTORY, GS_VOL_EMPTY, GS_VOL_SWAP, GS_VOL_DDNS, GS_VOL_PICK, GS_VOL_REGISTER };
+enum gs_volume_scope { GS_VOL_DIRECTORY, GS_VOL_EMPTY, GS_VOL_SWAP, GS_VOL_DDNS, GS_VOL_PICK, GS_VOL_REGISTER, GS_VOL_SWAP_INFO };
 static const struct {
  const char *name,*result;
  enum gs_volume_scope scope;
@@ -32,7 +32,8 @@ static const struct {
  {"ddns-install","ready",GS_VOL_DDNS},
  {"devices","ready",GS_VOL_PICK},
  {"candidates","ready",GS_VOL_PICK},
- {"register","ready",GS_VOL_REGISTER}
+ {"register","ready",GS_VOL_REGISTER},
+ {"swap-info",NULL,GS_VOL_SWAP_INFO}
 };
 #define GS_VOLUME_ACTION_COUNT (sizeof(gs_volume_actions)/sizeof(gs_volume_actions[0]))
 
@@ -54,7 +55,7 @@ static int gs_volume_device(const char *s){
  return !*s;
 }
 
-/* The bounded listing is the sole operation allowed to return data. Check
+/* Only listings and swap snapshots return data. Check
  * the complete grammar before forwarding a single byte to the browser. */
 #define GS_VOLUME_LIST_BYTES 2048
 static int gs_volume_mount_id(const char *s){
@@ -90,7 +91,23 @@ static int gs_volume_list_valid(const char *data,size_t size,int candidates,char
  return (!match||found==1)&&!strcmp(p,"]}\n");
 }
 
-static int gs_volume_read_list(int pipefd,int slot,int candidates){
+/* No paths, sizes outside the supported set or helper diagnostics may
+ * escape. Check the exact record both before storage and on collection. */
+static int gs_volume_snapshot_valid(const char *data,size_t size,int candidates,int swap_info){
+ if(!swap_info)return gs_volume_list_valid(data,size,candidates,NULL);
+ const char *states[]={"absent","inactive","active"};
+ const int sizes[]={0,16,32,64,128};
+ for(int i=0;i<3;i++){
+  for(int j=i?1:0;j<(i?5:1);j++){
+   char expected[80];
+   int n=snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"%s\",\"sizeMiB\":%d}\n",states[i],sizes[j]);
+   if(n>0&&(size_t)n<sizeof(expected)&&(size_t)n==size&&!memcmp(expected,data,size))return 1;
+  }
+ }
+ return 0;
+}
+
+static int gs_volume_read_snapshot(int pipefd,int slot,int candidates,int swap_info){
  char data[GS_VOLUME_LIST_BYTES]={0};
  size_t used=0;
  while(used<sizeof(data)){
@@ -100,7 +117,7 @@ static int gs_volume_read_list(int pipefd,int slot,int candidates){
   if(!n)break;
   used+=(size_t)n;
  }
- return gs_volume_list_valid(data,used,candidates,NULL)&&
+ return gs_volume_snapshot_valid(data,used,candidates,swap_info)&&
         pwrite(slot,data,used,sizeof(struct gs_volume_job))==(ssize_t)used?0:-1;
 }
 
@@ -131,12 +148,13 @@ static int gs_volume_poll(FILE *out,const char *id){
     now-job.started>=(!strcmp(gs_volume_actions[job.action].name,"ddns-install")?150000:60000)){
   close(fd);return -1;
  }
- if(!busy&&!job.rc&&gs_volume_actions[job.action].scope==GS_VOL_PICK){
+ int swap_info=gs_volume_actions[job.action].scope==GS_VOL_SWAP_INFO;
+ if(!busy&&!job.rc&&(gs_volume_actions[job.action].scope==GS_VOL_PICK||swap_info)){
   char data[GS_VOLUME_LIST_BYTES]={0};
   ssize_t n=pread(fd,data,sizeof(data),sizeof(job));
   /* Consume this snapshot once. A later action rechecks the chosen disk. */
   int candidates=!strcmp(gs_volume_actions[job.action].name,"candidates");
-  int ok=n>0&&gs_volume_list_valid(data,(size_t)n,candidates,NULL);
+  int ok=n>0&&n<(ssize_t)sizeof(data)&&gs_volume_snapshot_valid(data,(size_t)n,candidates,swap_info);
   job.rc=GS_VOLUME_DISPLAYED;
   if(ok&&candidates)ok=pwrite(fd,&job,sizeof(job),0)==sizeof(job);
   else if(ftruncate(fd,0))ok=0;
@@ -156,7 +174,8 @@ static int gs_volume_poll(FILE *out,const char *id){
 
 static void gs_volume_worker(int slot,char **args){
  int candidates=!strcmp(args[1],"candidates");
- int status,rc,list=candidates||!strcmp(args[1],"devices"),channel[2]={-1,-1},invalid=0;
+ int swap_info=!strcmp(args[1],"swap-info");
+ int status,rc,list=swap_info||candidates||!strcmp(args[1],"devices"),channel[2]={-1,-1},invalid=0;
  pid_t child,got;
  /* Keep the slot until the CLI's own bounded worker has returned. */
  if(gs_job_isolate(-1,-1,slot,list?8:!strcmp(args[1],"ddns-install")?96:36)||gs_mem_limit(RLIMIT_CORE,0)||
@@ -172,7 +191,7 @@ static void gs_volume_worker(int slot,char **args){
  if(child<0)_exit(1);
  if(list){
   close(channel[1]);
-  invalid=gs_volume_read_list(channel[0],slot,candidates);
+  invalid=gs_volume_read_snapshot(channel[0],slot,candidates,swap_info);
   close(channel[0]);
  }
  do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
@@ -202,7 +221,8 @@ static int gs_volume_command(FILE *out,const char *op){
   if(cursor)return -1;
   goto launch;
  }
- for(int k=2;k<=(scope==GS_VOL_REGISTER?4:5);k++){
+ int last=(scope==GS_VOL_REGISTER||scope==GS_VOL_SWAP_INFO)?4:5;
+ for(int k=2;k<=last;k++){
   if(!cursor||!(args[k]=strsep(&cursor," "))||!*args[k])return -1;
  }
  if(cursor||!gs_volume_component(args[2])||!gs_volume_device(args[3]))return -1;
@@ -210,7 +230,9 @@ static int gs_volume_command(FILE *out,const char *op){
   if(!gs_volume_mount_id(args[4]))return -1;
   goto mount_path;
  }
- if(!gs_volume_component(args[4])||strlen(args[4])<16||!gs_volume_component(args[5]))return -1;
+ if(!gs_volume_component(args[4])||strlen(args[4])<16)return -1;
+ if(scope==GS_VOL_SWAP_INFO)goto mount_path;
+ if(!gs_volume_component(args[5]))return -1;
  if(gs_volume_actions[i].scope==GS_VOL_DDNS){
   /* The CLI verifies the external program itself. No local copy is needed
    * to start from USB, and this request cannot select a different plugin. */

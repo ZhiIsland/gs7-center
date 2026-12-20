@@ -21,6 +21,36 @@ static void swap_header(unsigned char *page,const struct request *r) {
     memcpy(page+PAGE_BYTES-10,"SWAPSPACE2",10);
 }
 
+/* A read-only result must not infer inactivity from an incomplete table.
+ * Check all five columns. The swap header occupies one non-usable page. */
+static int info_header(char *line) {
+    const char *names[]={"Filename","Type","Size","Used","Priority"};
+    char *cursor=NULL;
+    for (int i=0;i<5;i++) {
+        char *field=strtok_r(i?NULL:line," \t\n",&cursor);
+        if (!field || strcmp(field,names[i])) return 0;
+    }
+    return !strtok_r(NULL," \t\n",&cursor);
+}
+
+static int info_row(const struct request *r,const char *path,const char *type,
+                    char *cursor,int mine) {
+    char *size=strtok_r(NULL," \t\n",&cursor);
+    char *used=strtok_r(NULL," \t\n",&cursor);
+    char *priority=strtok_r(NULL," \t\n",&cursor);
+    uint64_t total,occupied,rank;
+    if (*path!='/' || (strcmp(type,"file") && strcmp(type,"partition")) ||
+        !size || !used || !priority || strtok_r(NULL," \t\n",&cursor) ||
+        !decimal(size,&total) || !total || !decimal(used,&occupied) || occupied>total ||
+        !decimal(priority+(*priority=='-'),&rank) || rank>INT_MAX) return 0;
+    if (mine) return r->swap_bytes && total==(r->swap_bytes-PAGE_BYTES)/1024;
+    /* A renamed/deleted entry in our reserved directory is ambiguous. */
+    size_t n=strlen(r->mount);
+    const char prefix[]="/gs7-plugins/gs7-swap/";
+    return !strstr(path,"//") && !strstr(path,"/../") && !strstr(path,"/./") &&
+        (strncmp(path,r->mount,n) || strncmp(path+n,prefix,sizeof(prefix)-1));
+}
+
 /* Count active entries without disclosing their paths. Fail closed on
  * malformed procfs, including truncated lines or duplicate matches. */
 static int active_swaps(const struct request *r,int *mine) {
@@ -31,9 +61,14 @@ static int active_swaps(const struct request *r,int *mine) {
     *mine=0;
     if (!f) return -1;
     if (!fgets(line,sizeof(line),f) || strncmp(line,"Filename",8) || !strchr(line,'\n')) count=-1;
+    if (count==0 && r->action==SWAP_INFO && !info_header(line)) count=-1;
     while (count>=0 && fgets(line,sizeof(line),f)) {
         char *cursor,*path=strtok_r(line," \t",&cursor),*type=strtok_r(NULL," \t",&cursor);
-        if (!path || !type || !strchr(cursor,'\n')) { count=-1; break; }
+        if (!path || !type || !cursor || !strchr(cursor,'\n')) { count=-1; break; }
+        if (r->action==SWAP_INFO && !info_row(r,path,type,cursor,!strcmp(path,expected))) {
+            count=-1;
+            break;
+        }
         if (!strcmp(path,expected)) {
             if (*mine || strcmp(type,"file")) { count=-1; break; }
             *mine=1;
@@ -65,6 +100,68 @@ static int swap_bound(const struct request *r,const struct sample *a,int fd,ino_
         sample_volume(r,&b,0) && same_tree(a,&b) &&
         !fstatat(a->held[3],SWAP_FILE,&entry,AT_SYMLINK_NOFOLLOW) &&
         entry.st_ino==ino && S_ISREG(entry.st_mode) && entry.st_nlink==1;
+}
+
+struct swap_snapshot { unsigned int mib; int active; };
+
+static int inspect_swap(const struct request *r,const struct sample *a) {
+    if (sysconf(_SC_PAGESIZE)!=PAGE_BYTES) return UNAVAILABLE;
+    struct request checked=*r;
+    int dir=a->held[3],pin=-1,mine,again,fd=-1;
+    ino_t ino=0;
+    struct stat before,after;
+    if (dir>=0) {
+        pin=openat(dir,SWAP_FILE,O_PATH|O_NOFOLLOW|O_CLOEXEC);
+        if (pin<0 && errno!=ENOENT) return DENIED;
+    }
+    unsigned int mib=0;
+    if (pin>=0) {
+        if (!inspect_fd(pin,r,a->mount_id,1,&ino) || fstat(pin,&before) ||
+            before.st_size<=0 || before.st_size>128*1024*1024 || before.st_size%(1024*1024))
+            return DENIED;
+        mib=(unsigned int)(before.st_size/(1024*1024));
+        if (mib!=16 && mib!=32 && mib!=64 && mib!=128) return DENIED;
+        checked.swap_bytes=before.st_size;
+        char path[64];
+        snprintf(path,sizeof(path),"/proc/self/fd/%d",pin);
+        fd=open(path,O_RDONLY|O_NOATIME|O_CLOEXEC|O_NONBLOCK);
+        if (fd<0) return DENIED;
+    }
+    int count=active_swaps(&checked,&mine);
+    if (count<0) return UNAVAILABLE;
+    if (pin>=0) {
+        unsigned char page[PAGE_BYTES],actual[PAGE_BYTES];
+        swap_header(page,&checked);
+        if (pread(fd,actual,sizeof(actual),0)!=PAGE_BYTES ||
+            memcmp(page,actual,PAGE_BYTES) || !swap_bound(&checked,a,fd,ino)) return DENIED;
+    }
+    if (active_swaps(&checked,&again)!=count || again!=mine) return UNCERTAIN;
+    struct sample current;
+    if (!sample_volume(r,&current,0) || !same_tree(a,&current)) return UNCERTAIN;
+    if (pin>=0) {
+        if (!swap_bound(&checked,a,fd,ino) || fstat(fd,&after) ||
+            before.st_ctim.tv_sec!=after.st_ctim.tv_sec ||
+            before.st_ctim.tv_nsec!=after.st_ctim.tv_nsec) return UNCERTAIN;
+    } else if (mine || (dir>=0 && (!fstatat(dir,SWAP_FILE,&after,AT_SYMLINK_NOFOLLOW) ||
+                                   errno!=ENOENT))) return UNCERTAIN;
+    r->swap_info->mib=mib;
+    r->swap_info->active=mine;
+    return ELIGIBLE;
+}
+
+/* The isolated worker never retains stdout. Publish only after it returns. */
+static int swap_info_command(struct request *r) {
+    struct swap_snapshot *s=mmap(NULL,sizeof(*s),PROT_READ|PROT_WRITE,
+        MAP_ANONYMOUS|MAP_SHARED,-1,0);
+    if (s==MAP_FAILED) return UNAVAILABLE;
+    r->swap_info=s;
+    int rc=isolated(r);
+    if (!rc) {
+        const char *state=s->active?"active":s->mib?"inactive":"absent";
+        printf("{\"ok\":true,\"state\":\"%s\",\"sizeMiB\":%u}\n",state,s->mib);
+    }
+    munmap(s,sizeof(*s));
+    return rc;
 }
 
 static int prepare_swap(const struct request *r,const struct sample *a,const unsigned char *page) {
