@@ -29,6 +29,8 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     page.setDefaultTimeout(4000);
     await ctx.route('**/*', route => {
       const request = route.request(), url = new URL(request.url());
+      if (url.href === 'https://zhiisland.github.io/gs7-center/compatibility.json')
+        return route.fulfill({json:{...JSON.parse(read('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'},headers:{'Access-Control-Allow-Origin':'*'}});
       if (url.href === 'https://zhiisland.github.io/gs7-center/catalog.json')
         return route.fulfill({json:JSON.parse(read('docs/catalog.json')),headers:{'Access-Control-Allow-Origin':'*'}});
       if (url.origin + '/' !== base && url.origin + '/' !== base.replace('https:', 'http:')) return route.abort();

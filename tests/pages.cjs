@@ -5,7 +5,7 @@ const session = 'gs7-center-pages-' + process.pid;
 let base = 'https://zhiisland.github.io/gs7-center/';
 const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
 (async () => {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const browser = await chromium.launch(process.env.GS7_HEADLESS_SHELL?{executablePath:process.env.GS7_HEADLESS_SHELL,headless:true}:{channel:'chrome',headless:true});
   let context,server,fixture;
   try {
     context = await browser.newContext({ viewport: {width:1200,height:850}, serviceWorkers:'block' });
@@ -211,6 +211,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.clock.fastForward(61000);
       assert.match(await page.innerText('#status'),/已过期/);
       assert.equal(await page.locator('dialog[open],a#asset[href],a#download[href]').count(),0);
+      await page.unroute(base+'compatibility.json');
       console.log('PASS compatibility, withdrawal, expiration, corruption, offline verification and recovery');
     }
     const testOrigin=fixture?'http://127.0.0.1:'+fixture.address().port+'/':'http://gs7.invalid/';
@@ -223,12 +224,14 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     },base+name);
     assert.deepEqual(Buffer.from(script),expected);
     }
+    for(const file of ['catalog.json','compatibility.json']){
     const live = await page.evaluate(async url=>{
       const r=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'});
       if(!r.ok||!r.headers.get('content-type').startsWith('application/json'))throw Error('Catalog unavailable');
       return r.json();
-    },base+'catalog.json');
-    assert.deepEqual(live,catalog);
+    },base+file);
+    assert.deepEqual(live,file==='catalog.json'?catalog:JSON.parse(fs.readFileSync('docs/'+file)));
+    }
     console.log(session,process.argv.includes('--offline')?'offline':'live','PASS local integrity check, search, downloads, mobile width and cross-origin catalog');
   } finally {
     try { await context?.close(); } finally { try { await browser.close(); } finally { fixture?.close();server?.close(); } }

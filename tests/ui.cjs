@@ -31,7 +31,13 @@ const session='gs7-center-shell-'+process.pid;
   let i=0,usage=0;
   const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
-  const requests=[],packages=[];
+  const requests=[],packages=[],pages=[];
+  const listing='compatibility.json',catalogFile='catalog.json',mem10='plugins/memcheck-1.0.tar.gz',mem11='plugins/memcheck-1.1.tar.gz';
+  const published={...JSON.parse(fs.readFileSync('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'};
+  const listed=(id,...versions)=>({...published,listed:{...published.listed,[id]:versions}});
+  const soon=async()=>({...published,expires:new Date(await page.evaluate(()=>Date.now())+3000).toISOString().replace(/\.\d{3}Z$/,'Z')});
+  const expectPages=(...files)=>assert.deepEqual(pages.splice(0),files);
+  let policy=published,panelGate;
   const sdk=fs.readFileSync('docs/plugins/memcheck.gs7.json','utf8');
   const update=fs.readFileSync('docs/plugins/memcheck-1.1.gs7.json','utf8');
   const v10=fs.readFileSync('docs/plugins/memcheck-1.0.tar.gz'),v11=fs.readFileSync('docs/plugins/memcheck-1.1.tar.gz');
@@ -56,6 +62,16 @@ const session='gs7-center-shell-'+process.pid;
   await ctx.route('**/*',async route=>{
    networkCount++;
    const url=new URL(route.request().url()),name=url.pathname.slice(1);
+   if(url.origin==='https://zhiisland.github.io'){
+    const req=route.request(),headers=await req.allHeaders();
+    if(req.method()!=='GET'||headers.cookie||headers.referer||headers.authorization||headers['x-gs7-center'])
+     errors.push('private data sent to Pages');
+    pages.push(url.href.replace('https://zhiisland.github.io/gs7-center/',''));
+   }
+   if(url.href===new URL(listing,marketURL).href){
+    if(!policy)return route.abort('internetdisconnected');
+    return route.fulfill({json:policy,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
    if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.0.tar.gz'){
     if(failDownload){failDownload=false;return route.abort()}
     packages.push(route.request());
@@ -69,6 +85,7 @@ const session='gs7-center-shell-'+process.pid;
    }
    if(url.href===new URL('panels/cpu-pulse.tar.gz',marketURL).href){
     panelRequests.push(route.request());
+    await panelGate;
     const body=panelOverride||fs.readFileSync('docs/panels/cpu-pulse.tar.gz');
     return route.fulfill({body,contentType:'application/gzip',headers:{'Access-Control-Allow-Origin':'*'}});
    }
@@ -228,9 +245,9 @@ const session='gs7-center-shell-'+process.pid;
    await importArchive(buffer);await page.waitForSelector('.tileGS[data-id='+id+']');
    await open(id);page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载面板")');
   }
-  assert.equal(requests.length,0);
+  assert.equal(requests.length,0);expectPages();
   await click('#marketGS');await page.waitForSelector('#offersGS article');
-  assert.equal(requests.length,1);
+  assert.equal(requests.length,1);expectPages(listing,catalogFile);
   const headers=await requests[0].allHeaders();
   assert.ok(!headers.cookie&&!headers.referer&&!headers.authorization);
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
@@ -241,8 +258,32 @@ const session='gs7-center-shell-'+process.pid;
   assert.match(await loc('#ddnsResultGS').innerText(),/HTTPS/);
   await click('#gsClose');
   const marketStatus='#marketViewGS .transferGS',toolStatus='#devicePluginGS .transferGS';
+  const refreshListing=async value=>{
+   policy=value;
+   await click('#retryGS');await page.waitForSelector('#retryGS:enabled');
+  };
+  for(const invalid of [null,{...published,expires:'2000-01-01T00:00:00Z'},
+      {...published,target:{...published.target,model:'GS7 Pro'}},listed('unknown-panel','1.0'),
+      listed('memcheck','1.2'),listed('cpu-pulse','1.0','1.0'),listed('cpu-pulse','1.0.0.0')]){
+   await refreshListing(invalid);expectPages(listing);
+   assert.match(await loc('#marketStatusGS').innerText(),/市场暂不可用/);
+   assert.equal(await loc('#offersGS article').count(),0);
+  }
+  await refreshListing(listed('cpu-pulse','2.0.1'));expectPages(listing,catalogFile);
+  assert.equal(await loc('#offersGS article').count(),catalog.plugins.length-1);
+  assert.equal(await loc('#offersGS article h2:has-text("CPU 负载")').count(),0);
+  await refreshListing(await soon());expectPages(listing,catalogFile);
+  assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
+  await page.clock.fastForward(3500);await page.waitForSelector('#marketStatusGS:has-text("已过期")');
+  assert.equal(await loc('#offersGS article').count(),0);expectPages();
+  await refreshListing(published);expectPages(listing,catalogFile);
+  // The page was open when the install version was pulled. Don't fetch it or write the router.
+  policy=listed('memcheck','1.1');
+  await click('#installGS');await page.waitForSelector(marketStatus+':has-text("无法在线下载")');
+  expectPages(listing);assert.equal(installs,0);assert.equal(packages.length,0);
+  policy=published;
   await click('#installGS');await page.waitForSelector('#installGS:text("重试安装")');
-  assert.match(await loc(marketStatus).innerText(),/未提交到设备/);
+  assert.match(await loc(marketStatus).innerText(),/未提交到设备/);expectPages(listing,mem10);
   assert.equal(installs,0);
   await click('#installGS');
   await page.waitForSelector(marketStatus+' progress:not([value])');
@@ -257,7 +298,7 @@ const session='gs7-center-shell-'+process.pid;
   assert.match(await loc(marketStatus).innerText(),/设备校验通过/);
   const packageHeaders=await packages[0].allHeaders();
   assert.ok(!packageHeaders.cookie&&!packageHeaders.referer&&!packageHeaders.authorization);
-  assert.equal(memcheck,'installed');assert.equal(runs,0);
+  assert.equal(memcheck,'installed');assert.equal(runs,0);expectPages(listing,mem10);
   await click('#homeGS');await open('memcheck');assert.equal(runs,0);
   await click('#gsActions button:text-is("运行诊断")');await page.waitForSelector('#gsBody:has-text("未启用交换空间")');
   assert.equal(runs,1);assert.match(await loc('#gsBody').innerText(),/1536.0 MiB/);
@@ -313,13 +354,18 @@ const session='gs7-center-shell-'+process.pid;
   await click('#memTechnicalGS summary');
   await shot('device-installed');
   assert.match(await confirmAction('#upgradeGS',false),/v1.1/);
-  assert.equal(updates,0);
+  assert.equal(updates,0);expectPages();
+  policy=listed('memcheck','1.0');
+  await confirmAction('#upgradeGS',true);
+  await page.waitForSelector(toolStatus+':has-text("无法在线下载")');
+  expectPages(listing);assert.equal(updates,0);
+  policy=published;
   await confirmAction('#upgradeGS',true);
   await page.waitForSelector('#msgGS:text("升级失败")');
-  assert.equal(updates,0);assert.equal(version,'1.0');
+  assert.equal(updates,0);assert.equal(version,'1.0');expectPages(listing,mem11);
   await confirmAction('#upgradeGS',true);
   await page.waitForSelector('#pluginVersionGS:text("v1.1")');
-  assert.equal(updates,1);assert.equal(runs,2);
+  assert.equal(updates,1);assert.equal(runs,2);expectPages(listing,mem11);
   assert.ok(await loc('#upgradeGS').isHidden());
   await shot('device-upgraded');
   await confirmAction('#rollbackGS',false);
@@ -351,14 +397,18 @@ const session='gs7-center-shell-'+process.pid;
   };
   await damage();await shot('device-invalid');
   assert.match(await confirmAction('#onlineRepairGS',false),/在线安装包/);
-  assert.equal(packages.length,1);assert.equal(repairs,0);
+  assert.equal(packages.length,1);assert.equal(repairs,0);expectPages();
+  policy=listed('memcheck','1.1');
+  await confirmAction('#onlineRepairGS',true);
+  await page.waitForSelector(toolStatus+':has-text("无法在线下载")');
+  expectPages(listing);assert.equal(repairs,0);
   page.once('dialog',d=>d.dismiss());await localPackage(payload);assert.equal(repairs,0);
   page.once('dialog',d=>d.accept());await localPackage(payload+'x');
   await refreshUnconfirmed();
   assert.equal(memcheck,'invalid');assert.equal(repairs,1);
   page.once('dialog',d=>d.accept());await localPackage(payload);
   await page.waitForSelector('#pluginStateGS:text("已安装")');
-  assert.equal(repairs,2);assert.equal(packages.length,1);
+  assert.equal(repairs,2);assert.equal(packages.length,1);expectPages();policy=published;
   await damage();
   failDownload=true;
   await confirmAction('#onlineRepairGS',true);
@@ -367,7 +417,7 @@ const session='gs7-center-shell-'+process.pid;
   assert.match(await loc(toolStatus).innerText(),/未提交到设备/);
   await confirmAction('#onlineRepairGS',true);
   await page.waitForSelector('#pluginStateGS:text("已安装")');
-  assert.equal(repairs,3);assert.equal(packages.length,2);
+  assert.equal(repairs,3);assert.equal(packages.length,2);expectPages(listing,mem10,listing,mem10);
   assert.equal(runs,3);assert.equal(installs,3);
   await damage();assert.match(await confirmAction('#removeGS',true),/校验异常/);
   await page.waitForSelector('#pluginStateGS:text("未安装")');
@@ -433,22 +483,37 @@ const session='gs7-center-shell-'+process.pid;
   await confirmAction('#removeGS',true);
   await page.waitForSelector('#pluginStateGS:text("未安装")');
   await click('#marketGS');
-  const panel=catalog.plugins[0];
+  const panel=catalog.plugins[0],panelFile='panels/'+panel.id+'.tar.gz';
+  expectPages();
   await loc('#findGS').fill(panel.id);
   const offer='#offersGS article button';
   assert.equal(panelRequests.length,0);
+  policy=listed(panel.id,'2.0');
+  await click(offer);await page.waitForSelector('#msgGS:has-text("暂不可下载")');
+  expectPages(listing);assert.equal(await loc(offer).count(),0);
+  await refreshListing(published);expectPages(listing,catalogFile);
+  // The second listing expires while the browser is receiving the archive.
+  policy=await soon();
+  let releasePanel;
+  panelGate=new Promise(resolve=>{releasePanel=resolve});
+  const pending=page.waitForRequest(r=>r.url()===new URL(panelFile,marketURL).href);
+  await click(offer);await pending;await page.clock.fastForward(3500);releasePanel();
+  await page.waitForSelector(offer,{state:'detached'});
+  expectPages(listing,panelFile);assert.equal(panelRequests.length,1);
+  assert.equal(await loc('.tileGS[data-id="cpu-pulse"]').count(),0);
+  await refreshListing(published);expectPages(listing,catalogFile);
   await click(offer);await page.waitForSelector(offer+':text("已安装")');
-  assert.equal(panelRequests.length,1);
-  const panelHeaders=await panelRequests[0].allHeaders();
+  assert.equal(panelRequests.length,2);expectPages(listing,panelFile);
+  const panelHeaders=await panelRequests[1].allHeaders();
   assert.ok(!panelHeaders.cookie&&!panelHeaders.referer&&!panelHeaders.authorization);
   const localPanels=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('GS7.Center.v1')));
   const original=(await localPanels()).plugins[0];
   await click('#homeGS');await open(panel.id);
   await click('#gsActions button:text("停用插件")');
   await click('#marketGS');
-  panel.version='9999.99';panel.metrics=['free'];
+  panel.version='9999.99';panel.metrics=['free'];policy=listed(panel.id,panel.version);
   await click('#retryGS');await page.waitForSelector(offer+':text("更新")');
-  const updatePrompt=await confirmAction(offer,false);
+  const updatePrompt=await confirmAction(offer,false);expectPages(listing,catalogFile);
   assert.ok(updatePrompt.includes('v'+original.version+' 更新到 v9999.99'));
   assert.deepEqual((await localPanels()).plugins,[original]);
   assert.deepEqual((await localPanels()).previous,[]);
@@ -469,7 +534,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   assert.match(await loc('#offersGS').innerText(),/本地 v9999\.99/);
   assert.deepEqual((await localPanels()).previous,[original]);
   assert.deepEqual((await localPanels()).off,[panel.id]);
-  panel.version=original.version;
+  expectPages(listing,panelFile,listing,panelFile);
+  panel.version=original.version;policy=published;
   await click('#retryGS');await page.waitForSelector(offer+':text("本地版本较新")');
   assert.ok(await loc(offer).isDisabled());
   assert.equal((await localPanels()).plugins[0].version,'9999.99');
@@ -478,7 +544,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   assert.equal(await loc('#offersGS article').count(),0);
   catalog=null;await click('#retryGS');await page.waitForSelector('#retryGS:not([disabled])');
   assert.match(await loc('#marketStatusGS').innerText(),/暂不可用/);
-  const beforeRollback=requests.length;
+  expectPages(listing,catalogFile,listing,catalogFile,listing,catalogFile);
+  const beforeRollback=requests.length;policy=null;
   await page.reload();await page.waitForSelector('#disksGS b');await open(panel.id);
   assert.match(await loc('#gsMeta').innerText(),/9999\.99 · 已停用/);
   const rollback='#gsActions button:has-text("回退到")';
@@ -493,7 +560,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   await open(panel.id);
   assert.equal(await loc(rollback).count(),0);
   assert.ok((await loc('#gsMeta').innerText()).includes('v'+original.version+' · 已停用'));
-  assert.equal(requests.length,beforeRollback);
+  assert.equal(requests.length,beforeRollback);expectPages();
+  console.log(session,'PASS compatibility checks, delisting, expiry during download, target mismatch and offline management');
   await click('#gsClose');
   assert.equal(await loc('#gsMobile').isVisible(),false);
   assert.equal(await loc('#mainMenu').isVisible(),true);

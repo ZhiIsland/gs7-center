@@ -75,7 +75,7 @@ function transferStatus(state,message=''){
  }
 }
 async function packageText(file,signal,progress,upgrade){
- let bytes;
+ let bytes,check;
  if(file){
   progress('正在读取本地文件…');
   if(!file.size||file.size>4096)throw Error();
@@ -88,11 +88,14 @@ async function packageText(file,signal,progress,upgrade){
   if(!/\.tar\.gz$/i.test(file.name))throw Error();
  }else{
   progress('正在从 GitHub Pages 下载…');
+  check=await beforeDownload('memcheck',upgrade?'1.1':'1.0',signal);
   const response=await fetch(upgrade?upgradeURL:packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
   if(!response.ok)throw Error();
   bytes=await readBytes(response,4096,count=>progress('已下载 '+count+' 字节…'));
  }
- return decodeDeviceArchive(bytes,upgrade?'1.1':'1.0');
+ const script=await decodeDeviceArchive(bytes,upgrade?'1.1':'1.0');
+ check?.();
+ return script;
 }
 async function postCenter(body,signal){
  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal,body});
@@ -209,7 +212,7 @@ async function refreshDevice(operation='status',file){
    retryPackage=submitted?null:file?'local':op;
    const reason=submitted?'未确认设备写入结果，请先刷新状态，再决定是否重试。':
     file?'未提交到设备。请重新选择有效的 .tar.gz 文件，最大 4 KiB。':
-    '未提交到设备。请检查网络和下载内容后重试。';
+    e.unlisted?'未提交到设备。当前版本无法在线下载，请刷新市场或选择本地压缩包。':'未提交到设备。请检查网络和下载内容后重试。';
    msg=action+(submitted?'结果待确认。':'失败。')+(abort.signal.aborted?'请求超时。':'')+reason;
    transferStatus('failed',msg);
   }else if(!device){
@@ -447,15 +450,17 @@ function showUptime(){
     if(['install','upgrade','repair'].includes(op)){
      say('正在核对安装包…');
      if(local&&(!/\.tar\.gz$/i.test(local.name)||!local.size||local.size>4096))throw Error();
-     let bytes;
+     let bytes,check;
      if(online){
       say('正在下载系统运行时间 '+target+'…');
+      check=await beforeDownload('uptime',target,signal);
       const url=new URL('plugins/uptime-'+target+'.tar.gz',marketURL);
       const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
       if(!response.ok)throw Error();
       bytes=await readBytes(response,4096);
      }else bytes=local?new Uint8Array(await local.arrayBuffer()):uptimeArchive(target);
      body+='\n'+await decodeUptime(bytes,target);
+     check?.();
      if(!alive()||signal.aborted)return;
     }
     say({install:'正在安装到路由器…',remove:'正在卸载…',upgrade:'正在更新…',repair:'正在修复…',rollback:'正在恢复旧版…'}[op]);
@@ -2022,7 +2027,46 @@ function renderTools(){
  renderLogs();
 }
 const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
-let offers=null;
+let offers=null,offerExpiry=0,offerTimer;
+const pageTarget={model:'GS7',architecture:'arm64',firmware:'3.0.0.6.102_58624',center:'0.1.0-dev'};
+const deviceReleases={memcheck:['1.0','1.1'],uptime:['1.0','1.1'],'ddns-go':['6.18.2']};
+const panelNames=new Set(['cpu-pulse','ram-balance','system-pair']);
+const unavailable=()=>Object.assign(Error(),{unlisted:true});
+async function marketPolicy(signal){
+ const response=await fetch(new URL('compatibility.json',marketURL),{
+  credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal
+ });
+ if(!response.ok||!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw unavailable();
+ const doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBytes(response,4096)));
+ const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
+ if(!object(doc)||Object.keys(doc).length!==4||doc.schema!==1||!object(doc.target)||
+    Object.keys(doc.target).length!==4||!Object.entries(pageTarget).every(([k,v])=>doc.target[k]===v)||
+    !object(doc.listed)||typeof doc.expires!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(doc.expires))throw unavailable();
+ const until=Date.parse(doc.expires);
+ if(!(until>Date.now())||new Date(until).toISOString()!==doc.expires.replace('Z','.000Z'))throw unavailable();
+ for(const [id,versions] of Object.entries(doc.listed)){
+  const panel=panelNames.has(id);
+  if((!panel&&!Object.hasOwn(deviceReleases,id))||!Array.isArray(versions)||versions.length>32||
+     new Set(versions).size!==versions.length||versions.some(v=>typeof v!=='string'||
+     (panel?!/^\d{1,4}(\.\d{1,4}){1,2}$/.test(v):!deviceReleases[id].includes(v))))throw unavailable();
+ }
+ if(signal.aborted)throw Error();
+ return {until,allows:(id,v)=>Date.now()<until&&Object.hasOwn(doc.listed,id)&&doc.listed[id].includes(v)};
+}
+async function beforeDownload(id,version,signal){
+ const policy=await marketPolicy(signal);
+ function check(){if(signal.aborted||!policy.allows(id,version))throw unavailable()}
+ check();
+ return check;
+}
+function expireOffers(){
+ clearTimeout(offerTimer);
+ if(!offers)return;
+ const left=offerExpiry-Date.now();
+ if(left>0){offerTimer=setTimeout(expireOffers,Math.min(left,2147483647));return}
+ offers=null;renderOffers();
+ $('marketStatusGS').textContent='市场信息已过期，请刷新市场并确认系统时间。';
+}
 async function readCatalog(response){
  if(!response.ok||!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type')||''))throw Error();
  const doc=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await readBytes(response,65536)));
@@ -2068,10 +2112,12 @@ async function installPanel(p,old){
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),7000);
  $('msgGS').textContent='正在下载面板 · '+p.name;
  try{
+  const check=await beforeDownload(p.id,p.version,abort.signal);
   const response=await fetch(new URL('panels/'+p.id+'.tar.gz',marketURL),{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:abort.signal});
   if(!response.ok)throw Error();
   const panel=await readPanel(await readBytes(response,4096));
-  if(abort.signal.aborted||panel.id!==p.id||panel.name!==p.name||panel.version!==p.version||
+  check();
+  if(offerExpiry<=Date.now()||abort.signal.aborted||panel.id!==p.id||panel.name!==p.name||panel.version!==p.version||
      panel.metrics.join()!==p.metrics.join()||!offers?.some(x=>x.panel===p)||
      state.plugins.find(x=>x.id===p.id)!==old||(!old&&state.plugins.length>=20))throw Error();
   const plugins=old?state.plugins.map(x=>x===old?panel:x):[...state.plugins,panel];
@@ -2080,7 +2126,11 @@ async function installPanel(p,old){
   if(old)previous.push(old);
   save({...state,plugins,previous},(old?'已更新':'已安装')+'浏览器面板 · '+p.name+' v'+p.version);
  }catch(e){
-  $('msgGS').textContent='面板下载或校验失败，请刷新市场后重试。';
+  if(e.unlisted&&offers?.some(x=>x.panel===p)){
+   offers=offers.filter(x=>x.panel!==p);
+   $('marketStatusGS').textContent=offers.length+' 个浏览器面板 · 请刷新市场';
+  }
+  $('msgGS').textContent=e.unlisted?'当前版本暂不可下载，请刷新市场。':'面板下载或校验失败，请刷新市场后重试。';
  }finally{
   clearTimeout(timer);pendingPanels.delete(p.id);renderOffers();
  }
@@ -2114,11 +2164,16 @@ function renderOffers(){
 async function refreshMarket(){
  const retry=$('retryGS'),message=$('marketStatusGS');
  if(retry.disabled)return;
+ clearTimeout(offerTimer);offers=null;renderOffers();
  retry.disabled=true;message.textContent='正在读取市场…';
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),7000);
  try{
+  const policy=await marketPolicy(abort.signal);
   const response=await fetch(marketURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:abort.signal});
-  offers=await readCatalog(response);
+  const catalog=await readCatalog(response);
+  if(abort.signal.aborted||policy.until<=Date.now())throw unavailable();
+  offers=catalog.filter(({panel:p})=>panelNames.has(p.id)&&policy.allows(p.id,p.version));
+  offerExpiry=policy.until;expireOffers();
   message.textContent=offers.length+' 个浏览器面板';
  }catch(e){
   offers=null;

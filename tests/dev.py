@@ -25,6 +25,7 @@ def main():
              for name in ('sdk', 'plugin_store', 'uptime', 'traffic', 'schedule', 'preferences', 'ddns_prepare', 'ddns_config', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_interrupt', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
     if sys.platform.startswith('linux'):
         tasks['async_memory'] = [sys.executable, '-B', 'tests/async_memory.py']
+    tasks['market_policy'] = ['node', 'tests/market_policy.cjs']
     tasks['bundle'] = ['node', 'tests/bundle.cjs']
     tasks['traffic_rates'] = ['node', 'tests/traffic.cjs']
     tasks['device_ui'] = ['node', 'tests/device_ui.cjs']

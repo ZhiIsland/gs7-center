@@ -27,8 +27,19 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   const script=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V1)'],{cwd:root}).toString();
   const script11=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V11)'],{cwd:root}).toString();
   let version='1.0',onlineBytes,mem='1.1';
+  const published={...JSON.parse(read('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'};
+  let policy=published;
+  const pages=[],listing='compatibility.json',archive='plugins/uptime-1.1.tar.gz';
   await ctx.route('**/*',async route=>{
    const req=route.request(),uri=new URL(req.url());
+   if(uri.origin==='https://zhiisland.github.io'){
+    const headers=await req.allHeaders();
+    assert.ok(!headers.referer&&!headers.cookie&&!headers.authorization);
+    assert.equal(req.method(),'GET');
+    pages.push(uri.href.slice('https://zhiisland.github.io/gs7-center/'.length));
+   }
+   if(uri.href==='https://zhiisland.github.io/gs7-center/compatibility.json')
+    return route.fulfill({json:policy,headers:{'Access-Control-Allow-Origin':'*'}});
    if(uri.href==='https://zhiisland.github.io/gs7-center/plugins/uptime-1.1.tar.gz'){
     assert.equal(req.headers().referer,undefined);
     return route.fulfill({body:onlineBytes,headers:{'Access-Control-Allow-Origin':'*'}});
@@ -116,13 +127,23 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await press('查看运行时间');await result('1 天 1 小时');
   await click('#gsClose');state='invalid';await click('#homeGS');await click('#refreshgs');
   await page.waitForSelector('[data-device=uptime]:has-text("校验异常")');
-  await click('[data-device=uptime]');await press('修复插件');await result('已修复');
+  await click('[data-device=uptime]');await click('#gsBody summary');
+  policy={...published,listed:{...published.listed,uptime:['1.0']}};
+  await press('从市场下载修复');await result('下载或校验失败');
+  assert.deepEqual(pages.splice(0),[listing]);
+  assert.equal(state,'invalid');
+  await press('修复插件');await result('已修复');
+  assert.deepEqual(pages,[]);
   await page.setViewportSize({width:1280,height:850});
   page.once('dialog',d=>d.accept());await press('回退到 1.0');await result('已恢复到 1.0');
   onlineBytes=bytes;await click('#gsBody summary');
   page.once('dialog',d=>d.accept());await press('从市场下载更新');await result('下载或校验失败');
-  assert.equal(version,'1.0');onlineBytes=fs.readFileSync(await newer.path());
+  assert.equal(version,'1.0');assert.deepEqual(pages.splice(0),[listing]);
+  policy=published;
+  page.once('dialog',d=>d.accept());await press('从市场下载更新');await result('下载或校验失败');
+  assert.equal(version,'1.0');assert.deepEqual(pages.splice(0),[listing,archive]);onlineBytes=fs.readFileSync(await newer.path());
   page.once('dialog',d=>d.accept());await press('从市场下载更新');await result('已更新到 1.1');
+  assert.deepEqual(pages.splice(0),[listing,archive]);
   page.once('dialog',d=>d.accept());await press('回退到 1.0');await result('已恢复到 1.0');
   assert.equal(version,'1.0');assert.ok(await page.locator('[data-device=memcheck]').innerText().then(t=>t.includes('1.1')));
   await page.setViewportSize({width:320,height:680});

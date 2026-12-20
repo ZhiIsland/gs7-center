@@ -72,7 +72,8 @@ async function journey(browser,width){
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url()),name=url.pathname.slice(1);
    if(url.origin!==origin){
-    if(url.origin!=='https://zhiisland.github.io'||req.method()!=='GET'||req.headers().cookie||req.headers().referer)
+    const headers=await req.allHeaders();
+    if(url.href!=='https://zhiisland.github.io/gs7-center/compatibility.json'||req.method()!=='GET'||headers.cookie||headers.referer||headers.authorization)
      errors.push('unexpected external request '+url.origin);
     external.push(name);
     return route.abort('internetdisconnected');
@@ -195,7 +196,9 @@ async function journey(browser,width){
   }
   assert.deepEqual(versions,{memcheck:'',uptime:''});
   assert.deepEqual(prefs,{memcheck:{unit:'GiB'},uptime:{format:'compact'}});
-  assert.deepEqual(external,['gs7-center/catalog.json','gs7-center/plugins/memcheck-1.0.tar.gz','gs7-center/plugins/uptime-1.0.tar.gz']);
+  // Opening the market and the two download attempts each check availability.
+  // No catalog/package request or local operation bypasses an unavailable listing.
+  assert.deepEqual(external,Array(3).fill('gs7-center/compatibility.json'));
   assert.deepEqual(calls.filter(c=>/^(install|upgrade|rollback|remove):/.test(c)),[
    'install:memcheck','install:memcheck','install:uptime','upgrade:memcheck','upgrade:uptime','upgrade:uptime',
    'rollback:memcheck','remove:memcheck','rollback:uptime','remove:uptime']);

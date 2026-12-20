@@ -77,8 +77,10 @@ GS7 58624 构建树 linux/linux-5.4.x/.config 启用 CONFIG_SWAP，未启用 ZSM
 
 ## ddns-go 适配验证
 
-选用 [jeessy2/ddns-go v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) Linux ARM64 版本，MIT 许可，重新分发需保留授权声明。本仓库不分发上游程序。
+初装、在线下载和外置卷选用 [jeessy2/ddns-go v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) Linux ARM64 版本，MIT 许可，重新分发需保留授权声明。本仓库不分发上游程序。
 
 - 官方包 4,319,464 字节，解压后可执行文件 10,879,138 字节。已核对 GitHub 发行文件摘要及 checksums.txt，包 SHA-256 为 `98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173`。使用 `python3 tests/ddns_inspect.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt` 可离线核对架构、大小与摘要。清单应取自可信来源。
 - [上游入口](https://github.com/jeessy2/ddns-go/blob/v6.18.2/main.go#L125-L182) 支持 -noweb。在禁网、非特权 ARM64 容器中验证进程可启动和终止，等待网络时无 TCP 监听，单次 RSS 约 9 MiB。未测试联网更新或实机性能。
 - [中心服务页](handbook/guide.md#ddns-go)支持内置或外置安装、配置、手动启停和卸载。客户端使用 `-noweb`，沿用路由器的 HTTPS 管理入口。已通过 Cloudflare 与 DNSPod 模拟回环，未验证真实域名更新。服务状态和 DNS 生效需要分别确认。
+
+内置程序可通过[官方 v6.18.3 原包](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.3)升级。两个版本等长，按[双版本摘要](handbook/architecture/plugin-system.md#内置-ddns-go-的双版本切换)识别。新版通过断网 ARM64 模拟服务商的 300 秒轮询，覆盖首次提交失败后重试、地址不变跳过、地址变化更新，三项均回退并比对程序与配置。尚未验证真实服务商和设备。
