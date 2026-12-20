@@ -1,0 +1,293 @@
+/* Included only by the privileged, local installer. No HTTP or TCP control. */
+#include <grp.h>
+#include <poll.h>
+#include <signal.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include "ddns_events.h"
+#define CONFIG_FILE "service.json"
+#define CONFIG_STAGE ".service.stage"
+#define SERVICE_UID 48731
+#define MAX_CONFIG 768
+#define PREFIX "{\"dnsconf\":[{\"ipv4\":{\"enable\":true,\"gettype\":\"url\",\"url\":\"https://api.ipify.org\",\"domains\":[\""
+#define MIDDLE "\"]},\"ipv6\":{\"enable\":false},\"dns\":{\"name\":\"cloudflare\",\"secret\":\""
+#define POD "\"]},\"ipv6\":{\"enable\":false},\"dns\":{\"name\":\"dnspod\",\"id\":\""
+#define SECRET "\",\"secret\":\""
+#define SUFFIX "\"}}],\"notallowwanaccess\":true}\n"
+
+static int valid_config(char *data,size_t len){
+    const char letters[]="abcdefghijklmnopqrstuvwxyz";
+    if(len>=MAX_CONFIG||memchr(data,0,len))return 0;
+    data[len]=0;
+    if(strncmp(data,PREFIX,sizeof(PREFIX)-1))return 0;
+    char *host=data+sizeof(PREFIX)-1;
+    size_t n=strspn(host,"abcdefghijklmnopqrstuvwxyz0123456789.-");
+    if(n>253)return 0;
+    const char *field=host+n,*token;
+    if(!strncmp(field,MIDDLE,sizeof(MIDDLE)-1)){
+        token=field+sizeof(MIDDLE)-1;
+        if(strspn(token,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=40||
+           strcmp(token+40,SUFFIX))return 0;
+    }else if(!strncmp(field,POD,sizeof(POD)-1)){
+        const char *id=field+sizeof(POD)-1;
+        size_t count=strspn(id,"0123456789");
+        if(!count||count>10||*id=='0'||strncmp(id+count,SECRET,sizeof(SECRET)-1))return 0;
+        token=id+count+sizeof(SECRET)-1;
+        if(strspn(token,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")!=32||
+           strcmp(token+32,SUFFIX))return 0;
+    }else return 0;
+    size_t start=0;
+    for(size_t i=0;i<=n;i++){
+        if(i<n&&host[i]!='.')continue;
+        if(i==start||i-start>63||host[start]=='-'||host[i-1]=='-')return 0;
+        if(i==n)return start&&n-start>=2&&strspn(host+start,letters)==n-start;
+        start=i+1;
+    }
+    return 0;
+}
+
+static ssize_t load_config(int fd,char *data){
+    size_t len=0;
+    while(len<MAX_CONFIG){
+        ssize_t n=read(fd,data+len,MAX_CONFIG-len);
+        if(n<0&&errno==EINTR)continue;
+        if(n<0)return -1;
+        if(n==0)break;
+        len+=(size_t)n;
+    }
+    return valid_config(data,len)?(ssize_t)len:-1;
+}
+
+static int check_private(int dir,const char *name){
+    struct stat st,parent;
+    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW))return errno==ENOENT?0:-1;
+    return !fstat(dir,&parent)&&st.st_dev==parent.st_dev&&S_ISREG(st.st_mode)&&
+        (st.st_mode&07777)==0600&&!st.st_uid&&st.st_nlink==1?1:-1;
+}
+
+static const char *configure(int dir,int clear){
+    char data[MAX_CONFIG];
+    ssize_t n=clear?0:load_config(0,data);
+    if(n<0)return "invalid_config";
+    if(flock(dir,LOCK_EX|LOCK_NB))return "busy";
+    int present=check_private(dir,CONFIG_FILE),stage=check_private(dir,CONFIG_STAGE);
+    if(!clear&&entry(dir,CLIENT,0)!=1)return "missing_or_unsafe";
+    if(present<0||stage<0)return "unsafe_config";
+    if(stage&&unlinkat(dir,CONFIG_STAGE,0))return "cleanup";
+    if(clear){
+        if(present&&unlinkat(dir,CONFIG_FILE,0))return "remove";
+    }else{
+        int fd=openat(dir,CONFIG_STAGE,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+        if(fd<0)return "stage";
+        int bad=write(fd,data,n)!=n||fsync(fd);
+        if(close(fd)||bad||renameat(dir,CONFIG_STAGE,dir,CONFIG_FILE)){
+            unlinkat(dir,CONFIG_STAGE,0);
+            return "write";
+        }
+    }
+    return fsync(dir)?"commit_unknown":NULL;
+}
+
+/* Execute a sealed copy of the exact bytes checked here. Never make a JFFS
+ * directory traversable by the service account. */
+static int snapshot(int dir,int program){
+    char buf[16384];
+    int src=openat(dir,program?CLIENT:CONFIG_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    if(src<0)return -1;
+    int dst=syscall(SYS_memfd_create,program?"gs7-client":"gs7-settings",2U);
+    if(dst<0){close(src);return -1;}
+    int ok=0;
+    if(program){
+        size_t left=GS_DDNS_BYTES;
+        EVP_MD_CTX *ctx=EVP_MD_CTX_new();
+        unsigned char hash[32];unsigned int size=0;
+        if(ctx&&EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)==1){
+            while(left){
+                ssize_t n=read(src,buf,sizeof(buf));
+                if(n<=0||(size_t)n>left||EVP_DigestUpdate(ctx,buf,n)!=1||write(dst,buf,n)!=n)break;
+                left-=n;
+            }
+            ok=!left&&read(src,buf,1)==0&&EVP_DigestFinal_ex(ctx,hash,&size)==1&&
+                size==sizeof(expected)&&!memcmp(hash,expected,size);
+        }
+        EVP_MD_CTX_free(ctx);
+    }else{
+        ssize_t n=load_config(src,buf);
+        ok=n>0&&write(dst,buf,n)==n;
+    }
+    close(src);
+    if(!ok||fchown(dst,SERVICE_UID,SERVICE_UID)||fchmod(dst,program?0500:0400)||
+       fcntl(dst,F_ADD_SEALS,F_SEAL_WRITE|F_SEAL_GROW|F_SEAL_SHRINK|F_SEAL_SEAL)||
+       lseek(dst,0,SEEK_SET)<0){close(dst);return -1;}
+    return dst;
+}
+
+static int service_socket(int server){
+    struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_path="\0gs7.ddns.v1"};
+    socklen_t len=offsetof(struct sockaddr_un,sun_path)+sizeof("\0gs7.ddns.v1")-1;
+    int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
+    if(fd<0)return -1;
+    if(server?(!bind(fd,(void*)&addr,len)&&!listen(fd,4)):!connect(fd,(void*)&addr,len))return fd;
+    int err=errno;close(fd);errno=err;return -1;
+}
+static int root_peer(int fd){
+    struct ucred id;
+    socklen_t n=sizeof(id);
+    return !getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&id,&n)&&n==sizeof(id)&&id.uid==0;
+}
+static int readable(int fd,int delay){
+    struct pollfd p={.fd=fd,.events=POLLIN};
+    return poll(&p,1,delay)>0&&(p.revents&POLLIN);
+}
+static int service_reply(const char *state){
+    printf("{\"ok\":true,\"state\":\"%s\",\"dnsVerified\":false}\n",state);
+    return 0;
+}
+static int service_error(const char *error){
+    printf("{\"ok\":false,\"error\":\"%s\"}\n",error);
+    return 1;
+}
+static int request_service(int stop){
+    int fd=service_socket(0);
+    if(fd<0)return errno==ECONNREFUSED?service_reply("stopped"):service_error("control");
+    struct gs_event event={0};
+    ssize_t n=-1;
+    if(root_peer(fd)&&send(fd,stop?"Q":"?",1,MSG_NOSIGNAL)==1&&readable(fd,stop?3500:700))
+        n=recv(fd,&event,sizeof(event),0);
+    close(fd);
+    if(stop&&n==1&&*(char *)&event=='S')return service_reply("stopped");
+    if(stop||n!=sizeof(event)||event.kind>5||event.success<0)return service_error("control");
+    printf("{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}\n",event.kind,event.success);
+    return 0;
+}
+
+static void terminate_child(pid_t pid){
+    /* A direct, unreaped child cannot have its PID recycled. */
+    kill(pid,SIGTERM);
+    for(int i=0;i<40;i++){
+        if(waitpid(pid,NULL,WNOHANG)==pid)return;
+        usleep(50000);
+    }
+    kill(pid,SIGKILL);
+    while(waitpid(pid,NULL,0)<0&&errno==EINTR){}
+}
+static void limit_resource(int type,rlim_t cap){
+    struct rlimit r;
+    if(getrlimit(type,&r))_exit(125);
+    if(r.rlim_max>cap)r.rlim_max=cap;
+    r.rlim_cur=r.rlim_max;
+    if(setrlimit(type,&r))_exit(125);
+}
+static pid_t launch_service(int app,int config,int logfd){
+    pid_t owner=getpid(),pid=fork();
+    if(pid!=0)return pid;
+    if(dup2(logfd,1)<0||dup2(logfd,2)<0)_exit(125);
+    char path[48];
+    snprintf(path,sizeof(path),"/proc/self/fd/%d",config);
+    char *args[]={"ddns-go","-noweb","-c",path,NULL};
+    char *env[]={"PATH=/usr/bin:/bin","HOME=/","GOMAXPROCS=1","GOMEMLIMIT=24MiB",
+        "SSL_CERT_FILE=/rom/etc/ssl/certs/ca-certificates.crt","SSL_CERT_DIR=/rom/etc/ssl/certs",NULL};
+    limit_resource(RLIMIT_CORE,0);limit_resource(RLIMIT_NOFILE,64);
+    limit_resource(RLIMIT_NPROC,32);
+    if(setgroups(0,NULL)||setgid(SERVICE_UID)||setuid(SERVICE_UID)||
+       prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)||prctl(PR_SET_PDEATHSIG,SIGKILL)||
+       getppid()!=owner||fcntl(app,F_SETFD,FD_CLOEXEC))_exit(125);
+    fexecve(app,args,env);
+    _exit(126);
+}
+static void supervise(int sock,int app,int config,int ready){
+    if(setsid()<0||chdir("/"))_exit(1);
+    int null=open("/dev/null",O_RDWR);
+    for(int i=0;i<3;i++)if(dup2(null,i)<0)_exit(1);
+    if(null>2)close(null);
+    struct gs_event event={0};
+    for(int attempt=0;attempt<3;attempt++){
+        struct gs_reader reader={0};
+        int logs[2];
+        if(pipe2(logs,O_CLOEXEC))_exit(1);
+        event.kind=0;
+        pid_t child=launch_service(app,config,logs[1]);
+        close(logs[1]);
+        if(child<0)_exit(1);
+        usleep(350000);
+        if(waitpid(child,NULL,WNOHANG)!=0){
+            close(logs[0]);
+            if(!attempt)_exit(1);
+            usleep(150000);
+            continue;
+        }
+        if(!attempt){
+            if(write(ready,"R",1)!=1){terminate_child(child);_exit(1);}
+            close(ready);
+        }
+        while(waitpid(child,NULL,WNOHANG)==0){
+            struct pollfd fds[2]={{sock,POLLIN,0},{logs[0],POLLIN,0}};
+            if(poll(fds,2,250)<=0)continue;
+            if(fds[1].revents&POLLIN)consume_output(logs[0],&reader,&event);
+            else if(fds[1].revents&POLLHUP)usleep(50000);
+            if(!(fds[0].revents&POLLIN))continue;
+            int peer=accept4(sock,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
+            if(peer<0)continue;
+            char cmd;
+            if(root_peer(peer)&&readable(peer,150)&&recv(peer,&cmd,1,0)==1){
+                if(cmd=='Q'){
+                    terminate_child(child);
+                    close(sock);
+                    send(peer,"S",1,MSG_NOSIGNAL);
+                    _exit(0);
+                }
+                if(cmd=='?')send(peer,&event,sizeof(event),MSG_NOSIGNAL);
+            }
+            close(peer);
+        }
+        close(logs[0]);
+        if(attempt<2)usleep(150000);
+    }
+    _exit(1);
+}
+static int run_service(const char *cmd){
+    if(!strcmp(cmd,"start")){
+        /* In particular, do not leak a calling shell's extra FDs to the client. */
+        long limit=sysconf(_SC_OPEN_MAX);
+        if(limit<3||limit>1048576)return service_error("descriptor_limit");
+#ifdef SYS_close_range
+        if(syscall(SYS_close_range,3U,~0U,0U))
+#endif
+        for(int i=3;i<limit;i++)close(i);
+    }
+    if(!strcmp(cmd,"status")||!strcmp(cmd,"stop"))return request_service(!strcmp(cmd,"stop"));
+    int dir=open_plugin(0);
+    if(dir<0&&errno==ENOENT&&!strcmp(cmd,"clear"))return service_reply("cleared");
+    if(dir<0)return service_error(errno==ENOENT?"absent":"unsafe_directory");
+    if(strcmp(cmd,"start")){
+        const char *err=configure(dir,!strcmp(cmd,"clear"));
+        return err?service_error(err):service_reply(!strcmp(cmd,"clear")?"cleared":"configured");
+    }
+    int sock=service_socket(1);
+    if(sock<0)return service_error(errno==EADDRINUSE?"busy":"control");
+    if(flock(dir,LOCK_SH|LOCK_NB))return service_error("busy");
+    if(entry(dir,CLIENT,0)!=1||check_private(dir,CONFIG_FILE)!=1)return service_error("missing_or_unsafe");
+    int config=snapshot(dir,0);
+    if(config<0)return service_error("invalid_config");
+    int app=snapshot(dir,1);
+    if(app<0)return service_error("invalid_payload");
+    int pipefd[2];
+    if(pipe2(pipefd,O_CLOEXEC))return service_error("pipe");
+    pid_t pid=fork();
+    if(pid<0)return service_error("fork");
+    if(!pid){
+        close(pipefd[0]);
+        supervise(sock,app,config,pipefd[1]);
+        _exit(1);
+    }
+    close(pipefd[1]);
+    char result;
+    if(!readable(pipefd[0],3500)||read(pipefd[0],&result,1)!=1||result!='R')return service_error("startup");
+    return service_reply("running");
+}

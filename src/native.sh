@@ -4,7 +4,7 @@ cd router/httpd
 cp -a "$PWD" /tmp/httpd
 cd /tmp/httpd
 ln -s "$SRCBASE/router/common.mak" ../common.mak
-cp /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h .
+cp /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h /src/ddns_control.h .
 python3 /src/httpd.py
 make -j2 web.o httpd.o
 make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link
@@ -36,3 +36,11 @@ while read -r dep; do
  test -s "$target/lib/$dep" || test -s "$target/usr/lib/$dep"
 done </tmp/installer-deps
 install -m 0644 gs7-ddns-install /build/gs7-ddns-install
+
+"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -I/src -DGS_VOLUME_CLI=1 \
+ -fPIE -pie -Wl,-z,relro,-z,now -o gs7-volume /volume_probe.c
+"$bin-strip" gs7-volume
+"$bin-readelf" -h gs7-volume | grep AArch64
+"$bin-readelf" -d gs7-volume | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/volume-deps
+printf '%s\n' libc.so libgcc_s.so.1 | diff - /tmp/volume-deps
+install -m 0644 gs7-volume /build/gs7-volume

@@ -5,7 +5,7 @@ def amend(name,anchor,replacement):
  assert s.count(anchor.encode())==1,anchor
  p.write_bytes(s.replace(anchor.encode(),replacement.encode()))
 anchor="struct mime_handler mime_handlers[] =\n{"
-amend('web.c',anchor,'#include "center_api.h"\n'+anchor+'''
+amend('web.c',anchor,'#define GS_DDNS_WEB do_ssl\n#include "center_api.h"\n'+anchor+'''
     { "gs7_center.cgi", "application/json", no_cache_IE7, gs_input, gs_output, do_auth },''')
 anchor='boundary = cookies = referer = useragent = NULL;'
 amend('httpd.c',anchor,'int center_header = 0;\n\t'+anchor)

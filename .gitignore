@@ -64,3 +64,5 @@
 
 !/docs/plugins/memcheck-*.tar.gz
 !/docs/panels/*.tar.gz
+
+!/tools/ddns_config.py

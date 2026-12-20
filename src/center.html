@@ -71,6 +71,13 @@
 #gs #ddnsCheckGS button{margin-top:12px}
 #gs #ddnsCheckGS output{font-size:13px;margin:8px 0 0}
 #gs #ddnsCheckGS .linksGS{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#gs #ddnsControlGS{margin-top:14px;padding-top:6px;border-top:1px solid var(--line)}
+#gs #ddnsControlGS .row{justify-content:flex-start;gap:6px}
+#gs #ddnsControlGS .ddnsFields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));margin-top:10px}
+#gs #ddnsControlGS label{color:var(--muted);font-size:13px;min-width:0}
+#gs #ddnsControlGS input,#gs #ddnsControlGS select{width:100%;max-width:none;display:block;margin-top:4px}
+#gs #ddnsControlGS label[hidden]+label{grid-column:1/-1}
+#gs #ddnsControlGS input:disabled,#gs #ddnsControlGS select:disabled{opacity:.6}
 #gs #ddnsCheckGS a{width:auto;flex:1 1 120px}
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
@@ -167,7 +174,7 @@
 <button type="button" id="verifyGS">刷新校验</button>
 </div>
 <input type="file" id="packageGS" hidden accept=".tar.gz,.sh,.gs7.json"></article>
-<article id="ddnsGS" class="row"><div><h2>DDNS-Go</h2><small>动态域名解析 · 压缩包或程序校验 · 未启用</small></div>
+<article id="ddnsGS" class="row"><div><h2>DDNS-Go</h2><small>动态域名解析 · 压缩包或程序校验</small></div>
 <button type="button" id="ddnsOpenGS" aria-haspopup="dialog">安装前检查</button></article>
 <article id="spaceGS"></article>
 <article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>

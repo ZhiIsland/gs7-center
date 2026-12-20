@@ -42,7 +42,7 @@ const session='gs7-center-shell-'+process.pid;
   const payload=fs.readFileSync('docs/plugins/memcheck.sh','utf8');
   let memcheck='absent',runs=0,installs=0,repairs=0;
   let memcheckAsync;
-  const jobRequests=[],jobReplies=[];
+  const jobRequests=[],jobReplies=[],ddnsRequests=[],ddnsReplies=[];
   await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
   const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
   if(process.env.GS7_ARM_UI==='1'){
@@ -80,6 +80,11 @@ const session='gs7-center-shell-'+process.pid;
    if(name==='gs7_center.cgi'){
     const req=route.request();
     if(req.method()!=='POST'||req.headers()['x-gs7-center']!=='1')return route.abort();
+    if(req.postData().startsWith('ddns:')){
+     if(url.protocol!=='https:'||req.headers()['content-type']!=='text/plain')return route.abort();
+     ddnsRequests.push(req.postData());
+     return route.fulfill({json:ddnsReplies.shift()||{ok:false}});
+    }
     if(container){
      const body=req.postData();
      const response=JSON.parse(docker('exec',container,'/api',body));
@@ -487,7 +492,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   await page.evaluate(()=>localStorage.clear());
   memcheck='absent';mobile=true;
   for(const width of [320,390]){
-   ddnsGo={state:width===320?'invalid':'absent',freeKiB:width===320?13697:14721,requiredKiB:14721};
+   ddnsGo={control:true,state:width===320?'invalid':'absent',freeKiB:width===320?13697:14721,requiredKiB:14721};
    await page.setViewportSize({width,height:844});
    await page.reload();
    await page.waitForSelector('#disksGS b');
@@ -517,6 +522,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/暂存文件异常/:/未发现暂存文件/);
    assert.ok(await fits());
    assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   assert.equal(await loc('#ddnsControlGS').count(),0);
    await shot('ddns-'+width,false);
    await click('#gsClose');
    await damage();assert.ok(await fits());await shot('shell-repair-'+width);
@@ -545,6 +551,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    'https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2',
    'https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go'
   ]);
+  assert.equal(await loc('#ddnsControlGS').count(),0);
   const beforeDdns=networkCount;
   const checkFile=(buffer,name='ddns-go')=>loc('#ddnsFileGS').setInputFiles({name,mimeType:'application/octet-stream',buffer});
   const archiveName='ddns-go_6.18.2_linux_arm64.tar.gz';
@@ -582,6 +589,77 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   assert.equal(await loc('#ddnsResultGS').innerText(),'');
   await click('#gsClose');
   console.log(session,'PASS offline DDNS-Go preflight, legacy HTTP, narrow layouts and no file transfer');
+  assert.deepEqual(ddnsRequests,[]);
+  ddnsGo.control=true;
+  await click('#refreshgs');await page.waitForSelector('#ddnsOpenGS:text("管理服务")');
+  const ddnsState=state=>({ok:true,state,dnsVerified:false});
+  const ddnsWait=text=>page.waitForSelector('#ddnsStatusGS:has-text("'+text+'")');
+  const control='#ddnsControlGS button',saveDdns=control+':text("保存配置")';
+  const secret=loc('#ddnsSecretGS'),provider=loc('#ddnsProviderGS'),host=loc('#ddnsDomainGS'),tokenId=loc('#ddnsIdGS');
+  const fakeToken='Test-A_9'.repeat(5),fakePod='Test09AB'.repeat(4),fakeId='8123456',domain='router-2.example.invalid';
+  const expectDdns=(...bodies)=>assert.deepEqual(ddnsRequests.splice(0),bodies.map(s=>'ddns:'+s));
+  const configureBody=dns=>'configure\n'+JSON.stringify({dnsconf:[{ipv4:{enable:true,gettype:'url',url:'https://api.ipify.org',domains:[domain]},
+    ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n';
+  ddnsReplies.push(ddnsState('stopped'));
+  await click('#ddnsOpenGS');await ddnsWait('进程已停止');expectDdns('status');
+  assert.equal(await secret.getAttribute('type'),'password');
+  assert.ok(await tokenId.isHidden());
+  await host.fill('bad.invalid?cmd=x');await secret.fill(fakeToken);await click(saveDdns);
+  assert.match(await loc('#ddnsMessageGS').innerText(),/域名/);expectDdns();
+  await host.fill(domain);await secret.fill('short');await click(saveDdns);
+  assert.match(await loc('#ddnsMessageGS').innerText(),/令牌/);expectDdns();
+  await secret.fill(fakeToken);await confirmAction(saveDdns,false);expectDdns();
+  ddnsReplies.push(ddnsState('configured'));
+  await confirmAction(saveDdns,true);await ddnsWait('已保存配置');
+  expectDdns(configureBody({name:'cloudflare',secret:fakeToken}));
+  assert.equal(await secret.inputValue(),'');
+  await secret.fill(fakeToken);await provider.selectOption('dnspod');
+  assert.equal(await secret.inputValue(),'');
+  await tokenId.fill('01');await secret.fill(fakePod);await click(saveDdns);
+  assert.match(await loc('#ddnsMessageGS').innerText(),/DNSPod ID/);expectDdns();
+  await tokenId.fill(fakeId);
+  const podBody=configureBody({name:'dnspod',id:fakeId,secret:fakePod});
+  ddnsReplies.push({ok:false,error:fakePod});
+  await confirmAction(saveDdns,true);await ddnsWait('状态待确认');
+  expectDdns(podBody);assert.equal(await secret.inputValue(),'');assert.equal(await tokenId.inputValue(),'');
+  assert.ok(!(await loc('#ddnsControlGS').innerText()).includes(fakePod));
+  ddnsReplies.push(ddnsState('stopped'),ddnsState('configured'));
+  await click(control+':text("检查状态")');await ddnsWait('进程已停止');
+  await tokenId.fill(fakeId);await secret.fill(fakePod);
+  await confirmAction(saveDdns,true);await ddnsWait('已保存配置');
+  expectDdns('status',podBody);
+  assert.equal(await secret.inputValue(),'');assert.equal(await tokenId.inputValue(),'');
+  await shot('ddns-control',false);
+  ddnsReplies.push(ddnsState('queued'),{ok:false},ddnsState('stopped'),{...ddnsState('running'),activity:5,lastSuccess:1700000000});
+  await confirmAction(control+':text("启动")',true);await ddnsWait('排队');
+  assert.ok(await loc(saveDdns).isDisabled());await ddnsWait('进程运行中');
+  expectDdns('start','status','status','status');
+  assert.match(await loc('#ddnsControlGS').innerText(),/客户端报告更新成功.*上次提交成功.*DNS 解析尚未验证/);
+  assert.ok(await loc(saveDdns).isDisabled());
+  ddnsReplies.push(ddnsState('queued'),ddnsState('stopped'));
+  await click(control+':text("停止")');await ddnsWait('排队');await ddnsWait('进程已停止');
+  expectDdns('stop','status');
+  await confirmAction(control+':text("清除配置")',false);expectDdns();
+  ddnsReplies.push(ddnsState('cleared'));
+  await confirmAction(control+':text("清除配置")',true);await ddnsWait('已清除配置');
+  expectDdns('clear');assert.equal(await host.inputValue(),'');
+  await page.setViewportSize({width:320,height:780});
+  assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await shot('ddns-control-320',false);
+  await tokenId.fill(fakeId);await secret.fill(fakePod);
+  const savedField=await secret.elementHandle();
+  await page.keyboard.press('Escape');await page.waitForSelector('#ddnsControlGS',{state:'detached'});
+  assert.equal(await savedField.evaluate(el=>el.value),'');
+  for(const value of [fakeToken,fakePod,fakeId]){
+   assert.ok(!await page.evaluate(v=>JSON.stringify([localStorage,sessionStorage]).includes(v)||document.body.textContent.includes(v),value));
+  }
+  ddnsReplies.push(ddnsState('stopped'),ddnsState('queued'));
+  await click('#ddnsOpenGS');await ddnsWait('进程已停止');
+  assert.equal(await secret.inputValue(),'');
+  await confirmAction(control+':text("启动")',true);await ddnsWait('排队');
+  await click('#gsClose');await page.waitForTimeout(900);
+  expectDdns('status','start');
+  console.log(session,'PASS HTTPS-only DDNS controls, Cloudflare/DNSPod exact bodies, queued status, clear, redaction and close');
   assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, async polling, timeout, cancellation and retry, local/online repair and integrity, SDK bundles, live transfer stages and retries, mobile stock shell and desktop resize');
  }finally{
   try{try{await ctx?.close()}finally{await browser.close()}}

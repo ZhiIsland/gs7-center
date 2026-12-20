@@ -14,6 +14,7 @@
 #endif
 #include "package.h"
 #include "ddns_status.h"
+#include "ddns_control.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -68,6 +69,12 @@ static void gs_reply(FILE *stream,const char *op){
              !strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1)||
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(!strncmp(op,"ddns:",5)){
+  if(gs_ddns_command(stream,op+5))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
+  return;
+ }
+#endif
  if(gs_update(special?"status":op,bits)||gs_package_request(&job,op,&state,memory,&version,&rollback)){fputs("{\"ok\":false}",stream);return;}
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
@@ -98,5 +105,5 @@ static void gs_input(char *path,FILE *stream,int len,char *boundary){
  if(fread(gs_op,1,len,stream)!=(size_t)len||memchr(gs_op,0,len))gs_op[0]=0;
 }
 static void gs_output(char *path,FILE *stream){
- gs_reply(stream,gs_op);gs_op[0]=0;fflush(stream);
+ gs_reply(stream,gs_op);memset(gs_op,0,sizeof(gs_op));fflush(stream);
 }

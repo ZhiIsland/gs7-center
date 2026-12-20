@@ -22,7 +22,7 @@ def main():
     parser.add_argument('--shell', action='store_true', help='include ASUS template test (baseline volume)')
     args = parser.parse_args()
     tasks = {name: [sys.executable, '-B', f'tests/{name}.py']
-             for name in ('sdk', 'ddns_prepare', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
+             for name in ('sdk', 'ddns_prepare', 'ddns_config', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
     if sys.platform.startswith('linux'):
         tasks['async_memory'] = [sys.executable, '-B', 'tests/async_memory.py']
     tasks['bundle'] = ['node', 'tests/bundle.cjs']

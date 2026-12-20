@@ -90,10 +90,15 @@ async function packageText(file,signal,progress,upgrade){
  }
  return decodeDeviceArchive(bytes,upgrade?'1.1':'1.0');
 }
-async function postDevice(body,signal){
+async function postCenter(body,signal){
  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal,body});
  const info=await result.json();
- if(signal.aborted||!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
+ if(signal.aborted||!result.ok||info.ok!==true)throw Error();
+ return info;
+}
+async function postDevice(body,signal){
+ const info=await postCenter(body,signal);
+ if(!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
  return info;
 }
 let diagnosis;
@@ -287,7 +292,7 @@ function icon(parent,p){
  img.src='/images/gs7-center/'+(!p?'import':builtin.includes(p)?p.id:'monitor')+'.png';
  img.alt='';
 }
-let generation=0,interval;
+let generation=0,interval,closeDdns;
  /*CHART*/
 function status(p){
  if(p===memcheck)return device.memcheck==='installed';
@@ -295,6 +300,7 @@ function status(p){
 }
 const label=on=>on===null?'待确认':on?'已启用':'已停用';
 function resetDialog(){
+ closeDdns?.();closeDdns=null;
  diagnosis?.abort();diagnosis=null;
  generation++;clearInterval(interval);samples.length=0;
  $('gsBody').replaceChildren();$('gsActions').replaceChildren();$('gsIcon').replaceChildren();last=null;
@@ -495,10 +501,118 @@ function renderDevicePlugin(){
  $('removeGS').disabled=updating||(!installed&&!invalid);
  $('verifyGS').disabled=updating;
 }
-// Read only a user-selected local file. No upload, execution or persistence.
+function canManageDdns(){
+ return location.protocol==='https:'&&device?.ddnsGo?.control===true;
+}
+function ddnsControls(box){
+ const section=add(box,'section');section.id='ddnsControlGS';
+ const status=add(section,'output');status.id='ddnsStatusGS';status.setAttribute('role','status');
+ const activity=add(section,'p','进程状态仅供参考，DNS 解析尚未验证。');
+ const activities=['等待首次更新','等待网络连接','获取公网 IPv4 失败','服务商请求失败','记录无变化','客户端报告更新成功'];
+ const staged=device?.ddnsGo?.state==='present';
+ if(!staged)add(section,'p','请先按离线部署手册暂存官方程序，再保存配置。','note');
+ const actions=add(section,'div','','row');
+ const refresh=button(actions,'检查状态',()=>operate('status'));
+ const start=button(actions,'启动',()=>operate('start'));
+ const stop=button(actions,'停止',()=>operate('stop'));
+ const clear=button(actions,'清除配置',()=>operate('clear'));clear.className='dangerGS';
+ add(section,'h3','IPv4 动态解析');
+ add(section,'p','启动后通过 api.ipify.org 获取公网 IPv4，并更新一条 A 记录。保存会覆盖设备上的配置和令牌。');
+ const fields=add(section,'div','','ddnsFields');
+ function field(label,id,type='text'){
+  const wrap=add(fields,'label',label);
+  const el=add(wrap,type==='select'?'select':'input');el.id=id;
+  if(type!=='select')el.type=type;
+  el.autocomplete=type==='password'?'new-password':'off';el.spellcheck=false;el.autocapitalize='none';
+  return el;
+ }
+ const provider=field('服务商','ddnsProviderGS','select');
+ add(provider,'option','Cloudflare').value='cloudflare';
+ add(provider,'option','DNSPod（中国）').value='dnspod';
+ const domain=field('完整域名','ddnsDomainGS');domain.placeholder='router.example.com';
+ const id=field('DNSPod ID','ddnsIdGS');id.inputMode='numeric';
+ const secret=field('API 令牌','ddnsSecretGS','password');
+ const wipe=()=>{id.value='';secret.value=''};
+ provider.onchange=()=>{
+  wipe();
+  const pod=provider.value==='dnspod';id.parentElement.hidden=!pod;
+  secret.placeholder=pod?'32 位 DNSPod Token':'40 位 Cloudflare API Token';
+ };
+ provider.onchange();
+ const save=button(section,'保存配置',configure);save.className='primaryGS';
+ const message=add(section,'output','','note');message.id='ddnsMessageGS';message.setAttribute('role','status');
+ let busy=false,current,closed=false;
+ const abort=new AbortController();
+ closeDdns=()=>{closed=true;wipe();domain.value='';abort.abort()};
+ const controls=()=>{
+  const writable=!busy&&['stopped','cleared','configured'].includes(current);
+  for(const el of [provider,domain,id,secret,save])el.disabled=!writable||!staged;
+  clear.disabled=!writable||current==='cleared';
+  start.disabled=!writable||current==='cleared'||device?.ddnsGo?.state!=='present';
+  stop.disabled=busy||current!=='running';
+  refresh.disabled=busy;
+ };
+ function configure(){
+  const host=domain.value,labels=host.split('.'),pod=provider.value==='dnspod';
+  if(host.length>253||labels.length<2||!/^[a-z]{2,63}$/.test(labels.at(-1))||
+     !labels.every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(x))){
+   message.textContent='请输入小写完整域名，不含协议、路径或通配符。';domain.focus();return;
+  }
+  if(pod&&!/^[1-9][0-9]{0,9}$/.test(id.value)){
+   message.textContent='DNSPod ID 需要 1 至 10 位数字，首位不能为零。';id.focus();return;
+  }
+  if(!(pod?/^[a-zA-Z0-9]{32}$/:/^[a-zA-Z0-9_-]{40}$/).test(secret.value)){
+   message.textContent='令牌格式不符，请核对服务商与令牌。';secret.focus();return;
+  }
+  if(!confirm('覆盖路由器上的 DDNS-Go 配置和令牌？保存后需手动启动。'))return;
+  const dns=pod?{name:'dnspod',id:id.value,secret:secret.value}:{name:'cloudflare',secret:secret.value};
+  wipe();
+  const ipv4={enable:true,gettype:'url',url:'https://api.ipify.org',domains:[host]};
+  operate('configure','\n'+JSON.stringify({dnsconf:[{ipv4,ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n');
+ }
+ const names={running:'进程运行中',stopped:'进程已停止',configured:'已保存配置，尚未启动',cleared:'已清除配置',queued:'请求已排队，正在检查状态…'};
+ async function operate(op,body=''){
+  if(busy||closed||!canManageDdns())return;
+  if(op==='clear'&&!confirm('清除设备上的 DDNS-Go 配置和令牌？已有 DNS 记录会保留。'))return;
+  if(op==='start'&&!confirm('启动 DDNS-Go 并允许它更新已配置域名的 A 记录？'))return;
+  busy=true;controls();message.textContent='';status.textContent='正在处理…';
+  const request=async payload=>{
+   const pending=new AbortController(),cancel=()=>pending.abort(),timer=setTimeout(cancel,8000);
+   abort.signal.addEventListener('abort',cancel);
+   try{
+    const info=await postCenter('ddns:'+payload,pending.signal);
+    if(info.dnsVerified!==false||typeof info.state!=='string'||!Object.prototype.hasOwnProperty.call(names,info.state))throw Error();
+    const detail=info.state==='running'&&Number.isInteger(info.activity)?activities[info.activity]:null;
+    const when=Number.isSafeInteger(info.lastSuccess)&&info.lastSuccess>0?'上次提交成功 '+new Date(info.lastSuccess*1000).toLocaleString('zh-CN')+'。':'';
+    activity.textContent=(detail?detail+'。':'')+when+'DNS 解析尚未验证。';
+    return info.state;
+   }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
+  };
+  try{
+   current=await request(op+body);body='';
+   if(current==='queued'){
+    status.textContent=names.queued;
+    for(let attempt=0;attempt<4;attempt++){
+     await new Promise(resolve=>setTimeout(resolve,750));
+     if(closed||!modal.open||!canManageDdns())return;
+     try{current=await request('status')}
+     catch(error){if(closed||attempt===3)throw error;continue}
+     if(current!=='queued'&&(op!=='start'||current==='running')&&(op!=='stop'||current==='stopped'))break;
+    }
+   }
+   status.textContent=current==='queued'?'请求尚未完成，请稍后检查状态。':names[current];
+   if(op==='clear'&&current==='cleared'){wipe();domain.value=''}
+  }catch(e){
+   current=null;status.textContent='状态待确认';
+   message.textContent='未能确认操作结果，请检查设备和登录状态，再检查服务状态。';
+  }finally{busy=false;controls()}
+ }
+ operate('status');
+}
 function showDdnsCheck(){
  resetDialog();
- $('gsTitle').textContent='DDNS-Go · 安装前检查';
+ const manage=canManageDdns();
+ $('gsTitle').textContent=manage?'DDNS-Go · 服务管理':'DDNS-Go · 安装前检查';
  $('gsMeta').textContent='v6.18.2 · Linux ARM64';
  const box=add($('gsBody'),'div');box.id='ddnsCheckGS';
  const snapshot=device?.ddnsGo;
@@ -513,6 +627,7 @@ function showDdnsCheck(){
  const known=Number.isSafeInteger(free)&&free>=0,valid=Number.isSafeInteger(required)&&required>0;
  row('JFFS 可用 / 所需',(known?kib(free):'未知')+' / '+(valid?kib(required):'未知'));
  add(box,'p',known&&valid?(free>=required?'当前可用空间满足要求。':'空间不足，还差 '+kib(required-free)+'。'):'无法判断空间是否足够。');
+ if(manage)ddnsControls(box);
  add(box,'h3','校验电脑或手机上的文件');
  add(box,'p','可直接选择官方原版 .tar.gz 压缩包，或选择解压后的 ddns-go 程序。仅在浏览器本地校验，不上传、安装或运行。');
  const links=add(box,'div','','linksGS');
@@ -552,13 +667,14 @@ function showDdnsCheck(){
   }catch(e){report('无法完成校验，请重新选择文件。')}
   finally{choose.disabled=false}
  };
- add($('gsActions'),'small','服务未启用，不会开机自启或更新 DNS 记录。');
+ if(!manage)add($('gsActions'),'small','服务管理需要 HTTPS 和支持该功能的固件。');
  button($('gsActions'),'关闭',()=>modal.close());
  modal.showModal();
 }
 $('ddnsOpenGS').onclick=showDdnsCheck;
 /*SPACE*/
 function renderTools(){
+ $('ddnsOpenGS').textContent=canManageDdns()?'管理服务':'安装前检查';
  drawSpaceBudget($('spaceGS'),device&&device.enabled.storage?device.jffs:null);
  renderDevicePlugin();
  $('healthGS').textContent=updating?'检查中':device?'管理接口已连接':'管理接口不可用';

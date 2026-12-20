@@ -1,5 +1,5 @@
-/* Linux-only, read-only P6 experiment. No mount discovery, registration,
- * writes, automatic fallback, or persistent permission to use the path.
+/* Linux-only P6 probe. GS_VOLUME_CLI adds explicit manual operations.
+ * No discovery, automatic registration, fallback or boot hooks.
  * Inputs are an explicit trusted registration and a capacity budget in bytes.
  * A volume marker distinguishes mistakes; it is not authentication. */
 #define _GNU_SOURCE
@@ -19,9 +19,11 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE };
 struct request {
     const char *mount, *device, *marker, *plugin;
-    uint64_t budget;
+    uint64_t budget, swap_bytes;
+    enum action action;
 };
 struct sample {
     unsigned int mount_id;
@@ -64,6 +66,24 @@ static int device_ok(const char *device) {
            decimal(sep,&value) && value<=UINT_MAX;
 }
 
+#ifdef GS_VOLUME_CLI
+/* Major:minor alone can be reused. Require actual USB block ancestry too. */
+static int usb_device(const char *device) {
+    char path[64], target[PATH_MAX];
+    snprintf(path,sizeof(path),"/sys/dev/block/%s",device);
+    ssize_t n=readlink(path,target,sizeof(target)-1);
+    if (n<=0 || (size_t)n>=sizeof(target)-1) return 0;
+    target[n]=0;
+    const char *p=target;
+    while ((p=strstr(p,"/usb"))) {
+        p+=4;
+        size_t digits=strspn(p,"0123456789");
+        if (digits && p[digits]=='/' && strstr(p+digits,"/block/sd")) return 1;
+    }
+    return 0;
+}
+#endif
+
 static int has_rw(const char *options) {
     return !strncmp(options,"rw,",3) || !strcmp(options,"rw");
 }
@@ -105,7 +125,11 @@ static unsigned int mount_id(const struct request *r) {
             !decimal(id,&parsed) || !parsed || parsed>UINT_MAX) goto bad;
         do { field=strtok_r(NULL," ",&cursor); } while (field && strcmp(field,"-"));
         field=strtok_r(NULL," ",&cursor);
+#ifdef GS_VOLUME_CLI
+        if (!field || strcmp(field,"ext4") || !usb_device(r->device)) goto bad;
+#else
         if (!field || (strcmp(field,"ext4") && strcmp(field,"tmpfs"))) goto bad;
+#endif
         if (!strtok_r(NULL," ",&cursor)) goto bad;
         field=strtok_r(NULL," \n",&cursor);
         if (!field || !has_rw(field)) goto bad;
@@ -187,11 +211,16 @@ static int sample_volume(const struct request *r, struct sample *s, int check_sp
     if (content<0 || read(content,value,sizeof(value))!=(ssize_t)(length+1) ||
         memcmp(value,r->marker,length) || value[length]!='\n') goto done;
     plugins=openat(root,"gs7-plugins",DIRECTORY);
-    if (!inspect_fd(plugins,r,id,0,&s->plugins)) goto done;
-    plugin=openat(plugins,r->plugin,DIRECTORY);
-    if (!inspect_fd(plugin,r,id,0,&s->plugin)) goto done;
+    s->plugins=s->plugin=0;
+    if (plugins>=0) {
+        if (!inspect_fd(plugins,r,id,0,&s->plugins)) goto done;
+        plugin=openat(plugins,r->plugin,DIRECTORY);
+        if (plugin>=0) {
+            if (!inspect_fd(plugin,r,id,0,&s->plugin)) goto done;
+        } else if (errno!=ENOENT || r->action==CHECK) goto done;
+    } else if (errno!=ENOENT || r->action==CHECK) goto done;
     if (check_space) {
-        if (fstatvfs(plugin,&space) || (space.f_flag&ST_RDONLY) || !space.f_frsize ||
+        if (fstatvfs(plugin>=0?plugin:root,&space) || (space.f_flag&ST_RDONLY) || !space.f_frsize ||
             space.f_bavail>space.f_blocks) goto done;
         uint64_t blocks=r->budget/space.f_frsize + (r->budget%space.f_frsize!=0);
         if (space.f_bavail<blocks) goto done;
@@ -207,6 +236,9 @@ done:
     return ok;
 }
 
+#ifdef GS_VOLUME_CLI
+#include "volume_cli.h"
+#else
 static int inspect(const struct request *r) {
     struct sample samples[3], *a=&samples[0];
     int n=0, ok=1;
@@ -225,6 +257,8 @@ static int inspect(const struct request *r) {
     return ok;
 }
 
+#endif
+
 static long long now_ms(void) {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC,&ts)) return -1;
@@ -239,8 +273,16 @@ static int isolated(const struct request *r) {
     if (start<0) return UNAVAILABLE;
     pid_t pid=fork();
     if (pid<0) return UNAVAILABLE;
-    if (!pid) _exit(inspect(r)?ELIGIBLE:DENIED);
-    while ((now=now_ms())>=0 && now-start<1000) {
+    if (!pid) {
+#ifdef GS_VOLUME_CLI
+        close(0); close(1); close(2);
+        _exit(manage(r));
+#else
+        _exit(inspect(r)?ELIGIBLE:DENIED);
+#endif
+    }
+    int limit=r->action>=SWAP_PREPARE ? 30000 : 1000;
+    while ((now=now_ms())>=0 && now-start<limit) {
         pid_t result=waitpid(pid,&status,WNOHANG);
         if (result==pid)
             return WIFEXITED(status)?WEXITSTATUS(status):UNAVAILABLE;
@@ -248,7 +290,7 @@ static int isolated(const struct request *r) {
         usleep(5000);
     }
     kill(pid,SIGKILL);
-    while ((now=now_ms())>=0 && now-start<1100) {
+    while ((now=now_ms())>=0 && now-start<limit+100) {
         pid_t result=waitpid(pid,NULL,WNOHANG);
         if (result==pid || (result<0 && errno!=EINTR)) break;
         usleep(2000);
@@ -256,6 +298,7 @@ static int isolated(const struct request *r) {
     return TIMEOUT;
 }
 
+#ifndef GS_VOLUME_CLI
 int main(int argc, char **argv) {
     uint64_t required, reserve;
     if (argc!=7 || !path_ok(argv[1]) || !device_ok(argv[2]) ||
@@ -265,6 +308,7 @@ int main(int argc, char **argv) {
         fputs("usage: volume_probe MOUNT MAJOR:MINOR MARKER PLUGIN REQUIRED_BYTES RESERVE_BYTES\n",stderr);
         return INVALID;
     }
-    struct request r={argv[1],argv[2],argv[3],argv[4],required+reserve};
+    struct request r={argv[1],argv[2],argv[3],argv[4],required+reserve,0,CHECK};
     return isolated(&r);
 }
+#endif

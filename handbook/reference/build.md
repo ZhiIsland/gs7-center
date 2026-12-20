@@ -46,6 +46,10 @@ python3 -B tests/ddns_install.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 
 固件集成目标为 `/usr/sbin/gs7-ddns-install`，只嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`verify` 以共享锁逐块核对暂存文件的 SHA-256，不清理未完成的写入，`remove` 移除暂存客户端。禁止上传本地程序、凭据、设备配置及原始日志。实机检查见 M09。
 
+## 服务监管与存储工具
+
+将已核对的上游归档和 checksums.txt 置于不跟踪的 out/ddns-eval/，预先运行 `bash tests/arm.sh --native` 准备本地镜像。使用 `python3 -B tests/ddns_config.py` 检查配置规则，`python3 -B tests/ddns_service.py` 验证真实客户端与管理处理函数，`python3 -B tests/ddns_provider.py` 使用本地 Go 工具链生成独立 HTTPS 回环测试服务。仅使用合成凭据。另运行 `python3 -B tests/volume_cli.py` 检查外置目录与模拟交换操作。
+
 ## ddns-go 隔离检查
 
 从上游 v6.18.2 获取 Linux ARM64 压缩包与 checksums.txt，按 `tests/ddns_runtime.py` 的 IMAGE 预先拉取固定的 ARM64 Alpine 镜像。进入中心仓运行以下命令，将文件路径换成本机保存位置。

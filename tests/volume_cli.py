@@ -1,0 +1,233 @@
+"""Manual volume CLI tests. No physical storage, mounts or swap syscalls.
+Compile the unmodified CLI but run only a mocked variant in isolated tmpfs.
+"""
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = r"""
+set -eu
+cd /work
+umask 077
+mnt=/tmp/mnt/fixture
+dev=$(awk '$5=="/tmp/mnt/fixture"{print $3}' /proc/self/mountinfo)
+test -n "$dev"
+token=synthetic-volume-223344
+cc -std=c11 -Wall -Wextra -Werror -Os -DGS_VOLUME_CLI=1 -I/src /volume_probe.c -o production
+cat > test.c <<'C'
+#define _GNU_SOURCE
+#include <unistd.h>
+#include <sys/swap.h>
+#include <sys/statvfs.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+static int flag(const char *name){ return !access(name,F_OK); }
+static FILE *mock_fopen(const char *path,const char *mode) {
+    if (!strcmp(path,"/proc/self/mountinfo")) path="mountinfo";
+    if (!strcmp(path,"/proc/swaps")) path="swaps";
+    if (!strcmp(path,"/proc/meminfo")) path="meminfo";
+    return fopen(path,mode);
+}
+static ssize_t mock_link(const char *path,char *buf,size_t n) {
+    if (strncmp(path,"/sys/dev/block/",15)) abort();
+    const char *value=flag("internal")?"../../devices/platform/block/sda/sda1":
+        "../../devices/platform/usb1/1-1/host0/target0/block/sda/sda1";
+    if (n<=strlen(value)) abort();
+    strcpy(buf,value);
+    return (ssize_t)strlen(value);
+}
+static int mock_call(const char *path,int active) {
+    char buf[256];
+    ssize_t n=readlink(path,buf,sizeof(buf));
+    if (n<0 || (size_t)n>=sizeof(buf)) abort();
+    buf[n]=0;
+    if (strcmp(buf,"/tmp/mnt/fixture/gs7-plugins/gs7-swap/swap-v1")) abort();
+    FILE *f=fopen("calls","a");
+    fprintf(f,"%d\n",active);
+    fclose(f);
+    if (flag("fail")) return -1;
+    f=fopen("swaps","w");
+    fprintf(f,"Filename Type Size Used Priority\n");
+    if (active) fprintf(f,"%s file 16380 1 -2\n",buf);
+    return fclose(f);
+}
+static int mock_off(const char *path){return mock_call(path,0);}
+static int mock_on(const char *path,int flags){if (flags) abort(); return mock_call(path,1);}
+static int mock_stat(int fd,struct statvfs *s){
+    static int samples;
+    if (flag("slow")) sleep(5);
+    if (++samples==2 && flag("drop")) unlink("mountinfo");
+    return fstatvfs(fd,s);
+}
+#define fstatvfs mock_stat
+#define fopen mock_fopen
+#define readlink mock_link
+#define swapon mock_on
+#define swapoff mock_off
+#define GS_VOLUME_CLI 1
+#include "/volume_probe.c"
+C
+cc -std=c11 -Wall -Wextra -Werror -Os -I/src test.c -o fixture
+expect() {
+    wanted=$1; shift
+    rc=0
+    result=$(./fixture "$@") || rc=$?
+    if [ "$wanted" != "$rc" ]; then
+        echo "expected $wanted got $rc for $1: $result" >&2
+        exit 1
+    fi
+    if [ "$rc" = 0 ]; then echo "$result" | grep -q '"ok":true'
+    else echo "$result" | grep -q '"ok":false'; fi
+}
+run() {
+    code=$1; action=$2; shift 2
+    expect "$code" "$action" "$mnt" "$dev" "$token" "$@"
+}
+if [ "$(id -u)" != 0 ]; then
+    expect 1 status
+    run 1 swap-prepare 16
+    run 1 prepare demo 1 1
+    echo 'PASS unprivileged operations refused'
+    exit 0
+fi
+echo 'Filename Type Size Used Priority' >swaps
+echo 'MemAvailable: 1048576 kB' >meminfo
+expect 0 status
+echo "$result" | grep -q '"activeSwaps":0'
+echo "$result" | grep -q '"memAvailableKiB":1048576'
+test -z "$(ls -A "$mnt")"
+marker=$mnt/.gs7-volume-id
+base=$mnt/gs7-plugins
+plugin=$base/demo
+awk '$5=="/tmp/mnt/fixture"' /proc/self/mountinfo >mountinfo
+printf '%s\n' "$token" >"$marker"
+run 1 prepare demo 1 1
+sed 's/ - tmpfs / - ext4 /' mountinfo >ext4
+cp ext4 mountinfo
+touch internal
+run 1 prepare demo 1 1
+rm internal
+expect 1 prepare "$mnt" '9:999' "$token" demo 1 2
+expect 1 prepare "$mnt" "$dev" different-token-22222 demo 1 2
+expect 2 prepare /mnt/fixture "$dev" "$token" demo 1 2
+run 2 prepare ../demo 1 2
+run 2 prepare gs7-swap 1 2
+run 1 prepare demo 1 134217728
+run 1 check demo 1 1
+test ! -e "$base"
+mv "$marker" saved 2>/dev/null || exit 1
+ln -s /work/saved "$marker"
+run 1 prepare demo 1 1
+rm "$marker"
+cp saved "$marker"
+ln -s /work "$base"
+run 1 prepare demo 1 1
+rm "$base"
+touch drop
+run 1 prepare demo 1 1
+test ! -e "$base"
+rm drop
+cp ext4 mountinfo
+touch slow
+run 124 prepare demo 1 1
+rm slow
+test ! -e "$base"
+(
+    exec 9<"$mnt"; flock -n 9
+    run 4 prepare demo 1 1
+)
+run 0 prepare demo 1 1
+run 0 prepare demo 1 1
+test "$(stat -c %u:%a "$plugin")" = 0:700
+run 0 check demo 1 1
+echo 'keep' >"$plugin/data"
+run 5 remove-empty demo
+test "$(cat "$plugin/data")" = keep
+rm "$plugin/data"
+run 0 remove-empty demo
+run 0 remove-empty demo
+ln -s /work "$plugin"
+run 1 prepare demo 1 1
+run 1 remove-empty demo
+test -L "$plugin"
+rm "$plugin"
+test "$(cat "$marker")" = "$token"
+echo 'PASS no automatic setup, USB identity, permissions, lock, timeout, late mount loss and empty-only removal'
+
+dir=$base/gs7-swap
+file=$dir/swap-v1
+run 2 swap-prepare 17
+run 1 swap-prepare 128
+test ! -e "$dir"
+run 0 swap-prepare 16
+test "$(stat -c %u:%a:%s "$file")" = 0:600:16777216
+test "$(stat -c %b "$file")" -ge 32768
+test "$(dd if="$file" bs=1 skip=4086 count=10 2>/dev/null)" = SWAPSPACE2
+run 1 swap-prepare 16
+run 1 swap-on 32
+mv "$file" "$file.orig"
+ln -s "$file.orig" "$file"
+run 1 swap-on 16
+run 1 swap-remove 16
+rm "$file"
+dd if="$file.orig" of="$file" bs=4096 count=1 2>/dev/null
+truncate -s 16777216 "$file"
+run 1 swap-on 16
+run 1 swap-remove 16
+rm "$file"
+mv "$file.orig" "$file"
+chmod 0644 "$file"
+run 1 swap-on 16
+chmod 0600 "$file"
+ln "$file" "$dir/link"
+run 1 swap-on 16
+rm "$dir/link"
+printf X | dd of="$file" bs=1 seek=4086 count=1 conv=notrunc 2>/dev/null
+run 1 swap-on 16
+run 1 swap-remove 16
+printf S | dd of="$file" bs=1 seek=4086 count=1 conv=notrunc 2>/dev/null
+test ! -e calls
+touch fail
+run 9 swap-on 16
+rm fail
+run 0 swap-on 16
+run 7 swap-on 16
+run 7 swap-remove 16
+echo 'MemAvailable: 81920 kB' >meminfo
+run 8 swap-off 16
+test "$(wc -l <calls)" = 2
+test -f "$file"
+echo 'MemAvailable: 81921 kB' >meminfo
+run 0 swap-off 16
+echo '/other file 10000 0 0' >>swaps
+run 7 swap-remove 16
+echo 'Filename Type Size Used Priority' >swaps
+run 0 swap-remove 16
+test ! -e "$file"
+test "$(cat calls)" = "$(printf '1\n1\n0')"
+test "$(cat "$marker")" = "$token"
+echo 'PASS mock-only swap, reserve, bounded file, holes, links, active removal refusal, low memory and syscall failure'
+"""
+
+def run(uid):
+    args = ['docker', 'create', '-i', '--pull=never', '--network=none', '--platform=linux/arm64',
+            '--user', f'{uid}:{uid}', '--read-only', '--cap-drop=ALL', '--init',
+            '--security-opt=no-new-privileges', '--pids-limit=48', '--memory=256m',
+            '--tmpfs', f'/work:rw,exec,nosuid,nodev,size=32m,uid={uid},mode=0700',
+            '--tmpfs', f'/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,uid={uid},mode=0700',
+            '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
+    for header in ('volume_cli.h', 'volume_swap.h'):
+        args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
+    args.extend(['gs7-dev:arm64', 'sh', '-s'])
+    cid = subprocess.check_output(args, text=True, timeout=15).strip()
+    try:
+        subprocess.run(['docker', 'start', '-ai', cid], input=SCRIPT, text=True, check=True, timeout=60)
+    finally:
+        subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=15, stdout=subprocess.DEVNULL)
+
+
+if __name__ == '__main__':
+    for identity in (65534, 0):
+        run(identity)

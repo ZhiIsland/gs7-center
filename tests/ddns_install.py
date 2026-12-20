@@ -93,7 +93,8 @@ expect() {
 
 expect usage ./installer
 expect usage ./installer install /tmp/other
-expect usage ./installer start
+expect usage ./installer unknown
+expect absent ./installer start
 expect usage ./installer verify /tmp/other
 expect absent ./installer verify
 test ! -e "$home"
@@ -234,7 +235,7 @@ def run(binary, user):
         '--security-opt=no-new-privileges', '--pids-limit=48', '--memory=192m',
         '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=80m,mode=1777',
         '-v', str(ROOT / 'tools/ddns_install.c') + ':/installer.c:ro',
-        '-v', str(ROOT / 'src/ddns_spec.h') + ':/src/ddns_spec.h:ro',
+        '-v', str(ROOT / 'src') + ':/src:ro',
         'gs7-dev:arm64', 'sh', '-ec', PROBE, 'probe', ddns_runtime.BINARY_SHA,
     ]
     cid = subprocess.check_output(args, text=True, timeout=15).strip()

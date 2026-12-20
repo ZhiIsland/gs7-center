@@ -1,4 +1,4 @@
-/* Offline Linux installer for the reviewed ddns-go v6.18.2 ARM64 executable.
+/* Local Linux installer and supervisor for the reviewed ddns-go v6.18.2 ARM64 executable.
  * The input is a raw file, not a URL, shell command or tarball. No autostart. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -214,7 +214,17 @@ static const char *apply(int dir,const unsigned char *payload,int *changed){
     return replace_client(dir,payload);
 }
 
+#include "ddns_service.h"
+
 int main(int argc,char **argv){
+    if(argc==2&&(!strcmp(argv[1],"start")||!strcmp(argv[1],"stop")||
+       !strcmp(argv[1],"status")||!strcmp(argv[1],"configure")||!strcmp(argv[1],"clear"))){
+        umask(077);
+        if(getuid()!=0||geteuid()!=0)return service_error("privilege");
+        signal(SIGCHLD,SIG_DFL);
+        signal(SIGPIPE,SIG_IGN);
+        return run_service(argv[1]);
+    }
     int install=argc==2&&!strcmp(argv[1],"install"),changed=0;
     int verify=argc==2&&!strcmp(argv[1],"verify");
     unsigned char *data=NULL;

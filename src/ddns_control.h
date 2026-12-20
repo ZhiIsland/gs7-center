@@ -1,0 +1,100 @@
+/* Local HTTPS management only. The only variable payload goes to stdin. */
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <time.h>
+#ifndef GS_DDNS_CTL
+#define GS_DDNS_CTL "/usr/sbin/gs7-ddns-install"
+#endif
+
+static int gs_ddns_command(FILE *out,const char *request){
+ const char *action=NULL,*data="";
+ char reply[160]={0};
+ int pair[2],async=0,i,rc;
+ ssize_t n;
+ pid_t child;
+ long maxfd;
+ struct pollfd event;
+ if(!GS_DDNS_WEB)return -1;
+ if(!strcmp(request,"start")||!strcmp(request,"stop")){
+  action=request;async=1;
+ }else if(!strcmp(request,"status")||!strcmp(request,"clear"))action=request;
+ else if(!strncmp(request,"configure\n",10)&&request[10]&&strlen(request+10)<768){
+  data=request+10;action="configure";
+ }else return -1;
+ maxfd=sysconf(_SC_OPEN_MAX);
+ if(maxfd<3||maxfd>1048576||socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,pair))return -1;
+ if(*data&&send(pair[0],data,strlen(data),MSG_NOSIGNAL)!=(ssize_t)strlen(data)){
+  close(pair[0]);close(pair[1]);return -1;
+ }
+ shutdown(pair[0],SHUT_WR);
+ child=fork();
+ if(!child){
+  char *const args[]={GS_DDNS_CTL,(char *)action,NULL};
+  char *const env[]={"PATH=/usr/bin:/bin",NULL};
+  sigset_t mask;
+  int nullfd=open("/dev/null",O_RDWR);
+  if(nullfd<0||dup2(pair[1],0)<0||dup2(async?nullfd:pair[1],1)<0||dup2(nullfd,2)<0)_exit(126);
+#ifdef SYS_close_range
+  if(syscall(SYS_close_range,3U,~0U,0U))
+#endif
+  for(i=3;i<maxfd;i++)close(i);
+  sigemptyset(&mask);sigprocmask(SIG_SETMASK,&mask,NULL);
+  for(i=1;i<NSIG;i++)signal(i,SIG_DFL);
+  execve(GS_DDNS_CTL,args,env);
+  _exit(127);
+ }
+ close(pair[1]);
+ if(child<0){close(pair[0]);return -1;}
+ if(async){
+  close(pair[0]);
+  fputs("{\"ok\":true,\"state\":\"queued\",\"dnsVerified\":false}",out);
+  return 0;
+ }
+ event.fd=pair[0];event.events=POLLIN;event.revents=0;
+ {
+  struct timespec start,now;
+  n=0;
+  if(clock_gettime(CLOCK_MONOTONIC,&start)==0){
+   while((size_t)n<sizeof(reply)-1&&!clock_gettime(CLOCK_MONOTONIC,&now)){
+    int left=900-(int)((now.tv_sec-start.tv_sec)*1000+(now.tv_nsec-start.tv_nsec)/1000000);
+    ssize_t got;
+    if(left<=0)break;
+    rc=poll(&event,1,left);
+    if(rc<0&&errno==EINTR)continue;
+    if(rc<=0)break;
+    got=recv(pair[0],reply+n,sizeof(reply)-1-n,MSG_DONTWAIT);
+    if(got<0&&(errno==EINTR||errno==EAGAIN))continue;
+    if(got<=0)break;
+    n+=got;
+    if(reply[n-1]=='\n')break;
+   }
+  }
+ }
+ close(pair[0]);
+ waitpid(child,NULL,WNOHANG);
+ if(n<=0)return -1;
+ /* Never reflect helper output, config bytes or a diagnostic string. */
+ {
+  unsigned int code;
+  long long last;
+  int end=0;
+  if(!strcmp(action,"status")&&sscanf(reply,"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}%n",&code,&last,&end)==2&&
+     end==n-1&&code<=5&&last>=0){
+   fprintf(out,"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}",code,last);
+   return 0;
+  }
+  const char *states[]={"running","stopped","configured","cleared"};
+  for(i=0;i<4;i++){
+   char expected[96];
+   snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"%s\",\"dnsVerified\":false}\n",states[i]);
+   if((size_t)n==strlen(expected)&&!memcmp(reply,expected,n)){
+    fputs(expected,out);return 0;
+   }
+  }
+ }
+ return -1;
+}
+#endif

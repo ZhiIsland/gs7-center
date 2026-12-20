@@ -8,13 +8,14 @@ mkdir -p out
 stage=$(mktemp -d "$PWD/out/stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 opts=(--rm --network none --cap-drop=ALL --security-opt=no-new-privileges --cpus=6 --memory=5g -v "$volume:/work:ro" -v "$PWD/src:/src:ro" -v "$stage:/build" -w "$base")
-docker run --platform linux/amd64 "${opts[@]}" -v "$PWD/tools/ddns_install.c:/ddns_install.c:ro" -e STAGING_DIR=/opt/openwrt-gcc840_musl.aarch64 gs7-58624:deps bash /src/native.sh >out/native.log 2>&1
+docker run --platform linux/amd64 "${opts[@]}" -v "$PWD/tools/ddns_install.c:/ddns_install.c:ro" -v "$PWD/tools/volume_probe.c:/volume_probe.c:ro" -e STAGING_DIR=/opt/openwrt-gcc840_musl.aarch64 gs7-58624:deps bash /src/native.sh >out/native.log 2>&1
 docker run "${opts[@]}" gs7-58624:audit bash -ec '
 echo "f76dcde5210adc68449bb9b0cd7df52acad310a3806524c291787c52fed7b8dc  image/GS7.trx" | sha256sum -c -
 cd router/aarch64-musl
 unsquashfs -no-progress -processors 4 -d /tmp/root target.image
 install -m 0500 /build/httpd /tmp/root/usr/sbin/httpd
 install -m 0500 /build/gs7-ddns-install /tmp/root/usr/sbin/gs7-ddns-install
+install -m 0500 /build/gs7-volume /tmp/root/usr/sbin/gs7-volume
 python3 /src/integrate.py /tmp/root/www
 cp /tmp/root/www/GS7_Center.asp /build/
 cp /tmp/root/www/require/modules/menuTree.js /build/
