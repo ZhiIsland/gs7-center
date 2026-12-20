@@ -6,6 +6,7 @@ The test CA, TLS key, host mappings and all listeners live in the isolated
 container. Success means the client made the expected requests only.
 --sustained exercises DNSPod retry, stable address, and changed address in
 separate processes using the default interval and no external network.
+--restart verifies bounded recovery and fresh provider writes after client exits.
 --usb uses the volume worker on mock storage, with no internal client.
 """
 import argparse
@@ -198,12 +199,22 @@ func serveCloudflare(w http.ResponseWriter, r *http.Request, phase int, update b
 var first time.Time
 var rounds, writes int
 
+func addressFor(mode string, n int) string {
+	if mode == "restart" {
+		check(n >= 1 && n <= 4)
+		return fmt.Sprintf("192.0.2.%d", 41+n)
+	}
+	if mode == "change" && n == 2 {
+		return "192.0.2.43"
+	}
+	return next
+}
+
 func sustained(w http.ResponseWriter, r *http.Request) {
 	lock.Lock()
 	defer lock.Unlock()
 	check(r.TLS != nil && r.TLS.ServerName == r.Host && r.Header.Get("Authorization") == "")
 	mode := os.Getenv("SCENARIO")
-	address := next
 	if r.Host == "api.ipify.org" {
 		check(r.Method == "GET" && r.RequestURI == "/" && r.ContentLength == 0)
 		rounds++
@@ -212,11 +223,10 @@ func sustained(w http.ResponseWriter, r *http.Request) {
 		}
 		elapsed := time.Since(first)
 		fmt.Printf("%s address poll %d after %.2fs\n", mode, rounds, elapsed.Seconds())
-		check(rounds == 1 || (rounds == 2 && elapsed >= 295*time.Second && elapsed < 330*time.Second))
-		if rounds == 2 && mode == "change" {
-			address = "192.0.2.43"
+		if mode != "restart" {
+			check(rounds == 1 || (rounds == 2 && elapsed >= 295*time.Second && elapsed < 330*time.Second))
 		}
-		_, err := io.WriteString(w, address)
+		_, err := io.WriteString(w, addressFor(mode, rounds))
 		must(err)
 		must(os.WriteFile(fmt.Sprintf("poll-%d", rounds), nil, 0600))
 		return
@@ -228,8 +238,8 @@ func sustained(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.RequestURI == "/Record.List" {
 		value := old
-		if rounds == 2 && mode != "retry" {
-			value = next
+		if rounds > 1 && mode != "retry" {
+			value = addressFor(mode, rounds-1)
 		}
 		_, err := fmt.Fprintf(w, `{"status":{"code":"1"},"records":[{"id":"913","name":"router","type":"A","value":"%s","enabled":"1"}]}`, value)
 		must(err)
@@ -238,9 +248,7 @@ func sustained(w http.ResponseWriter, r *http.Request) {
 	check(r.RequestURI == "/Record.Modify" && r.PostForm.Get("record_id") == "913")
 	writes++
 	check(writes == rounds && (rounds == 1 || mode != "same"))
-	if mode == "change" && rounds == 2 {
-		address = "192.0.2.43"
-	}
+	address := addressFor(mode, rounds)
 	check(r.PostForm.Get("value") == address)
 	code := 200
 	if rounds == 1 && mode == "retry" {
@@ -321,6 +329,71 @@ if test -n "$SCENARIO"; then
     client_pid(){ awk '$1=="Uid:"&&$2==48731 {split(FILENAME,p,"/");print p[3]}' /proc/[0-9]*/status; }
     pid=$(client_pid)
     test -n "$pid"
+    if test "$SCENARIO" = restart; then
+        # Only the isolated test container has this dedicated service UID.
+        # Keep the volume mounted, but hide the executable during both retries.
+        supervisor(){ awk '$1=="PPid:" {print $2}' "/proc/$1/status"; }
+        owner=$(supervisor "$pid")
+        test "$(readlink "/proc/$owner/exe")" = /tmp/ctl
+        settings=test-center/ddns-go/service.json
+        digest=$(sha256sum "$settings")
+        if test -n "${mnt:-}"; then
+            binary="$mnt/gs7-plugins/ddns-go/client"
+            mv "$binary" "$binary.hidden"
+            test ! -e "$binary" && test ! -e test-center/ddns-go/client || exit 1
+            echo "USB source hidden, no internal client"
+        fi
+        prior=0
+        for n in 1 2 3; do
+            await_file "write-$n"
+            sleep .6
+            await_success "$n"
+            latest=$(echo "$result" | sed -n 's/.*"lastSuccess":\([0-9]*\)}$/\1/p')
+            test "$latest" -gt "$prior"
+            prior=$latest
+            pid=$(client_pid)
+            test "$pid" -gt 1 && test "$(supervisor "$pid")" = "$owner" || exit 1
+            grep -q '^NoNewPrivs:.*1' "/proc/$pid/status"
+            test "$(sha256sum "$settings")" = "$digest"
+            echo "restart verified update $n, client $pid and supervisor $owner"
+            sleep .5
+            kill -KILL "$pid"
+            for i in $(seq 1 40); do
+                test -e "/proc/$pid" || break
+                sleep .05
+            done
+            test ! -e "/proc/$pid"
+        done
+        sleep 2
+        kill -0 "$server"
+        test ! -e "/proc/$owner"
+        test ! -e poll-4
+        test -z "$(client_pid)"
+        ./ctl status | grep -q '"state":"stopped"'
+        test "$(sha256sum "$settings")" = "$digest"
+        ./ctl configure < pod | grep -q '"state":"configured"'
+        if test -n "${mnt:-}"; then
+            run 1 ddns-start ddns-go
+            test ! -e test-center/ddns-go/client
+            test ! -e poll-4
+            test "$(./ctl status)" = '{"ok":true,"state":"stopped","dnsVerified":false,"settings":"ready"}'
+            echo "Missing USB program refused after retry limit"
+            mv "$binary.hidden" "$binary"
+        fi
+        ./ctl start | grep -q '"state":"running"'
+        await_file write-4
+        sleep .6
+        await_success 4
+        ./ctl stop | grep -q '"state":"stopped"'
+        sleep 1
+        kill -0 "$server"
+        test -z "$(client_pid)"
+        test ! -e poll-5
+        ./ctl clear | grep -q '"state":"cleared"'
+        ./ctl remove
+        echo "PASS two automatic restarts, fresh DNSPod updates, retry limit, unlocked settings and manual recovery"
+        exit 0
+    fi
     before=$(./ctl status)
     echo "$SCENARIO $before"
     for tick in $(seq 1 335); do
@@ -426,8 +499,8 @@ echo 'Using verified USB pool with simulated mount identity'
 """
     probe = PROBE.replace('./ctl configure < config', setup+'\n./ctl configure < config')
     probe = probe.replace('./ctl start | grep -q \'"state":"running"\'', 'usb_start')
-    if probe.count('    usb_start\n')!=2 or './ctl start ' in probe or 'usb_start(){' not in probe:
-        raise ValueError('expected two external start paths')
+    if probe.count('    usb_start\n')!=3 or './ctl start ' in probe or 'usb_start(){' not in probe:
+        raise ValueError('expected three external start paths')
     return probe
 
 
@@ -453,12 +526,14 @@ def run(payload, scenario, usb=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sustained', action='store_true', help='test one default 300-second cycle in three parallel containers')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--restart', action='store_true', help='test client recovery, retry limit and manual restart')
+    modes.add_argument('--sustained', action='store_true', help='test one default 300-second cycle in three parallel containers')
     parser.add_argument('--usb', action='store_true', help='start via the volume worker with no internal executable')
     args = parser.parse_args()
     payload = archive()
     if not args.sustained:
-        return run(payload, '', args.usb)
+        return run(payload, 'restart' if args.restart else '', args.usb)
     with ThreadPoolExecutor(max_workers=3) as pool:
         jobs = [pool.submit(run, payload, name, args.usb) for name in ('retry', 'same', 'change')]
         for job in jobs:

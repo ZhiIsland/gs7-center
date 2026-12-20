@@ -27,7 +27,7 @@
 
 | 功能 | 当前边界与后续工作 |
 |---|---|
-| DDNS-Go | 在线市场与中心工具均可打开设置，按服务商显示令牌申请提示。复核设备下载、本地上传、卸载与测试域名更新 |
+| DDNS-Go | 在线市场与中心工具均可打开设置，按服务商显示令牌申请提示。已验证[异常退出后最多两次重启](handbook/reference/build.md#p7-15-异常退出后继续更新)，模拟服务商收到新的地址。复核设备下载、本地上传、卸载与测试域名更新 |
 | 系统监控、流量统计 | 已有 CPU 与内存面板。计划核对设备读数，另评估流量计数的准确性和写入量 |
 | USB 存储管理、虚拟内存 | 选盘后可检查虚拟内存是否在用，已有文件自动识别大小。DDNS-Go 支持在线或用本地压缩包直接安装到 U 盘、手动导出、校验、外置启动、回迁和移除，待实机验证 |
 | 配置备份与恢复 | 开发版可将五个内置插件开关和个人面板保存为一个 .tar.gz 文件。恢复前分别预览和确认，已有面板保留当前版本。[四版无盘恢复](https://github.com/ZhiIsland/gs7-firmware/blob/a679d73/docs/validation.md#p6-09-无盘恢复内置开关)通过虚拟机验证。仅备份中心设置，排除 DDNS-Go 配置、凭据和 U 盘文件。待实机验收 |
@@ -35,7 +35,7 @@
 
 ## 实机与发布
 
-1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。可下载[离线核对页面](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/recovery.html)用浏览器排除误选的改版文件。先在独立测试机验证原厂恢复与升级条件。
+1. **P1 先验证能恢复。** 离线核对页面会列出本次尚未匹配的原厂材料，重复文件只算一项。 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。可下载[离线核对页面](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/recovery.html)用浏览器排除误选的改版文件。先在独立测试机验证原厂恢复与升级条件。
 2. **P2–P9 按功能复测。** 验证原厂登录与退出、手机和桌面操作、插件故障、无盘冷启动、真实 DNS 结果与性能。模拟结果和离线镜像不能代替实机记录。
 3. **P10 复验发布候选。** 对应两仓提交、镜像摘要、恢复说明和许可审查均齐备后再决定是否发布。暂无发布日期。
 

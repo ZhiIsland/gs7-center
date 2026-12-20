@@ -26,7 +26,7 @@
 |---|---|---|
 | P1-01 复用基线打包 | 已完成离线检查 | 固件提交 4baa11c 与此前样本对比，文件内容、路径、属主和权限无差异，7 条路径仅修改时间变化 |
 | P1-02 独立构建 | 本地与云端均已集成，差异待复核 | 本地新卷复用工具，云端重新构建工具。[工作流](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042)通过。两份本地基线内核和 17 个文件有差异，不能认定字节一致 |
-| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝。[浏览器离线核对](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/recovery.html)可识别 458d87d 和 1e5805c 两批样本，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
+| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝。[浏览器离线核对](https://github.com/ZhiIsland/gs7-firmware/blob/90f69c0/docs/recovery.html)按内容列出三项材料、标明缺项，并识别 458d87d、1e5805c 和 ae5c46a 三批样本，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
 | P1-04 授权边界 | [链接关系已核对](https://github.com/ZhiIsland/gs7-firmware/blob/d3de6ac/docs/distribution-review.md)，组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
 | P1-05 多版本批量构建 | 本地四版回读通过，复用基线实测 1 分 41 秒 | 同一次构建只交叉编译一次中心程序。各布局独立打包，逐份回读，任何一个版本失败均拒绝整批通过 |
 
@@ -52,6 +52,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P5-04 静态市场兼容筛选 | 待开发，待 M06 | GitHub Pages 仅分发目录与文件。校验机型、平台、固件及中心版本，验证下架和目录过期。无网络时仍可管理本地插件，目录不能授予执行权 |
 | P6-08 可选外置插件池和迁移 | DDNS-Go 本地压缩包直装 USB、在线直装和无内置程序配置通过 ARM64 隔离测试。本地包损坏拒绝、正确安装、重复安装拒绝、无盘修改配置、导出、手动选盘和首次登记均已通过[四版虚拟机验证](https://github.com/ZhiIsland/gs7-firmware/blob/2351d1e/docs/validation.md)，原厂挂载权限待实测。同步重挂后模拟 UBIFS 均多出 4,964 KiB，其他插件待开发，待 M14 | 在登记卷内按插件分配目录。停实例、核空间和卷身份、复制并校验、再切换。错盘、只读、缺盘或中断时保持原数据可恢复。内置 JFFS、管理入口和关键配置留在设备 |
 | P6-09 插件备份与恢复 | 已实现[内置开关和个人面板备份](../architecture/storage.md)。模拟网页及[四版无盘恢复](https://github.com/ZhiIsland/gs7-firmware/blob/a679d73/docs/validation.md#p6-09-无盘恢复内置开关)通过，通用插件数据待开发，待 M14 | 两类设置分开预览与确认。面板同 ID 保留现有版本。开关恢复需 HTTPS，核对原值、容量和写后状态。验证旧单面板包、损坏副本、并发冲突和回执丢失。排除凭据，不覆盖 JFFS 整卷 |
+| P7-15 DDNS-Go 异常退出恢复 | [内置和模拟外置程序](../reference/build.md#p7-15-异常退出后继续更新)通过断网 ARM64 回环，待 M09 | 首次启动后最多再拉起两次，逐次验证新地址写入。第三次退出后释放配置锁，不自行启动。缺少外置程序时拒绝新启动，恢复文件后允许手动启动 |
 | P7-12 系统监控与流量统计 | 候选，待 M15 | 在现有资源监控基础上核对采样、接口计数和硬件加速下的漏计。限定采样频率和保留量，测量后台开销与写入 |
 | P7-13 网络测速与定时任务 | 候选，待 M15 | 测速明确流量成本、并发限制和停止方式。计划任务只触发已授权操作，验证时钟校准、重复触发、错过执行及删除后的清理 |
 | P7-14 AdGuard Home | 候选，待 M15 | 先核对上游许可、ARM64 依赖、内存与规则空间。隔离验证 DNS 端口共存、异常退出和撤销，保留原厂解析恢复路径 |
