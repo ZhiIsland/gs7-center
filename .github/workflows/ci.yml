@@ -17,7 +17,8 @@ jobs:
         run: |
           for f in src/*.js docs/*.js tests/*.cjs; do node --check "$f"; done
           for f in *.sh src/*.sh tests/*.sh; do bash -n "$f"; done
-          python3 -m py_compile plugins/*/*.py tests/dns_pair.py tests/dns_identity.py
+          python3 -m py_compile plugins/*/*.py tests/dns_pair.py tests/dns_identity.py tests/dns_filter.py
+          sh -n tests/dns_filter.sh
           sh -n tests/dns_pair.sh
           sh -n tests/dns_identity.sh
           sh -n plugins/adguardhome/check.sh
@@ -53,6 +54,8 @@ jobs:
           python3 -B tests/ddns_status_ipc.py
           python3 -B tests/settings_restore.py
           python3 -B tests/storage_snapshot.py
+          python3 -B tests/volume_cli.py
+          python3 -B tests/volume_web.py
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25

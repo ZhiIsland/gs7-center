@@ -29,6 +29,7 @@ static int same_tree(const struct sample *a,const struct sample *b) {
 #include "volume_devices.h"
 #include "volume_swap.h"
 #include "volume_ddns.h"
+#include "volume_diag.h"
 
 /* The worker exits immediately after this function, releasing all pinned fds.
  * Never walk a path after a slow operation without rechecking the binding. */
@@ -40,6 +41,7 @@ static int manage(const struct request *r) {
     if (flock(a.held[0],lock|LOCK_NB)) return BUSY;
     if (!sample_volume(r,&b,1) || !same_tree(&a,&b) ||
         !sample_volume(r,&c,0) || !same_tree(&a,&c)) return DENIED;
+    if (r->action>=DIAG_EXPORT) return a.held[3]<0?DENIED:handle_diag(r,&a);
     if (r->action>=DDNS_EXPORT) return a.held[3]<0?DENIED:handle_ddns(r,&a);
     if (r->action==CHECK) return ELIGIBLE;
     if (r->action==SWAP_INFO) return inspect_swap(r,&a);
@@ -97,6 +99,15 @@ int main(int argc,char **argv) {
         if (!decimal(argv[6],&bytes) || !bytes || !decimal(argv[7],&reserve) ||
             reserve>UINT64_MAX-bytes) return failure(INVALID);
         r.budget=bytes+reserve;
+    } else if (argc==6 && !strncmp(argv[1],"diag-",5)) {
+        if (strcmp(argv[5],"memcheck") && strcmp(argv[5],"uptime")) return failure(INVALID);
+        if (!strcmp(argv[1],"diag-run")) r.action=DIAG_RUN;
+        else if (!strcmp(argv[1],"diag-export")) r.action=DIAG_EXPORT;
+        else if (!strcmp(argv[1],"diag-check")) r.action=DIAG_CHECK;
+        else if (!strcmp(argv[1],"diag-restore")) r.action=DIAG_RESTORE;
+        else if (!strcmp(argv[1],"diag-remove")) r.action=DIAG_REMOVE;
+        else return failure(INVALID);
+        if (r.action==DIAG_EXPORT) r.budget=GS_BYTES11+SWAP_RESERVE;
     } else if (argc==6 && !strncmp(argv[1],"ddns-",5)) {
         if (strcmp(argv[5],"ddns-go")) return failure(INVALID);
         if (!strcmp(argv[1],"ddns-install")) r.action=DDNS_INSTALL;
@@ -135,14 +146,19 @@ int main(int argc,char **argv) {
         if (!component(r.marker) || strlen(r.marker)<16 || !component(r.plugin) ||
             (r.action<SWAP_PREPARE && !strcmp(r.plugin,"gs7-swap"))) return failure(INVALID);
     }
+    if (r.action==DIAG_RUN) {
+        int rc=diag_run_command(&r);
+        return rc?failure(rc):0;
+    }
     if (r.action==SWAP_INFO) {
         int rc=swap_info_command(&r);
         return rc?failure(rc):0;
     }
     int rc=isolated(&r);
     if (rc) return failure(rc);
-    const char *state=r.action==DDNS_CHECK?"verified":r.action==DDNS_START?"running_usb":
-        r.action==DDNS_RESTORE?"restored":r.action==DDNS_REMOVE?"absent":r.action==SWAP_ON?"active":r.action==SWAP_OFF?"inactive":
+    const char *state=(r.action==DDNS_CHECK || r.action==DIAG_CHECK)?"verified":r.action==DDNS_START?"running_usb":
+        (r.action==DDNS_RESTORE || r.action==DIAG_RESTORE)?"restored":
+        (r.action==DDNS_REMOVE || r.action==DIAG_REMOVE)?"absent":r.action==SWAP_ON?"active":r.action==SWAP_OFF?"inactive":
         r.action==REMOVE_EMPTY || r.action==SWAP_REMOVE?"absent":"ready";
     printf("{\"ok\":true,\"state\":\"%s\"}\n",state);
     return 0;

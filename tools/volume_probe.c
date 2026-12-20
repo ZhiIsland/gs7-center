@@ -20,7 +20,8 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, SWAP_INFO, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL, DDNS_IMPORT };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, SWAP_INFO, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL, DDNS_IMPORT,
+              DIAG_EXPORT, DIAG_CHECK, DIAG_RESTORE, DIAG_REMOVE, DIAG_RUN };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
@@ -29,6 +30,7 @@ struct request {
     char *devices;
     unsigned int requested_mount;
     struct swap_snapshot *swap_info;
+    unsigned long *diag_values;
 #endif
 };
 struct sample {
@@ -158,9 +160,9 @@ bad:
     return 0;
 }
 
-static int same_mount(int fd, unsigned int id) {
+static unsigned int fd_mount_id(int fd) {
     char path[64], line[256];
-    int found=0;
+    unsigned int found=0;
     snprintf(path,sizeof(path),"/proc/self/fdinfo/%d",fd);
     FILE *f=fopen(path,"re");
     if (!f) return 0;
@@ -172,12 +174,16 @@ static int same_mount(int fd, unsigned int id) {
         *end=0;
         field=line+7;
         field+=strspn(field," \t");
-        if (found || !decimal(field,&value) || value!=id) { found=0; break; }
-        found=1;
+        if (found || !decimal(field,&value) || !value || value>UINT_MAX) { found=0; break; }
+        found=(unsigned int)value;
     }
     if (ferror(f)) found=0;
     fclose(f);
     return found;
+}
+
+static int same_mount(int fd, unsigned int id) {
+    return id && fd_mount_id(fd)==id;
 }
 
 #define DIRECTORY (O_RDONLY|O_DIRECTORY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC)

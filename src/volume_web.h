@@ -5,14 +5,16 @@
 #ifndef GS_VOLUME_CTL
 #define GS_VOLUME_CTL "/usr/sbin/gs7-volume"
 #endif
+enum gs_volume_metric { GS_VOL_NONE, GS_VOL_MEMORY, GS_VOL_UPTIME };
 struct gs_volume_job {
  char id[33];
+ unsigned char metric; /* Expected response shape for a single-use diagnostic. */
  long long started;
  int action,rc;
 };
 /* Keep existing indices stable for the volatile job slot. Arguments and
  * completion states belong to a single reviewed operation definition. */
-enum gs_volume_scope { GS_VOL_DIRECTORY, GS_VOL_EMPTY, GS_VOL_SWAP, GS_VOL_DDNS, GS_VOL_PICK, GS_VOL_REGISTER, GS_VOL_SWAP_INFO };
+enum gs_volume_scope { GS_VOL_DIRECTORY, GS_VOL_EMPTY, GS_VOL_SWAP, GS_VOL_DDNS, GS_VOL_PICK, GS_VOL_REGISTER, GS_VOL_SWAP_INFO, GS_VOL_DIAG, GS_VOL_DIAG_RUN };
 static const struct {
  const char *name,*result;
  enum gs_volume_scope scope;
@@ -33,7 +35,12 @@ static const struct {
  {"devices","ready",GS_VOL_PICK},
  {"candidates","ready",GS_VOL_PICK},
  {"register","ready",GS_VOL_REGISTER},
- {"swap-info",NULL,GS_VOL_SWAP_INFO}
+ {"swap-info",NULL,GS_VOL_SWAP_INFO},
+ {"diag-export","ready",GS_VOL_DIAG},
+ {"diag-check","verified",GS_VOL_DIAG},
+ {"diag-restore","restored",GS_VOL_DIAG},
+ {"diag-remove","absent",GS_VOL_DIAG},
+ {"diag-run",NULL,GS_VOL_DIAG_RUN}
 };
 #define GS_VOLUME_ACTION_COUNT (sizeof(gs_volume_actions)/sizeof(gs_volume_actions[0]))
 
@@ -55,7 +62,7 @@ static int gs_volume_device(const char *s){
  return !*s;
 }
 
-/* Only listings and swap snapshots return data. Check
+/* Only listings, diagnostic and swap snapshots return data. Check
  * the complete grammar before forwarding a single byte to the browser. */
 #define GS_VOLUME_LIST_BYTES 2048
 static int gs_volume_mount_id(const char *s){
@@ -91,9 +98,31 @@ static int gs_volume_list_valid(const char *data,size_t size,int candidates,char
  return (!match||found==1)&&!strcmp(p,"]}\n");
 }
 
+/* Only canonical unsigned decimal fields may reach JavaScript. Reject a
+ * different plugin's output even when that record is otherwise well formed. */
+static int gs_volume_metric_valid(const char *data,size_t size,int metric){
+ const int uptime=metric==GS_VOL_UPTIME;
+ const char *prefix=uptime?"{\"ok\":true,\"state\":\"done\",\"uptimeSeconds\":":
+                           "{\"ok\":true,\"state\":\"done\",\"memory\":[";
+ unsigned long long value[4]={0};
+ if(size>=GS_VOLUME_LIST_BYTES||strlen(data)!=size||strncmp(data,prefix,strlen(prefix)))return 0;
+ const char *p=data+strlen(prefix);
+ for(int i=0;i<(uptime?1:4);i++){
+  if(i&&*p++!=',')return 0;
+  size_t n=strspn(p,"0123456789");
+  if(!n||n>16||(n>1&&*p=='0'))return 0;
+  value[i]=strtoull(p,NULL,10);
+  if(value[i]>9007199254740991ULL)return 0;
+  p+=n;
+ }
+ if(uptime)return value[0]<=9999999999ULL&&!strcmp(p,"}\n");
+ return value[0]&&value[1]<=value[0]&&value[3]<=value[2]&&!strcmp(p,"]}\n");
+}
+
 /* No paths, sizes outside the supported set or helper diagnostics may
  * escape. Check the exact record both before storage and on collection. */
-static int gs_volume_snapshot_valid(const char *data,size_t size,int candidates,int swap_info){
+static int gs_volume_snapshot_valid(const char *data,size_t size,int candidates,int swap_info,int metric){
+ if(metric)return gs_volume_metric_valid(data,size,metric);
  if(!swap_info)return gs_volume_list_valid(data,size,candidates,NULL);
  const char *states[]={"absent","inactive","active"};
  const int sizes[]={0,16,32,64,128};
@@ -107,7 +136,7 @@ static int gs_volume_snapshot_valid(const char *data,size_t size,int candidates,
  return 0;
 }
 
-static int gs_volume_read_snapshot(int pipefd,int slot,int candidates,int swap_info){
+static int gs_volume_read_snapshot(int pipefd,int slot,int candidates,int swap_info,int metric){
  char data[GS_VOLUME_LIST_BYTES]={0};
  size_t used=0;
  while(used<sizeof(data)){
@@ -117,7 +146,7 @@ static int gs_volume_read_snapshot(int pipefd,int slot,int candidates,int swap_i
   if(!n)break;
   used+=(size_t)n;
  }
- return gs_volume_snapshot_valid(data,used,candidates,swap_info)&&
+ return gs_volume_snapshot_valid(data,used,candidates,swap_info,metric)&&
         pwrite(slot,data,used,sizeof(struct gs_volume_job))==(ssize_t)used?0:-1;
 }
 
@@ -149,12 +178,15 @@ static int gs_volume_poll(FILE *out,const char *id){
   close(fd);return -1;
  }
  int swap_info=gs_volume_actions[job.action].scope==GS_VOL_SWAP_INFO;
- if(!busy&&!job.rc&&(gs_volume_actions[job.action].scope==GS_VOL_PICK||swap_info)){
+ if(job.metric>GS_VOL_UPTIME||((gs_volume_actions[job.action].scope==GS_VOL_DIAG_RUN)!=(job.metric!=0))){
+  close(fd);return -1;
+ }
+ if(!busy&&!job.rc&&(gs_volume_actions[job.action].scope==GS_VOL_PICK||swap_info||job.metric)){
   char data[GS_VOLUME_LIST_BYTES]={0};
   ssize_t n=pread(fd,data,sizeof(data),sizeof(job));
   /* Consume this snapshot once. A later action rechecks the chosen disk. */
   int candidates=!strcmp(gs_volume_actions[job.action].name,"candidates");
-  int ok=n>0&&n<(ssize_t)sizeof(data)&&gs_volume_snapshot_valid(data,(size_t)n,candidates,swap_info);
+  int ok=n>0&&n<(ssize_t)sizeof(data)&&gs_volume_snapshot_valid(data,(size_t)n,candidates,swap_info,job.metric);
   job.rc=GS_VOLUME_DISPLAYED;
   if(ok&&candidates)ok=pwrite(fd,&job,sizeof(job),0)==sizeof(job);
   else if(ftruncate(fd,0))ok=0;
@@ -172,13 +204,13 @@ static int gs_volume_poll(FILE *out,const char *id){
  return 0;
 }
 
-static void gs_volume_worker(int slot,char **args){
+static void gs_volume_worker(int slot,char **args,int metric){
  int candidates=!strcmp(args[1],"candidates");
  int swap_info=!strcmp(args[1],"swap-info");
- int status,rc,list=swap_info||candidates||!strcmp(args[1],"devices"),channel[2]={-1,-1},invalid=0;
+ int status,rc,list=metric||swap_info||candidates||!strcmp(args[1],"devices"),channel[2]={-1,-1},invalid=0;
  pid_t child,got;
  /* Keep the slot until the CLI's own bounded worker has returned. */
- if(gs_job_isolate(-1,-1,slot,list?8:!strcmp(args[1],"ddns-install")?96:36)||gs_mem_limit(RLIMIT_CORE,0)||
+ if(gs_job_isolate(-1,-1,slot,list&&!metric?8:!strcmp(args[1],"ddns-install")?96:36)||gs_mem_limit(RLIMIT_CORE,0)||
     prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL))_exit(1);
  if(list&&pipe2(channel,O_CLOEXEC))_exit(1);
  child=fork();
@@ -191,7 +223,7 @@ static void gs_volume_worker(int slot,char **args){
  if(child<0)_exit(1);
  if(list){
   close(channel[1]);
-  invalid=gs_volume_read_snapshot(channel[0],slot,candidates,swap_info);
+  invalid=gs_volume_read_snapshot(channel[0],slot,candidates,swap_info,metric);
   close(channel[0]);
  }
  do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
@@ -237,6 +269,9 @@ static int gs_volume_command(FILE *out,const char *op){
   /* The CLI verifies the external program itself. No local copy is needed
    * to start from USB, and this request cannot select a different plugin. */
   if(strcmp(args[5],"ddns-go"))return -1;
+ }else if(scope==GS_VOL_DIAG||scope==GS_VOL_DIAG_RUN){
+  if(strcmp(args[5],"memcheck")&&strcmp(args[5],"uptime"))return -1;
+  if(scope==GS_VOL_DIAG_RUN)job.metric=!strcmp(args[5],"uptime")?GS_VOL_UPTIME:GS_VOL_MEMORY;
  }else if(gs_volume_actions[i].scope==GS_VOL_SWAP){
   if(strcmp(args[5],"16")&&strcmp(args[5],"32")&&strcmp(args[5],"64")&&strcmp(args[5],"128"))return -1;
  }else{
@@ -259,7 +294,7 @@ launch:
  sigfillset(&all);
  if(sigprocmask(SIG_SETMASK,&all,&previous))goto done;
  child=fork();
- if(!child){gs_volume_worker(fd,args);_exit(1);}
+ if(!child){gs_volume_worker(fd,args,job.metric);_exit(1);}
  sigprocmask(SIG_SETMASK,&previous,NULL);
  if(child>0){
   fprintf(out,"{\"ok\":true,\"jobId\":\"%s\",\"state\":\"running\"}",job.id);

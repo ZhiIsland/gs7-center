@@ -3,6 +3,8 @@ Compile the unmodified CLI but run only a mocked variant in isolated tmpfs.
 """
 from pathlib import Path
 import subprocess
+import base64
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = r"""
@@ -76,10 +78,18 @@ static int mock_stat(int fd,struct statvfs *s){
         s->f_blocks=40000;
         s->f_bavail=30864;
     }
+    if (flag("lowspace")) s->f_bavail=1;
     if (flag("readonly")) s->f_flag|=ST_RDONLY;
     if (flag("overflow")) s->f_bavail=s->f_blocks=(unsigned long long)-1;
     return 0;
 }
+#ifdef DIAG_TEST
+#include <fcntl.h>
+/* Test only the explicit fallback when anonymous staging isn't supported. */
+#define openat(dir,path,flags,...) \
+    (((flags)&O_TMPFILE)==O_TMPFILE && flag("noanon") ? (errno=EOPNOTSUPP,-1) : \
+        openat(dir,path,flags,##__VA_ARGS__))
+#endif
 #ifdef REGISTRATION_TEST
 static int registration_link(int oldfd,const char *from,int dir,const char *to,int flags) {
     if (flag("racing_marker")) {
@@ -531,24 +541,139 @@ echo 'PASS devices explicit discovery, exact JSON, trust boundaries, capacity, r
 """
 
 
-def run(uid):
+DIAGNOSTICS = r"""
+
+mkdir home
+echo protect >home/prefs
+run 2 diag-export ../uptime
+run 2 diag-export ddns-go
+run 2 diag-unknown uptime
+for p in uptime memcheck; do
+ run 1 diag-export "$p"
+ run 0 prepare "$p" 853 67108864
+ run 1 diag-export "$p"
+ dir="$base/$p"
+ file="$dir/$p.sh"
+ local="home/$p.sh"
+ for v in 10 11; do
+   cp "$p$v" "$local"
+   (exec 9<home; flock -n 9; run 4 diag-export "$p")
+   (exec 9<"$dir"; flock -n 9; run 4 diag-export "$p")
+   touch lowspace
+   run 1 diag-export "$p"
+   rm lowspace
+   touch crash
+   run 3 diag-export "$p"
+   rm crash
+   test -z "$(ls -A "$dir")"
+   touch sync_fail
+   run 1 diag-export "$p"
+   rm sync_fail
+   test -z "$(ls -A "$dir")"
+   touch remove_mount
+   run 1 diag-export "$p"
+   rm remove_mount
+   cp ext4 mountinfo
+   test -z "$(ls -A "$dir")"
+   run 0 diag-export "$p"
+   test "$result" = '{"ok":true,"state":"ready"}'
+   test "$(ls -A "$dir")" = "$p.sh"
+   cmp "$local" "$file"
+   run 1 diag-export "$p"
+   (exec 9<"$file"; flock -n 9; run 4 diag-remove "$p")
+   run 0 diag-check "$p"
+   test "$result" = '{"ok":true,"state":"verified"}'
+   run 1 diag-restore "$p"
+   rm "$local"
+   run 0 diag-run "$p"
+   if [ "$p" = uptime ]; then
+      echo "$result" | grep -Eq '^\{"ok":true,"state":"done","uptimeSeconds":[0-9]{1,10}\}$'
+   else
+      echo "$result" | grep -Eq '^\{"ok":true,"state":"done","memory":\[[1-9][0-9]*(,[0-9]+){3}\]\}$'
+   fi
+   chmod 0400 "$file"
+   run 1 diag-check "$p"
+   chmod 0600 "$file"
+   ln "$file" "$dir/link"
+   run 1 diag-remove "$p"
+   rm "$dir/link"
+   mv "$file" "$dir/real"
+   ln -s real "$file"
+   run 1 diag-run "$p"
+   run 1 diag-remove "$p"
+   rm "$file"
+   mkfifo "$file"
+   run 1 diag-restore "$p"
+   rm "$file"
+   cp "$dir/real" "$file"
+   printf X | dd of="$file" bs=1 conv=notrunc 2>/dev/null
+   run 1 diag-check "$p"
+   run 1 diag-run "$p"
+   run 1 diag-remove "$p"
+   run 1 diag-restore "$p"
+   test ! -e "$local"
+   mv "$dir/real" "$file"
+   if [ "$v" = 11 ]; then touch noanon; fi
+   touch lowspace
+   run 1 diag-restore "$p"
+   rm lowspace
+   touch sync_fail
+   # Named fallback also fails its cleanup directory sync.
+   if [ "$v" = 11 ]; then run 6 diag-restore "$p"; else run 1 diag-restore "$p"; fi
+   rm sync_fail
+   test ! -e "$local"
+   test "$(ls -A home)" = prefs
+   run 0 diag-restore "$p"
+   test "$result" = '{"ok":true,"state":"restored"}'
+   cmp "$local" "$file"
+   rm -f noanon
+   run 0 diag-remove "$p"
+   test "$result" = '{"ok":true,"state":"absent"}'
+   test "$(cat home/prefs)" = protect
+   cmp "$local" "$p$v"
+   rm "$local"
+ done
+done
+echo 'PASS diagnostic scripts, four versions, locks, interrupted publication, integrity, pipe run, internal fallback and removal'
+"""
+
+
+def diagnostics():
+    script = SCRIPT.split('touch slow')[0].replace(
+        ' -I/src test.c ', ' -DREGISTRATION_TEST -DDIAG_TEST \'-DGS_HOME="/work/home"\' -I/src test.c ')
+    for plugin in ('uptime', 'memcheck'):
+        for version in ('1.0', '1.1'):
+            with tarfile.open(ROOT/'docs/plugins'/f'{plugin}-{version}.tar.gz', 'r:gz') as package:
+                body = package.extractfile('payload' if plugin=='uptime' else 'memcheck.sh').read()
+            encoded = base64.b64encode(body).decode()
+            script += f'echo {encoded} | base64 -d > {plugin}{version.replace(".", "")}\n'
+    return script + DIAGNOSTICS
+
+
+def run(uid, diag=False):
     args = ['docker', 'create', '-i', '--pull=never', '--network=none', '--platform=linux/arm64',
             '--user', f'{uid}:{uid}', '--read-only', '--cap-drop=ALL', '--init',
             '--security-opt=no-new-privileges', '--pids-limit=48', '--memory=256m',
             '--tmpfs', f'/work:rw,exec,nosuid,nodev,size=32m,uid={uid},mode=0700',
             '--tmpfs', f'/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,uid={uid},mode=0700',
             '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
-    if uid==0:
+    if diag:
+        # Only the diagnostic worker needs to switch to unprivileged users.
+        args.extend(['--cap-add=SETUID', '--cap-add=SETGID'])
+    elif uid==0:
         for i in range(1,9):
             size=208 if i==1 else 1
             args.extend(['--tmpfs', f'/tmp/mnt/disk{i}:rw,noexec,nosuid,nodev,size={size}m,mode=0700'])
-    for header in ('volume_cli.h', 'volume_devices.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h'):
+    for header in ('volume_cli.h', 'volume_devices.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h',
+                   'volume_diag.h','memrun.h','package.h'):
         args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
     args.extend(['gs7-dev:arm64', 'sh', '-s'])
     cid = subprocess.check_output(args, text=True, timeout=180).strip()
     try:
         script=SCRIPT.replace('dir=$base/gs7-swap',DEVICES+'dir=$base/gs7-swap')
         script=script.replace(' -I/src test.c ', ' -DREGISTRATION_TEST -I/src test.c ')
+        if diag:
+            script=diagnostics()
         subprocess.run(['docker', 'start', '-ai', cid], input=script, text=True, check=True, timeout=60)
     finally:
         subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=180, stdout=subprocess.DEVNULL)
@@ -557,3 +682,4 @@ def run(uid):
 if __name__ == '__main__':
     for identity in (65534, 0):
         run(identity)
+    run(0, diag=True)

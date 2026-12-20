@@ -1,7 +1,5 @@
 #ifndef GS_PACKAGE_H
 #define GS_PACKAGE_H
-#include "memrun.h"
-#include "async_memory.h"
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
 #define GS_DIGEST(data,n,out) CC_SHA256(data,(CC_LONG)(n),out)
@@ -10,37 +8,11 @@
 #define GS_DIGEST(data,n,out) SHA256(data,n,out)
 #endif
 
-#define GS_INSTALL "install:memcheck\n"
-#define GS_REPAIR "repair:memcheck\n"
-#define GS_UPGRADE "upgrade:memcheck\n"
-#define GS_ROLLBACK "rollback:memcheck"
-#define GS_STAGE GS_HOME "/memcheck.stage"
-#define GS_FILE GS_HOME "/memcheck.sh"
+/* Shared release pins for the installer and the isolated volume worker. */
 #define GS_BYTES 634
 #define GS_BYTES11 853
-#define GS_UPTIME_INSTALL "install:uptime\n"
-#define GS_UPTIME_UPGRADE "upgrade:uptime\n"
-#define GS_UPTIME_REPAIR "repair:uptime\n"
-#define GS_UPTIME_ROLLBACK "rollback:uptime"
-#define GS_UPTIME_STAGE GS_HOME "/uptime.stage"
-#define GS_UPTIME_START "start:uptime"
-#define GS_UPTIME_POLL "poll:uptime:"
-#define GS_UPTIME_CANCEL "cancel:uptime:"
-#define GS_UPTIME_REMOVE "remove:uptime"
-#define GS_UPTIME_FILE GS_HOME "/uptime.sh"
 #define GS_UPTIME_BYTES 418
 #define GS_UPTIME_BYTES11 679
-
-static inline int gs_uptime_op(const char *op){
- return !strcmp(op,GS_UPTIME_START)||!strcmp(op,GS_UPTIME_REMOVE)||
-        !strcmp(op,GS_UPTIME_ROLLBACK)||
-        !strncmp(op,GS_UPTIME_REPAIR,sizeof(GS_UPTIME_REPAIR)-1)||
-        !strncmp(op,GS_UPTIME_UPGRADE,sizeof(GS_UPTIME_UPGRADE)-1)||
-        !strncmp(op,GS_UPTIME_INSTALL,sizeof(GS_UPTIME_INSTALL)-1)||
-        !strncmp(op,GS_UPTIME_CANCEL,sizeof(GS_UPTIME_CANCEL)-1)||
-        !strncmp(op,GS_UPTIME_POLL,sizeof(GS_UPTIME_POLL)-1);
-}
-
 static int gs_uptime_version(const char *data,size_t size){
  static const unsigned char uptime_pin[32]={
   0x35,0xc2,0x22,0x2b,0x33,0x3e,0x35,0xf1,0x7c,0x10,0xd0,0xd5,0x0b,0xda,0x95,0x3a,
@@ -53,6 +25,56 @@ static int gs_uptime_version(const char *data,size_t size){
     !GS_DIGEST((const unsigned char *)data,size,hash))return 0;
  if(size==GS_UPTIME_BYTES)return memcmp(hash,uptime_pin,sizeof(hash))?0:10;
  return memcmp(hash,uptime_pin11,sizeof(hash))?0:11;
+}
+
+/* SHA-256 of the reviewed 1.0 file. Never trust a digest supplied by a client. */
+static int gs_pinned(const char *data){
+ static const unsigned char pin[32]={
+  0xd3,0xa7,0x71,0x36,0x37,0x78,0xd7,0x61,0xc7,0xaa,0x42,0x31,0x4a,0x30,0x09,0x42,
+  0x0b,0xc8,0x51,0xa6,0x3c,0x51,0xc2,0x14,0xc8,0xb9,0xe3,0xbd,0x0b,0x82,0xb1,0x00};
+ unsigned char hash[32];
+ return GS_DIGEST((const unsigned char *)data,GS_BYTES,hash)&&!memcmp(hash,pin,sizeof(pin));
+}
+
+static int gs_version(const char *data,size_t n){
+ static const unsigned char pin11[32]={
+  0x73,0x7a,0x4a,0x95,0x06,0xcd,0x35,0x13,0xfb,0xbf,0x94,0xcd,0x78,0x68,0x31,0x5f,
+  0xb6,0xf3,0x21,0x8a,0xa4,0x7e,0x9d,0x14,0xa3,0x3b,0x6e,0xcb,0x0e,0xdf,0x0d,0x72};
+ unsigned char hash[32];
+ if(n==GS_BYTES)return gs_pinned(data)?10:0;
+ if(n==GS_BYTES11&&GS_DIGEST((const unsigned char *)data,n,hash)&&!memcmp(hash,pin11,32))return 11;
+ return 0;
+}
+
+#ifndef GS_DIAG_PINS_ONLY
+#include "memrun.h"
+#include "async_memory.h"
+
+#define GS_INSTALL "install:memcheck\n"
+#define GS_REPAIR "repair:memcheck\n"
+#define GS_UPGRADE "upgrade:memcheck\n"
+#define GS_ROLLBACK "rollback:memcheck"
+#define GS_STAGE GS_HOME "/memcheck.stage"
+#define GS_FILE GS_HOME "/memcheck.sh"
+#define GS_UPTIME_INSTALL "install:uptime\n"
+#define GS_UPTIME_UPGRADE "upgrade:uptime\n"
+#define GS_UPTIME_REPAIR "repair:uptime\n"
+#define GS_UPTIME_ROLLBACK "rollback:uptime"
+#define GS_UPTIME_STAGE GS_HOME "/uptime.stage"
+#define GS_UPTIME_START "start:uptime"
+#define GS_UPTIME_POLL "poll:uptime:"
+#define GS_UPTIME_CANCEL "cancel:uptime:"
+#define GS_UPTIME_REMOVE "remove:uptime"
+#define GS_UPTIME_FILE GS_HOME "/uptime.sh"
+
+static inline int gs_uptime_op(const char *op){
+ return !strcmp(op,GS_UPTIME_START)||!strcmp(op,GS_UPTIME_REMOVE)||
+        !strcmp(op,GS_UPTIME_ROLLBACK)||
+        !strncmp(op,GS_UPTIME_REPAIR,sizeof(GS_UPTIME_REPAIR)-1)||
+        !strncmp(op,GS_UPTIME_UPGRADE,sizeof(GS_UPTIME_UPGRADE)-1)||
+        !strncmp(op,GS_UPTIME_INSTALL,sizeof(GS_UPTIME_INSTALL)-1)||
+        !strncmp(op,GS_UPTIME_CANCEL,sizeof(GS_UPTIME_CANCEL)-1)||
+        !strncmp(op,GS_UPTIME_POLL,sizeof(GS_UPTIME_POLL)-1);
 }
 
 static const char gs_uptime_original[]=
@@ -87,15 +109,6 @@ static int gs_uptime_hint(const char *data,size_t size){
  return 0;
 }
 
-/* SHA-256 of the reviewed 1.0 file. Never trust a digest supplied by a client. */
-static int gs_pinned(const char *data){
- static const unsigned char pin[32]={
-  0xd3,0xa7,0x71,0x36,0x37,0x78,0xd7,0x61,0xc7,0xaa,0x42,0x31,0x4a,0x30,0x09,0x42,
-  0x0b,0xc8,0x51,0xa6,0x3c,0x51,0xc2,0x14,0xc8,0xb9,0xe3,0xbd,0x0b,0x82,0xb1,0x00};
- unsigned char hash[32];
- return GS_DIGEST((const unsigned char *)data,GS_BYTES,hash)&&!memcmp(hash,pin,sizeof(pin));
-}
-
 /* The approved rollback image lives in the firmware, never on USB or in
    a mutable backup selected by the client. Recheck it before every switch. */
 static const char gs_original[]=
@@ -119,16 +132,6 @@ static const char gs_original[]=
  "        value[\"SwapFree:\"] + 0 > value[\"SwapTotal:\"] + 0) exit 1\n"
  "    printf \"%s %s %s %s\\n\", value[\"MemTotal:\"], value[\"MemAvailable:\"], value[\"SwapTotal:\"], value[\"SwapFree:\"]\n"
  "}' /proc/meminfo\n";
-
-static int gs_version(const char *data,size_t n){
- static const unsigned char pin11[32]={
-  0x73,0x7a,0x4a,0x95,0x06,0xcd,0x35,0x13,0xfb,0xbf,0x94,0xcd,0x78,0x68,0x31,0x5f,
-  0xb6,0xf3,0x21,0x8a,0xa4,0x7e,0x9d,0x14,0xa3,0x3b,0x6e,0xcb,0x0e,0xdf,0x0d,0x72};
- unsigned char hash[32];
- if(n==GS_BYTES)return gs_pinned(data)?10:0;
- if(n==GS_BYTES11&&GS_DIGEST((const unsigned char *)data,n,hash)&&!memcmp(hash,pin11,32))return 11;
- return 0;
-}
 
 static int gs_repair_target(const struct stat *original,const struct stat *current){
  mode_t permissions=current->st_mode&07777;
@@ -340,4 +343,5 @@ static inline int gs_package(const char *op,const char **state,unsigned long mem
                              const char **version,int *rollback){
  return gs_package_request(NULL,op,state,memory,version,rollback,0);
 }
+#endif /* !GS_DIAG_PINS_ONLY */
 #endif

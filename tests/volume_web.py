@@ -1,4 +1,4 @@
-"""P6-07/P6-08 isolated ARM64 center_api.h tests. No mounts, USB or swap commands.
+"""P6-07/P6-08/P6-10 isolated ARM64 center_api.h tests. No mounts, USB or swap commands.
 
 The harness calls gs_input/gs_output directly, modelling the server's HTTPS
 flag. It does not exercise an ASUS httpd authentication or transport layer.
@@ -24,6 +24,11 @@ ACTIONS = {
     'ddns-start': ('ddns-go', 'running_usb'), 'ddns-restore': ('ddns-go', 'restored'),
     'ddns-remove': ('ddns-go', 'absent'), 'ddns-install': ('ddns-go', 'ready'),
 }
+DIAGNOSTICS = {
+    'diag-export': 'ready', 'diag-check': 'verified',
+    'diag-restore': 'restored', 'diag-remove': 'absent',
+}
+ACTIONS.update({op: ('memcheck', result) for op, result in DIAGNOSTICS.items()})
 ERRORS = {
     1: 'denied', 2: 'usage', 3: 'unavailable', 4: 'busy', 5: 'not_empty',
     6: 'uncertain', 7: 'active', 8: 'low_memory', 9: 'swap_failed', 10: 'download', 124: 'timeout', 127: 'uncertain',
@@ -70,6 +75,11 @@ set -eu
 printf '%s\n' "$@" >> /tmp/args
 while test -f /tmp/hold; do sleep .05; done
 read -r code < /tmp/code
+if test "$1" = diag-run; then
+    test "$#" = 5
+    cat /tmp/listing
+    exit "$code"
+fi
 if test "$1" = swap-info; then
     test "$#" = 4
     cat /tmp/listing
@@ -95,12 +105,12 @@ echo 0 > code
 """
 
 
-def request(action):
-    return f'volume:{action} {LABEL} {DEVICE} {MARKER} {ACTIONS[action][0]}'
+def request(action, plugin=None):
+    return f'volume:{action} {LABEL} {DEVICE} {MARKER} {plugin or ACTIONS[action][0]}'
 
 
-def expected_args(action):
-    result = [action, '/tmp/mnt/' + LABEL, DEVICE, MARKER, ACTIONS[action][0]]
+def expected_args(action, plugin=None):
+    result = [action, '/tmp/mnt/' + LABEL, DEVICE, MARKER, plugin or ACTIONS[action][0]]
     if action in ('prepare', 'check'):
         result += ['8388608', '67108864']
     return result
@@ -125,15 +135,15 @@ def exercise(cid):
 
     known = set()
 
-    def start(action):
-        reply = api(request(action))
+    def start(action, plugin=None):
+        reply = api(request(action, plugin))
         assert reply['ok'] and reply['state'] == 'running', reply
         job = reply['jobId']
         assert re.fullmatch('[a-f0-9]{32}', job) and job not in known, job
         known.add(job)
         return 'volume:poll ' + job
 
-    def finish(poll, action, code=0):
+    def finish(poll, action, code=0, plugin=None):
         deadline = time.monotonic() + 6
         while True:
             reply = api(poll)
@@ -147,11 +157,11 @@ def exercise(cid):
         else:
             assert reply['state'] == ACTIONS[action][1] and 'error' not in reply, reply
         argv = run('cat', 'args').decode().splitlines()
-        assert argv == expected_args(action), argv
+        assert argv == expected_args(action, plugin), argv
 
     run('sh', '-s', data=SETUP.encode())
     secure, plain = api('status'), api('status', False)
-    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker', 'volumeSetup', 'volumeSwapInfo'):
+    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker', 'volumeSetup', 'volumeSwapInfo', 'volumeDiagnostics'):
         assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
@@ -187,13 +197,25 @@ def exercise(cid):
         prefix = request(action).rsplit(' ', 1)[0]
         for value in ('16', 'memcheck', 'DDNS-Go', '../ddns-go', 'ddns-go extra'):
             reject(prefix + ' ' + value)
+    for action in (*DIAGNOSTICS, 'diag-run'):
+        reject(request(action, 'uptime'), False)
+        for wrong in ('ddns-go', 'gs7-swap', '16', PLUGIN, 'Uptime', 'uptime extra', '../memcheck'):
+            reject(request(action, wrong))
+        body = request(action, 'memcheck')
+        for invalid in (body.rsplit(' ', 1)[0], body.replace(LABEL, '../x'),
+                        body.replace(DEVICE, '8:01'), body.replace(MARKER, 'short'),
+                        body + '\x00ignored', body + '\n'):
+            reject(invalid)
+    reject(request('diag-check').replace('diag-check', 'diag-start'))
     usb_start = request('ddns-start')
     for body in (usb_start.replace(LABEL, '/tmp/mnt/disk'), usb_start.replace(MARKER, 'short'),
                  usb_start.replace(DEVICE, '8:1:1'), usb_start.replace('ddns-start', 'ddns-run'),
                  usb_start + '\n', usb_start + '\x00ignored'):
         reject(body)
     disabled = api('off:storage')
-    assert 'volumeDdns' not in disabled
+    assert 'volumeDdns' not in disabled and 'volumeDiagnostics' not in disabled
+    for action in (*DIAGNOSTICS, 'diag-run'):
+        reject(request(action, 'uptime'))
     reject(usb_start)
     assert disabled['enabled']['storage'] == 0 and not disabled.get('volumeControl')
     reject('volume:status')
@@ -208,6 +230,7 @@ def exercise(cid):
     assert api(first)['state'] == 'running'
     reject(first, False)
     reject(request('swap-on'))
+    reject(request('diag-restore'))
     reject(usb_start)
     reject('volume:poll ' + '0'*32)
     assert api('volume:status')['ok']
@@ -238,7 +261,15 @@ def exercise(cid):
         if action == 'ddns-start':
             run('./web', 'expire')
             reject(poll)
-    print('PASS mutual exclusion, stale/expired jobs, thirteen CLI argument vectors and states')
+    for action in DIAGNOSTICS:
+        run('sh', '-ec', ': > args')
+        finish(start(action, 'uptime'), action, plugin='uptime')
+        slot = run('cat', 'jobs/volume')
+        assert all(value.encode() not in slot for value in (MARKER, LABEL, 'uptime'))
+    print('PASS mutual exclusion, stale/expired jobs, CLI arguments and states including both diagnostics')
+    for code in (3, 4, 124):
+        run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
+        finish(start('diag-restore'), 'diag-restore', code)
 
     for code in ERRORS:
         run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
@@ -282,6 +313,31 @@ def exercise(cid):
                 return query,result
             time.sleep(.05)
         raise AssertionError('unfinished volume task')
+
+    def diagnostic(plugin, raw, code=0):
+        run('sh', '-ec', f'echo {code} >code; : >args; cat >listing', data=raw)
+        poll, reply = completed(request('diag-run', plugin))
+        assert run('cat', 'args').decode().splitlines() == expected_args('diag-run', plugin)
+        if reply.get('state') == 'done':
+            reject(poll)
+            assert not run('cat', 'jobs/volume')
+        return reply
+
+    memory = b'{"ok":true,"state":"done","memory":[123,86,50,9]}\n'
+    uptime = b'{"ok":true,"state":"done","uptimeSeconds":9999999999}\n'
+    for plugin, raw, wrong in [('memcheck', memory, uptime), ('uptime', uptime, memory)]:
+        assert diagnostic(plugin, raw) == json.loads(raw)
+        for bad in (wrong, raw[:-1], raw+b'\x00', raw+raw, raw.replace(b'}', b',"extra":"mock"}'), b'x'*2048):
+            assert diagnostic(plugin, bad) == dict(ok=True, state='failed', error='unavailable')
+        for code in (1, 4, 124):
+            assert diagnostic(plugin, raw, code) == dict(ok=True, state='failed', error=ERRORS[code])
+    for values in (b'0,0,0,0', b'12,13,0,0', b'12,0,1,2', b'12,01,0,0', b'1,0,0', b'1,0,0,0,0',
+                   b'12, 1,0,0', b'9007199254740992,0,0,0', b'99999999999999999999,0,0,0'):
+        assert diagnostic('memcheck', memory.replace(b'123,86,50,9', values))['state'] == 'failed'
+    for value in (b'00', b'10000000000', b'-1', b'1e3', b'+1', b' 1', b''):
+        assert diagnostic('uptime', uptime.replace(b'9999999999', value))['state'] == 'failed'
+    assert diagnostic('uptime', uptime.replace(b'9999999999', b'0'))['uptimeSeconds'] == 0
+    print('PASS one-time diagnostic snapshots, exact counts, numeric limits, cross-plugin and failure rejection')
 
     info = f'volume:swap-info {LABEL} {DEVICE} {MARKER}'
     reject(info, False)

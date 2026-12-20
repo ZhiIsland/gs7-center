@@ -81,7 +81,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     return route.fulfill({json:{ok:true,traffic:[{name:'eth0',rx:String(10240*samples),tx:String(2048*samples)}]}});
    }else assert.equal(body,'status');
    if(lose){lose=false;return route.abort()}
-   return route.fulfill({json:{ok:true,enabled:{monitor:1,storage:1,tools:1,accel:1,subnet:1},
+   return route.fulfill({json:{ok:true,volumeControl:true,volumeDiagnostics:true,volumePicker:true,enabled:{monitor:1,storage:1,tools:1,accel:1,subnet:1},
     jffs:[20480,32768],trafficAvailable:true,memcheck:mem?'installed':'absent',memcheckVersion:mem,memcheckRollback:Number(mem==='1.1'),
     uptime:state,uptimeVersion:state==='installed'?version:'',uptimeRollback:Number(version==='1.1'),uptimeRepairVersion:state==='invalid'?version:'',uptimeAsync:1,pluginPreferences:prefs,ddnsGo:{control:true,state:"present",upload:true,download:true},ddnsAuto:true,dailyCheck:true,diagnosticCancel:true,...extra}});
   });
@@ -175,7 +175,15 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await page.waitForFunction(()=>document.querySelector('#pref-memcheck').value==='MiB');
   assert.equal(format,'compact');bad=false;seconds=90061;
   await click('#gsClose');await click('#toolsGS');await click('#uptimeOpenGS');await press('查看运行时间');await result('1 天 01:01:01');
-  await click('#gsClose');await click('#ddnsOpenGS');
+  for(const id of ['uptime','memcheck']){
+   if(id==='memcheck'){await click('#gsClose');await click('#marketGS');await click('#memDetailGS')}
+   await press('U 盘副本');
+   assert.ok(await page.locator('#volumeFindGS').isVisible());
+   assert.equal(await page.locator('#volumeDiagnosticGS').inputValue(),id);
+   assert.ok(await page.locator('#volumeTasksGS').isHidden());
+   assert.ok(!calls.some(c=>c.startsWith('volume:')));
+  }
+  await click('#gsClose');await click('#toolsGS');await click('#ddnsOpenGS');
   await page.waitForSelector('#ddnsBootGS:enabled');
   page.once('dialog',d=>d.dismiss());await click('#ddnsBootGS');assert.equal(boot,false);
   page.once('dialog',d=>d.accept());await click('#ddnsBootGS');

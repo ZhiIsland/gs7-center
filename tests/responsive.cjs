@@ -22,7 +22,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     const errors = [];
     const serviceRequests=[],volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
     const system={ok:true,ext4Registered:1,memAvailableKiB:1048576,swapTotalKiB:32768,swapFreeKiB:16384,activeSwaps:1};
-    let volumeControl=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,volumeSetup=true,volumeSwapInfo=true,reply,invalidJob=false,rejectSetup=false;
+    let volumeControl=true,volumeDiagnostics=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,volumeSetup=true,volumeSwapInfo=true,reply,invalidJob=false,rejectSetup=false;
     let tick=0,cpu=0,stall=false,held,serviceState='running';
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +37,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeSwapInfo,volumeDdnsImport:true,
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDiagnostics,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeSwapInfo,volumeDdnsImport:true,
           ddnsGo:{control:true,state:'absent',upload:true,download:true,freeKiB:6000,requiredKiB:14721}}});
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
         const body=request.postData();
@@ -114,7 +114,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     };
     const registerBody='volume:register EXPAND 8:17 4294967295';
     const choose=async op=>{
-      const key=op.startsWith('ddns-')?'ddns':op.startsWith('swap-')?'swap':'folder';
+      const key=op.startsWith('diag-')?'diag':op.startsWith('ddns-')?'ddns':op.startsWith('swap-')?'swap':'folder';
       const group=page.locator('#volumeGroupsGS [data-group="'+key+'"]');
       if(await group.getAttribute('aria-pressed')!=='true')await group.click();
       await click('#volumeActionGS [data-op="'+op+'"]');
@@ -196,6 +196,8 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           await check('swap',true);
           await choose('ddns-export');
           await check('usb-ddns',true);
+          await choose('diag-export');
+          await check('usb-diagnostic',true);
           assert.equal(volumeRequests.length,0);
           await click('#volumeTabsGS button:first-child');
           assert.ok(await page.locator('#gsCapacity').isVisible());
@@ -319,11 +321,11 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     assert.ok(await page.locator('#volumePluginGS').isHidden());
     assert.equal(await page.locator('#volumeMarkerGS').inputValue(),'');
     assert.ok(!/synthetic-marker|8:2|插件 ID/.test(await page.locator('#volumeGS').innerText()));
-    const pickedSubmit=async(selector,accept=true)=>{
+    const pickedSubmit=async(selector,accept=true,name="DDNS-Go")=>{
       let prompt;
       page.once('dialog',d=>{prompt=d.message();return accept?d.accept():d.dismiss()});
       await click(selector);
-      assert.match(prompt,/U 盘 BACKUP · 可用 120 MiB · 核对码 r-02 · DDNS-Go/);
+      assert.ok(prompt.includes('U 盘 BACKUP · 可用 120 MiB · 核对码 r-02 · '+name));
       assert.ok(!/synthetic-marker|8:2|插件 ID/.test(prompt));
     };
     await pickedSubmit('#volumeDdnsPrepareGS',false);
@@ -337,6 +339,30 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await pickedSubmit('#volumeSubmitGS');
     await page.waitForSelector('#volumeResultGS:has-text("已安装到 USB")');
     assert.deepEqual(volumeRequests.splice(0),['volume:ddns-install BACKUP 8:2 synthetic-marker-02 ddns-go',poll]);
+    const diagnostic=page.locator('#volumeDiagnosticGS');
+    await choose('diag-export');
+    assert.ok(await page.locator('#volumePluginGS').isHidden());
+    await pickedSubmit('#volumeSubmitGS',false,'内存诊断');
+    assert.deepEqual(volumeRequests,[]);
+    for(const [op,state,msg,data] of [
+      ['prepare','ready','文件夹已就绪'],['diag-export','ready','已复制'],
+      ['diag-check','verified','副本完整'],['diag-run','done','可用内存 2.0 MiB',{memory:[4096,2048,0,0]}],
+      ['diag-run','done','结果未确认',{memory:[4096,8192,0,0]}],
+      ['diag-restore','restored','已恢复'],['diag-remove','absent','已删除'],
+      ['diag-run','done','1 小时 1 分 1 秒',{uptimeSeconds:3661}]
+    ]){
+      const uptime=data?.uptimeSeconds!==undefined;
+      if(uptime){
+        await diagnostic.selectOption('uptime');
+        assert.equal(await page.locator('#volumeResultGS').textContent(),'');
+      }
+      if(op!=='prepare')await choose(op);
+      reply={ok:true,state,...data};
+      await pickedSubmit(op==='prepare'?'#volumeDdnsPrepareGS':'#volumeSubmitGS',true,uptime?'系统运行时间':'内存诊断');
+      assert.ok(await diagnostic.isDisabled());
+      await page.waitForSelector('#volumeResultGS:has-text("'+msg+'")',{timeout:4000});
+      assert.deepEqual(volumeRequests.splice(0),['volume:'+op+' BACKUP 8:2 synthetic-marker-02 '+(uptime?'uptime':'memcheck'),poll]);
+    }
     await choose('swap-on');assert.deepEqual(volumeRequests,[]);
     const submitSwap=page.locator('#volumeSubmitGS');
     assert.ok(await submitSwap.isDisabled());
@@ -526,11 +552,12 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await click('#gsClose');
     for(const capability of [undefined,false,1]){
       serviceState='running';
-      volumeSetup=capability;volumeDdnsInstall=capability;volumeSwapInfo=capability;
+      volumeDiagnostics=capability;volumeSetup=capability;volumeDdnsInstall=capability;volumeSwapInfo=capability;
       await page.goto(base);await page.waitForSelector('#disksGS b');
       await openUSB();
       assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
       assert.ok(await page.locator('#volumeFindGS').isVisible());
+      assert.equal(await page.locator('#volumeGroupsGS [data-group="diag"]').count(),0);
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-install"]').count(),0);
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-export"]').count(),1);
       reply={ok:true,state:'ready',devices:[firstDrive]};
