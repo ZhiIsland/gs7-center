@@ -713,7 +713,9 @@ function showPlan(){
  modal.showModal();submit('status');
 }
 $('dailyOpenGS').onclick=showPlan;
+let filterDialog;
 function resetDialog(){
+ filterDialog?.clear();filterDialog=null;
  closePreferences?.();closePreferences=null;
  closePlan?.();closePlan=null;
  stopTraffic?.();stopTraffic=null;
@@ -724,11 +726,16 @@ function resetDialog(){
  generation++;clearInterval(interval);samples.length=0;
  $('gsBody').replaceChildren();$('gsActions').replaceChildren();$('gsIcon').replaceChildren();last=null;
 }
-$('gsClose').onclick=()=>modal.close();
+// Guard only user dismissals. Programmatic close and session cleanup must still work.
+function dismissDialog(){
+ if(!filterDialog||filterDialog.discard())modal.close();
+}
+$('gsClose').onclick=dismissDialog;
+modal.oncancel=e=>{if(filterDialog&&!filterDialog.discard())e.preventDefault()};
 modal.onclose=()=>{if(!modal.open)resetDialog()};
 modal.onclick=e=>{
  const r=modal.getBoundingClientRect();
- if(e.target===modal&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))modal.close();
+ if(e.target===modal&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))dismissDialog();
 };
 function showPlugin(p,usbAction){
  resetDialog();

@@ -41,7 +41,7 @@ function showFilter(){
  const smart=typeof canInstallSmart==='function'&&canInstallSmart()&&button(actions,'安装或检查 SmartDNS',()=>{
   if(!pending&&canInstallSmart()&&discard())showSmart();
  });
- button(actions,'关闭',()=>modal.close());
+ button(actions,'关闭',dismissDialog);
  let snapshot,pending,running=false,stale=false;
  const live=()=>box.isConnected&&modal.open&&canFilter();
  const dirty=()=>snapshot&&editor.value!==snapshot.rules.join('\n');
@@ -67,9 +67,7 @@ function showFilter(){
   if(!editor.readOnly)message(result,dirty()?'修改尚未保存，请先保存再试运行。':'');
   controls();
  };
- modal.addEventListener('close',()=>{
-  if(!modal.open||!box.isConnected){pending?.abort();editor.value='';snapshot=null}
- },{once:true});
+ filterDialog={discard,clear(){pending?.abort();editor.value='';snapshot=null}};
  function accept(reply,op,names){
   const {revision:id,rules,rollback:previous}=reply;
   if(!revision(id)||!Array.isArray(rules)||rules.length>16||!rules.every(valid)||

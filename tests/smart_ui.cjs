@@ -170,7 +170,8 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   mode='holdPoll';requests.length=0;
   const query=page.waitForRequest(r=>r.postData()===poll);
   await click(check);await query;await click('gsClose');
-  await held.abort();await click('smartOpenGS');await wait('已有安装');
+  await held.abort();await click('smartOpenGS');await wait('上次操作结果未确认');
+  assert.ok(await loc('smartFileGS').isDisabled());
   assert.deepEqual(requests,['sdns:check',poll]);
   assert.equal(await loc('smartTrialGS').count(),0);
   requests.length=0;
@@ -186,6 +187,25 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   assert.ok(await fits());
   assert.ok(await loc(start).isDisabled()&&await loc(stop).isDisabled());
   assert.deepEqual(requests,[]);
+  for(const [prior,failure,expected] of [
+   ['verified','busy','正在使用'],['verified','failed','操作未完成'],
+   ['verified','lost','暂时无法确认'],['repairable','invalid','暂时无法确认']
+  ]){
+   mode=prior;await click(check);await wait(prior==='verified'?'程序校验通过':'发现程序文件损坏');
+   if(prior==='repairable'){
+    await select();await wait('官方安装包校验通过');
+    assert.ok(await loc(install).isEnabled());
+   }else assert.ok(await loc(start).isEnabled()&&await loc(remove).isEnabled());
+   mode=failure;await click(check);await wait(expected);
+   for(const id of [install,'smartFileGS',start,remove])assert.ok(await loc(id).isDisabled());
+   await trial('请先检查程序');
+   assert.ok(await loc(check).isEnabled()&&await loc(refresh).isEnabled());
+   assert.deepEqual(requests.splice(0),['sdns:check',poll,poll,'sdns:check',...(failure==='lost'?[]:[poll,poll])]);
+  }
+  mode='absent';await click(check);await wait('尚未安装');
+  assert.ok(await loc('smartFileGS').isEnabled()&&await loc(install).isDisabled());
+  assert.deepEqual(requests.splice(0),['sdns:check',poll,poll]);
+  console.log('PASS failed SmartDNS rechecks invalidate install, repair, removal and trial start until checked again');
   mode='verified';await click(check);await wait('程序校验通过');
   assert.ok(await loc(start).isEnabled()&&await loc(remove).isEnabled());
   await confirm(start,false);

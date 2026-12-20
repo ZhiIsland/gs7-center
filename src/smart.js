@@ -102,7 +102,7 @@ function showSmart(){
    start.disabled=refresh.disabled||locked||!installed;
    stop.disabled=refresh.disabled||!running;
    if(trialState==='unknown'&&!smartTrialNeedsStatus)
-    trialMessage(installed?'已准备好，可以开始试运行。':'安装或检查程序后即可试运行。');
+    trialMessage(smartUnconfirmed?'请先检查程序，确认安装状态。':installed?'已准备好，可以开始试运行。':'安装或检查程序后即可试运行。');
   }
   check.disabled=busy;
   cancel.hidden=!uploading;
@@ -172,6 +172,10 @@ function showSmart(){
     const ack=await postCenter('sdns:commit '+job,signal);
     if(ack.state!=='running'||(ack.jobId!==undefined&&ack.jobId!==job))throw Error();
    }else{
+    if(op==='check'){
+     // A failed recheck must not leave the last installation or repair actionable.
+     installed=false;repairable=false;bytes=null;smartUnconfirmed=true;
+    }
     if(op==='remove'){submitted=true;smartUnconfirmed=true}
     if(testing){
      trialState='unknown';smartTrialNeedsStatus=true;

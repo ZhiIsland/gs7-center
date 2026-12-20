@@ -86,6 +86,42 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   assert.ok(await loc(start).isDisabled()&&await loc(save).isDisabled());
   await click(list);await wait('名单为空');assert.deepEqual(calls.splice(0),['filter:list']);
   assert.ok(await loc(rollback).isDisabled()&&await loc(clear).isDisabled());
+  for(const dismiss of [
+   ()=>click('gsClose'),
+   ()=>loc('gsActions').getByRole('button',{name:'关闭',exact:true}).click(),
+   ()=>page.keyboard.press('Escape'),
+   ()=>page.mouse.click(1,1)
+  ]){
+   await editor.fill(ad);
+   const draft=await editor.elementHandle();
+   for(const accept of [false,true]){
+    const prompt=page.waitForEvent('dialog').then(async d=>{
+     const question=d.message();
+     await (accept?d.accept():d.dismiss());
+     assert.match(question,/放弃修改/);
+    });
+    await Promise.all([prompt,dismiss()]);
+    if(!accept){
+     assert.ok(await loc('gsModal').isVisible());
+     assert.equal(await editor.inputValue(),ad);
+    }
+   }
+   await editor.waitFor({state:'detached'});
+   assert.equal(await draft.evaluate(el=>el.value),'');
+   await draft.dispose();
+   assert.deepEqual(calls,[]);
+   await click('filterOpenGS');assert.equal(await editor.inputValue(),'');
+   await click(list);await wait('名单为空');assert.deepEqual(calls.splice(0),['filter:list']);
+  }
+  // Forced shutdown, e.g. session cleanup, must bypass draft confirmation.
+  await editor.fill(ad);
+  const unexpected=d=>{errors.push('blocked session cleanup');return d.dismiss()};
+  page.on('dialog',unexpected);
+  await loc('gsModal').evaluate(el=>el.close());
+  await editor.waitFor({state:'detached'});
+  page.off('dialog',unexpected);
+  await click('filterOpenGS');assert.equal(await editor.inputValue(),'');
+  await click(list);await wait('名单为空');assert.deepEqual(calls.splice(0),['filter:list']);
   for(const [input,warning] of [['https://bad.example.com','格式有误'],['192.0.2.1','格式有误'],['*.example.com','格式有误'],
    ['aaa.example.com\nbind :53','格式有误'],['a'.repeat(64)+'.com','格式有误'],
    [ad+'\n'+ad.toUpperCase(),'重复域名'],[Array.from({length:17},(_,i)=>'a'+i+'.example.com').join('\n'),'最多保存']]){
@@ -161,6 +197,6 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   const stored=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,document.querySelector('#logsGS').textContent]));
   assert.ok(!stored.includes(ad)&&!stored.includes(second));
   assert.deepEqual(errors,[]);
-  console.log('PASS',session,'local lists, conflict, loss, rollback, clear, explicit trial, degradation and stop');
+  console.log('PASS',session,'draft dismissal, forced close, local lists, conflict, loss, rollback, clear, explicit trial, degradation and stop');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(err=>{console.error(err);process.exitCode=1});

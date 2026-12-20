@@ -16,12 +16,12 @@ const packages={
 const official=['https://github.com/jeessy2/ddns-go/releases/download/v6.18.2/ddns-go_6.18.2_linux_arm64.tar.gz',4319464,'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173'];
 $('assetHash').textContent=official[1]+' 字节\n'+official[2];
 const products=[
- ['memcheck','内存诊断','系统工具 · 只读','查看可用内存和交换空间占用，诊断过程中不会启用交换空间。','#4a80fa','M3 6h18v12H3z M6 12h3l2-3 3 6 2-3h2'],
- ['uptime','系统运行时间','系统工具 · 只读','查看路由器从上次开机到现在运行了多久，无需联网。','#ed8b37','M12 3a9 9 0 1 0 .01 0M12 7v5l4 2'],
- ['ddns-go','DDNS-Go','动态域名 · v6.18.2','离线安装后，在路由器 HTTPS 后台管理 DNSPod 或 Cloudflare 的 IPv4 动态解析。','#12baa7','M12 2a10 10 0 1 0 .01 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
- ['cpu-pulse','CPU 负载','个人面板 · v1.0','对比服务开启前后的处理器使用率。','#875aff','M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 19v3m6-3v3'],
- ['ram-balance','内存余量','个人面板 · v1.0','同时查看内存占用比例和空闲容量。','#497af8','M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M5 17v2m5-2v2m4-2v2m5-2v2'],
- ['system-pair','双指标速览','个人面板 · v1.0','并排查看 CPU 和内存使用率。','#0cb8ae','M3 20V4m0 16h18M8 15v-4m5 4V5m5 10V8']
+ ['memcheck','内存诊断','系统工具 · 只读','查看可用内存和交换空间占用，诊断过程中不会启用交换空间。','#ed4265','M3 5h26v19H3zM11 28h10M6 15h5l3-6 4 11 3-5h5'],
+ ['ddns-go','DDNS-Go','动态域名 · v6.18.2','离线安装后，在路由器 HTTPS 后台管理 DNSPod 或 Cloudflare 的 IPv4 动态解析。','#427ef4','M29 16a13 13 0 1 1-26 0 13 13 0 1 1 26 0M3 16h26M16 3c-8 6-8 20 0 26 8-6 8-20 0-26'],
+ ['uptime','系统运行时间','系统工具 · 只读','查看路由器从上次开机到现在运行了多久，无需联网。','#17b5a3','M5 10a13 13 0 1 1-1 10M4 4v7h7M16 9v8l6 3'],
+ ['cpu-pulse','CPU 负载','个人面板 · v1.0','对比服务开启前后的处理器使用率。','#935eed','M6 6h20v20H6zM11 11h10v10H11zM11 2v4m10-4v4M11 26v4m10-4v4M2 11h4m-4 10h4m20-10h4m-4 10h4'],
+ ['ram-balance','内存余量','个人面板 · v1.0','同时查看内存占用比例和空闲容量。','#e28b28','M2 8h28v16H2zM7 13v5m6-5v5m6-5v5m6-5v5M7 24v3m6-3v3m6-3v3m6-3v3'],
+ ['system-pair','双指标速览','个人面板 · v1.0','并排查看 CPU 和内存使用率。','#149ec5','M3 5h26v22H3zM9 21v-5m7 5V10m7 11v-8']
 ];
 const target={model:'GS7',architecture:'arm64',firmware:'3.0.0.6.102_58624',center:'0.1.0-dev'};
 const limits={model:'仅适用于 GS7 标准版。',architecture:'需要 ARM 64 位处理器。',firmware:'需要 3.0.0.6.102_58624 测试固件。',center:'需要已集成的软件中心 0.1.0-dev。'};
@@ -141,7 +141,7 @@ function detail(i){
   $('version').options[1].textContent=listed(i,1)?'从 v1.0 升级 · v1.1':'升级包已下架';
  }
  $('title').textContent=i<0?'校验本地压缩包':products[i][1];
- $('intro').textContent=i<0?'选择从本页下载的文件，浏览器将在本地比对 SHA-256，不会上传文件。':products[i][3];
+ $('intro').textContent=i<0?'选择从本页下载的文件，浏览器将在本地比对 SHA-256，不会上传文件。':products[i][2]+'。'+products[i][3];
  $('package').hidden=i<0||external;$('versions').hidden=!versions;
  $('official').hidden=!external;$('check').hidden=i>=0&&!external;
  $('version').value=versions&&!listed(i)?'1':'0';$('localPackage').value='';$('verdict').textContent='';
@@ -160,16 +160,17 @@ function render(){
  products.forEach(([id,name,type,description,color,path],i)=>{
   if(isPanel(id)!==panels||![id,name,type,description].join(' ').toLowerCase().includes(query))return;
   if($('onlyAvailable').checked&&!available(i))return;
-  const card=add($('cards'),'article',''),info=add(card,'div','','info');
+  const card=add($('cards'),'article',''),info=add(card,'button','');
   const icon=add(info,'span','','icon');icon.style.setProperty('--color',color);
-  icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';
-  const title=add(info,'div','');add(title,'h3',name);add(title,'small',type);
-  add(card,'p',description);
-  if(!available(i)){
-   add(card,'span',reason()?'暂不提供下载':'该版本已下架','unavailable');
-   return;
+  icon.innerHTML='<svg viewBox="0 0 32 32" aria-hidden="true"><path d="'+path+'"/></svg>';
+  const unavailable=!available(i);
+  add(info,'span',name+(unavailable&&!reason()?'（已下架）':''),'name');
+  info.disabled=unavailable;
+  if(unavailable)info.title=reason()||'该版本已下架';
+  else {
+   info.setAttribute('aria-haspopup','dialog');
+   info.onclick=()=>detail(i);
   }
-  add(card,'button',id==='ddns-go'?'官方包与校验':'详情与下载',id==='ddns-go'?'':'primary').onclick=()=>detail(i);
  });
  $('notice').textContent=$('cards').childElementCount?'':($('onlyAvailable').checked?'没有可下载的匹配项，请检查设备选择和搜索条件。':'当前分类没有匹配项，请换个关键词。');
 }

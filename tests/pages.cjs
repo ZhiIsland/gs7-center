@@ -43,7 +43,33 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     assert.doesNotMatch(await page.innerText('body'),/JSON|memcheck.sh/i);
     fs.mkdirSync('out',{recursive:true});
     const shot=name=>page.screenshot({path:'out/'+name+'.png',fullPage:true});
+    async function checkIcons(){
+      const buttons=page.locator('#cards article button');
+      assert.equal(await buttons.count(),3);
+      // Include the pointed item so a hover rule cannot bring back the card.
+      await buttons.first().hover();
+      const icons=await page.locator('#cards article').evaluateAll(items=>items.map(item=>{
+        const button=item.querySelector('button'),icon=button.querySelector('.icon'),name=button.querySelector('.name');
+        const plain=[item,button].every(el=>{
+          const css=getComputedStyle(el);
+          return css.backgroundColor==='rgba(0, 0, 0, 0)'&&css.backgroundImage==='none'&&css.boxShadow==='none'&&
+            ['Top','Right','Bottom','Left'].every(side=>css['border'+side+'Width']==='0px');
+        });
+        const {x,y,width,height,bottom}=icon.getBoundingClientRect(),label=name.getBoundingClientRect();
+        return {x,y,plain,small:width>0&&width<=60&&height>0&&height<=60,
+          stacked:label.top>=bottom&&Math.abs(label.x+label.width/2-x-width/2)<2,
+          minimal:item.innerText.trim()===name.innerText.trim()&&item.children.length===1&&button.children.length===2};
+      }));
+      for(const {plain,small,stacked,minimal} of icons)assert.ok(plain&&small&&stacked&&minimal,JSON.stringify(icons));
+      assert.ok(icons[1].x>icons[0].x&&Math.abs(icons[1].y-icons[0].y)<=2,JSON.stringify(icons));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await checkIcons();
     await shot('pages');
+    await page.fill('#search','交换空间');
+    assert.equal(await page.locator('#cards article .name').count(),1);
+    assert.match(await page.innerText('#cards'),/内存诊断/);
+    await page.fill('#search','');
     const downloads=[];
     async function download(name){
       assert.ok(await page.isVisible('#packageTerms'));
@@ -64,12 +90,15 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.fill('#search',id);
       assert.equal(await page.locator('article').count(),1,id);
       const versions=policy.listed[id]||[];
-      assert.equal(await page.locator('article button').count(),Number(versions.length>0),id);
+      assert.equal(await page.locator('article button:enabled').count(),Number(versions.length>0),id);
       if(!versions.length){
         assert.match(await page.innerText('article'),/已下架/);
         return false;
       }
-      await page.click('article button');
+      const title=await page.innerText('article .name');
+      await page.click('article button:enabled');
+      assert.equal(await page.innerText('dialog[open] #title'),title);
+      assert.ok((await page.innerText('dialog[open] #intro')).trim());
       return true;
     }
     const sample=fs.readFileSync('docs/plugins/memcheck-1.0.tar.gz');
@@ -90,6 +119,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       }
       await page.click('#panels');
       assert.equal(await page.locator('article').count(),catalog.plugins.length);
+      await checkIcons();
       for(const panel of catalog.plugins){
         if(!await available(panel.id,policy))continue;
         await download('panels/'+panel.id+'.tar.gz');
@@ -98,6 +128,10 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.click('#devices');
       for(const width of [390,320]){
         await page.setViewportSize({width,height:844});
+        await checkIcons();
+        await page.click('#panels');
+        await checkIcons();
+        await page.click('#devices');
         if(width===390&&policy===published)await shot('pages-mobile');
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         for(const id of ['uptime','memcheck']){
@@ -158,11 +192,11 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       for(const [key,pattern] of [['model',/GS7 标准版/],['architecture',/ARM 64/],['firmware',/58624/],['center',/0\.1\.0-dev/]]){
         await page.selectOption('#'+key,{index:1});
         assert.match(await page.innerText('#status'),pattern);
-        assert.equal(await page.locator('article button').count(),0);
+        assert.equal(await page.locator('article button:enabled').count(),0);
         assert.equal(await page.locator('a#asset[href],a#download[href]').count(),0);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await page.selectOption('#'+key,{index:0});
-        assert.equal(await page.locator('article button').count(),3);
+        assert.equal(await page.locator('article button:enabled').count(),3);
       }
       let scenario;
       await page.route(base+'compatibility.json',route=>{
@@ -175,9 +209,9 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
         await page.reload();
         await page.waitForSelector('#retry');
         assert.match(await page.innerText('#status'),pattern);
-        assert.equal(await page.locator('article button').count(),0);
+        assert.equal(await page.locator('article button:enabled').count(),0);
         await page.click('#panels');
-        assert.equal(await page.locator('article button').count(),0);
+        assert.equal(await page.locator('article button:enabled').count(),0);
       }
       await simulate({...reviewed,expires:'2000-01-01T00:00:00Z'},/已过期/);
       await simulate({...reviewed,target:{...reviewed.target,model:'GS7 Pro'}},/不完整/);
@@ -195,11 +229,11 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       scenario={...reviewed,listed:{memcheck:['1.0']}};
       await page.click('#retry');
       await page.waitForFunction(()=>document.querySelector('#status').textContent==='');
-      assert.equal(await page.locator('.unavailable').count(),3);
+      assert.equal(await page.locator('article button:disabled').count(),3);
       await page.click('#devices');
-      assert.equal(await page.locator('.unavailable').count(),2);
-      assert.match(await page.locator('.unavailable').first().innerText(),/已下架/);
-      await page.click('article button');
+      assert.equal(await page.locator('article button:disabled').count(),2);
+      assert.match(await page.locator('article button:disabled').first().innerText(),/已下架/);
+      await page.click('article button:enabled');
       assert.equal(await page.locator('#version option[value="1"]').evaluate(el=>el.disabled),true);
       assert.match(await page.innerText('#version'),/升级包已下架/);
       await page.keyboard.press('Escape');
@@ -211,7 +245,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       assert.match(await page.innerText('#notice'),/没有可下载/);
       scenario={...reviewed,listed:{memcheck:['1.1']}};
       await page.reload();
-      await page.click('article button');
+      await page.click('article button:enabled');
       assert.match(await page.getAttribute('#download','href'),/memcheck-1\.1\.tar\.gz$/);
       assert.equal(await page.locator('#version option[value="0"]').evaluate(el=>el.disabled),true);
       await page.keyboard.press('Escape');
@@ -229,13 +263,13 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await packages(scenario);
       scenario=reviewed;
       await page.reload();
-      await page.waitForSelector('article button');
-      assert.equal(await page.locator('article button').count(),3);
+      await page.waitForSelector('article button:enabled');
+      assert.equal(await page.locator('article button:enabled').count(),3);
       const now=new Date('2026-12-20T10:00:00Z');
       await page.clock.install({time:now});
       scenario={...reviewed,expires:'2026-12-20T10:01:00Z'};
       await page.reload();
-      await page.click('article button');
+      await page.click('article button:enabled');
       assert.ok(await page.isVisible('#download'));
       await page.clock.fastForward(61000);
       assert.match(await page.innerText('#status'),/已过期/);
