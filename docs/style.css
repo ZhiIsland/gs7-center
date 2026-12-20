@@ -71,3 +71,21 @@ article,dialog{padding:20px}
 #official{margin-bottom:16px}
 #official a:not(.primary){color:var(--accent);font-size:14px}
 #verdict{overflow-wrap:anywhere}
+
+.dns{max-width:580px;margin:38px auto 64px;overflow-wrap:anywhere}
+.dns>small{color:var(--accent);font-weight:700}
+.dns h1{font-size:clamp(24px,5vw,32px)}
+.dns p{color:var(--muted);font-size:14px;margin:6px 0}
+.dns form,.dns #result{float:none;font:inherit;border-radius:16px;border:1px solid var(--line);background:white;padding:clamp(16px,4vw,26px);margin:20px 0}
+.dns label{display:grid;gap:6px;font-size:14px;font-weight:600;margin-bottom:16px}
+.dns input,.dns select{background:#fafbfd;border:1px solid #c9d1df;border-radius:8px;width:100%;min-width:0;padding:10px 12px;font-size:16px;font-weight:400}
+.dns .actions{display:flex;align-items:center;gap:16px;margin-top:18px}
+.dns button{height:44px;width:auto;font-weight:600;padding:8px 20px}
+.dns .primary{background:#bc2047}
+.dns .primary:hover{background:#961636}
+.dns button:disabled{opacity:.6;cursor:wait}
+.dns h2{font-size:19px}
+.dns #answer{color:#222d45;font-weight:600}
+.dns #result[data-kind=match] h2{color:#047259}
+.dns #result[data-kind=warn] h2{color:#a9440d}
+.dns summary{font-size:15px;font-weight:600}

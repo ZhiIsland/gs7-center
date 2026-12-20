@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src https://dns.alidns.com/resolve https://dns.google/resolve; form-action 'none'; base-uri 'none'">
+<title>检查域名 · GS7 Center</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=dns1">
+<script defer src="dns.js?v=1"></script>
+</head>
+<body>
+<header><nav class="wrap"><a class="brand" href="./"><img src="logo.svg" width="35" height="35" alt="">GS7 Center</a><a href="./">返回插件市场</a></nav></header>
+<main class="wrap dns">
+<small>DDNS-Go　/　域名检查</small>
+<h1>域名指向家里了吗？</h1>
+<p>填写你设置的域名，查看其他人现在可能查到的地址。不会改动路由器或域名记录。</p>
+<form id="lookup" autocomplete="off">
+<label>你的公开域名<input id="host" type="text" placeholder="home.example.com" spellcheck="false" autocapitalize="none" maxlength="254" required></label>
+<label>家里的公网 IPv4（选填）<input id="expected" type="text" placeholder="填写后可自动比对" inputmode="decimal" spellcheck="false" maxlength="15"></label>
+<label>选择查询服务<select id="resolver"><option value="ali">阿里公共 DNS</option><option value="google">Google 公共 DNS</option></select></label>
+<p>点击查询会将域名发给所选服务，对方也能看到你的访问来源。填写的地址仅在本页比对。请勿填写内网名称、密码或令牌。</p>
+<div class="actions"><button id="run" type="submit" class="primary" disabled>查询域名</button><button type="reset">清空</button></div>
+<noscript>请启用浏览器脚本后重试。</noscript>
+</form>
+<section id="result" role="status" aria-live="polite" hidden><h2 id="verdictDNS"></h2><p id="answer"></p><p id="tip"></p></section>
+<details><summary>地址不同，怎么排查？</summary>
+<p>先在域名服务商后台核对 A 记录。刚更新时，公共 DNS 可能暂时保留旧地址。等几分钟再查，或换一个查询服务比对。</p>
+<p>若开启了代理或使用了别名，看到的可能是中转地址。即使地址相同，也不能证明外网可以访问家里的设备。</p>
+</details>
+</main>
+</body></html>

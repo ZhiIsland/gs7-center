@@ -79,6 +79,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     assert.ok(await page.isVisible('#official'));
     assert.ok(!await page.isVisible('#download'));
     assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
+    assert.equal(await page.getAttribute('#checkDns','href'),'dns.html');
     await shot('pages-ddns');
     const local='out/ddns-eval/'+archive;
     const files=[downloads[0][1],Buffer.alloc(4319464)];
