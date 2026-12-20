@@ -6,7 +6,7 @@
 
 [在线市场](handbook/guide.md#浏览在线市场)只显示小图标和名称，点开后在弹窗里安装或管理。
 
-按[剩余工作与交付条件](handbook/planning/execution.md#当前执行顺序与交付条件)推进。诊断偏好和备份、内置 DDNS-Go 可选自启、运行时间更新和回退已集成。DDNS-Go 显示启动方式和重试次数，支持[内置程序升级和回退](handbook/guide.md#更新内置程序或返回旧版)，SmartDNS 可用官方原包修复单个损坏的程序文件。内存诊断和系统运行时间已支持[手动管理 U 盘副本](handbook/reference/usb.md#诊断插件的-u-盘副本)。正在验证无独立管理端口的广告过滤和 DNS 缓存。
+按[剩余工作与交付条件](handbook/planning/execution.md#当前执行顺序与交付条件)推进。诊断偏好和备份、内置 DDNS-Go 可选自启、运行时间更新和回退已集成。DDNS-Go 显示启动方式和重试次数，支持[内置程序升级和回退](handbook/guide.md#更新内置程序或返回旧版)，SmartDNS 可用官方原包修复单个损坏的程序文件。内存诊断和系统运行时间已支持[手动管理 U 盘副本](handbook/reference/usb.md#诊断插件的-u-盘副本)。广告过滤和 DNS 缓存支持独立试运行。[四轮离线 DNS 恢复检查](https://github.com/ZhiIsland/gs7-firmware/blob/1d39cd6/docs/dns-integration.md#e3g-重载与同名查询恢复)发现同名请求可能延迟恢复，家庭网络暂不接管。
 
 ## 现在能用什么
 

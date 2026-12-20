@@ -48,6 +48,16 @@ static int https;
 #define GS_DDNS_WEB https
 #include "center_api.h"
 int main(int argc,char **argv){
+    if(argc==2 && !strcmp(argv[1],"slot-status")){
+        /* Test-only failure diagnostics. Never print the token or snapshot. */
+        int fd=gs_job_slot("volume",-1);
+        int rc;
+        if(fd<0){puts("missing");return 0;}
+        if(flock(fd,LOCK_EX|LOCK_NB))puts("locked");
+        else if(pread(fd,&rc,sizeof(rc),offsetof(struct gs_volume_job,rc))!=sizeof(rc))puts("empty");
+        else printf("rc=%d\n",rc);
+        return close(fd);
+    }
     if(argc==2 && !strcmp(argv[1],"expire")){
         /* Backdate only the completed fixture, without modifying real clocks. */
         int fd=open(GS_JOB_HOME "/volume",O_WRONLY|O_NOFOLLOW);
@@ -129,13 +139,13 @@ def exercise(cid):
         data = body.encode() if isinstance(body, str) else body
         raw = run('./web', *([] if https else ['http']), data=data)
         result = json.loads(raw)
-        assert isinstance(result, dict) and type(result.get('ok')) is bool, result
-        assert b'mock' not in raw and MARKER.encode() not in raw, raw
+        assert isinstance(result, dict) and type(result.get('ok')) is bool, 'invalid API response shape'
+        assert b'mock' not in raw and MARKER.encode() not in raw, 'private fixture data in API response'
         return result
 
     def reject(body, https=True):
         result = api(body, https)
-        assert result['ok'] is False, (body, result)
+        assert result['ok'] is False, 'expected rejected request'
 
     known = set()
 
@@ -321,29 +331,47 @@ def exercise(cid):
             time.sleep(.05)
         raise AssertionError('unfinished volume task')
 
-    def diagnostic(plugin, raw, code=0):
+    def diagnostic(plugin, raw, case, expected, code=0):
         run('sh', '-ec', f'echo {code} >code; : >args; cat >listing', data=raw)
         poll, reply = completed(request('diag-run', plugin))
         assert run('cat', 'args').decode().splitlines() == expected_args('diag-run', plugin)
+        if reply != expected:
+            # Distinguish truncated fixture input, a failed helper and a rejected
+            # poll without logging identifiers, helper output or request bodies.
+            listing = run('cat', 'listing')
+            slot = run('./web', 'slot-status').decode().strip()
+            state = reply.get('state')
+            error = reply.get('error')
+            raise AssertionError({
+                'plugin': plugin, 'case': case, 'exit_fixture': code,
+                'bytes_expected': len(raw), 'bytes_staged': len(listing),
+                'fixture_matches': listing == raw, 'slot': slot,
+                'ok': reply['ok'],
+                'state': state if state in ('done', 'failed', 'running') else 'other',
+                'error': error if error in ERRORS.values() else 'other',
+            })
         if reply.get('state') == 'done':
             reject(poll)
             assert not run('cat', 'jobs/volume')
-        return reply
 
     memory = b'{"ok":true,"state":"done","memory":[123,86,50,9]}\n'
     uptime = b'{"ok":true,"state":"done","uptimeSeconds":9999999999}\n'
+    unavailable = dict(ok=True, state='failed', error='unavailable')
     for plugin, raw, wrong in [('memcheck', memory, uptime), ('uptime', uptime, memory)]:
-        assert diagnostic(plugin, raw) == json.loads(raw)
-        for bad in (wrong, raw[:-1], raw+b'\x00', raw+raw, raw.replace(b'}', b',"extra":"mock"}'), b'x'*2048):
-            assert diagnostic(plugin, bad) == dict(ok=True, state='failed', error='unavailable')
+        diagnostic(plugin, raw, 'valid', json.loads(raw))
+        for case, bad in [('wrong-plugin', wrong), ('missing-newline', raw[:-1]),
+                          ('trailing-nul', raw+b'\x00'), ('duplicate', raw+raw),
+                          ('extra-field', raw.replace(b'}', b',"extra":"mock"}')),
+                          ('size-limit', b'x'*2048)]:
+            diagnostic(plugin, bad, case, unavailable)
         for code in (1, 4, 124):
-            assert diagnostic(plugin, raw, code) == dict(ok=True, state='failed', error=ERRORS[code])
-    for values in (b'0,0,0,0', b'12,13,0,0', b'12,0,1,2', b'12,01,0,0', b'1,0,0', b'1,0,0,0,0',
-                   b'12, 1,0,0', b'9007199254740992,0,0,0', b'99999999999999999999,0,0,0'):
-        assert diagnostic('memcheck', memory.replace(b'123,86,50,9', values))['state'] == 'failed'
-    for value in (b'00', b'10000000000', b'-1', b'1e3', b'+1', b' 1', b''):
-        assert diagnostic('uptime', uptime.replace(b'9999999999', value))['state'] == 'failed'
-    assert diagnostic('uptime', uptime.replace(b'9999999999', b'0'))['uptimeSeconds'] == 0
+            diagnostic(plugin, raw, 'helper-error', dict(ok=True, state='failed', error=ERRORS[code]), code)
+    for i, values in enumerate((b'0,0,0,0', b'12,13,0,0', b'12,0,1,2', b'12,01,0,0', b'1,0,0', b'1,0,0,0,0',
+                                b'12, 1,0,0', b'9007199254740992,0,0,0', b'99999999999999999999,0,0,0')):
+        diagnostic('memcheck', memory.replace(b'123,86,50,9', values), f'invalid-memory-{i}', unavailable)
+    for i, value in enumerate((b'00', b'10000000000', b'-1', b'1e3', b'+1', b' 1', b'')):
+        diagnostic('uptime', uptime.replace(b'9999999999', value), f'invalid-uptime-{i}', unavailable)
+    diagnostic('uptime', uptime.replace(b'9999999999', b'0'), 'zero', dict(ok=True, state='done', uptimeSeconds=0))
     print('PASS one-time diagnostic snapshots, exact counts, numeric limits, cross-plugin and failure rejection')
 
     info = f'volume:swap-info {LABEL} {DEVICE} {MARKER}'

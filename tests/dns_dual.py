@@ -231,10 +231,22 @@ def unavailable(paused):
 def exercise(server, relay):
     notify('stock-ready')
     wait_for('filter-ready')
-    for tcp in (False, True):
+    # ready() warmed GOOD directly. Two adjacent identical questions can share
+    # one filter lookup. Exercise the blocked names between UDP and TCP so each
+    # allowed probe independently reaches the relay, without a timing sleep.
+    def check_counts(phase, expected):
+        actual = (server.queries, relay.cache_count, relay.stock_count,
+                  relay.failed, relay.sock.restricted, server.restricted)
+        assert actual == ([guard.GOOD], expected, 0, 0, 0, 0), (phase, actual)
+
+    check_counts('warmup', 0)
+    for expected, tcp in enumerate((False, True), start=1):
+        transport = 'TCP' if tcp else 'UDP'
         assert rules.query(guard.GOOD, 1, tcp=tcp, endpoint=pair.FILTER) == 'address'
-    blocks(pair.FILTER)
-    assert server.queries == [guard.GOOD] and relay.cache_count == 2, (server.queries, relay.cache_count, relay.stock_count)
+        check_counts(transport + ' allowed', expected)
+        blocks(pair.FILTER)
+        check_counts(transport + ' blocked controls', expected)
+    print('PASS warm cache: one stock query, independent UDP and TCP hits, no fallback or blocked leakage')
     notify('pause-filter')
     wait_for('filter-paused')
     try:
