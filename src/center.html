@@ -101,16 +101,11 @@
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
 #gs .marketGridGS{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}
-#gs .marketGridGS article:not([hidden]){display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;padding:12px 4px 14px;background:#101320;border:1px solid #272e40;border-radius:10px;text-align:center}
-#gs .marketGridGS article:hover,#gs .marketGridGS article:focus-within{background:#171828;border-color:#784055}
-#gs .marketGridGS article>button{margin-top:auto;padding:6px 12px}
-#gs .marketGridGS .marketInfoGS{display:flex;flex-direction:column;align-items:center;gap:7px;width:100%;border:0;background:none;color:inherit;padding:0;margin:0;font-weight:600;font-size:15px}
-#gs .marketGridGS h2{font-size:15px}
+#gs .marketGridGS article{min-width:0}
+#gs .marketGridGS .marketInfoGS{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;border:0;background:none;box-shadow:none;color:inherit;padding:8px 0;margin:0;font-size:14px;font-weight:500}
 #gs .marketGridGS>p{grid-column:1/-1}
-#gs .marketGridGS small{color:#85d6c6;font-size:12px}
 #gs .marketIconGS{display:block;width:54px;height:54px;padding:10px;border-radius:15px;background:linear-gradient(145deg,currentColor,#151929 165%);box-shadow:inset 0 1px 0 #ffffff47,0 4px 12px #0003}
 #gs .marketInfoGS:hover .marketIconGS{transform:translateY(-2px)}
-#gs #marketViewGS>.transferGS:not(:empty){display:block}
 #gs #marketViewGS>.row{margin:12px 0}
 #gs #marketViewGS>h2{margin:10px 0;font-size:16px}
 #gs .sectionGS{grid-column:1/-1;color:#aab6c8;border-top:1px solid var(--line);padding-top:10px}
@@ -196,9 +191,7 @@
  #gs #disksGS:not(:empty){gap:10px;padding:12px 6px 4px;margin-top:8px}
  #gs #manageGS article{padding:14px 12px}
  #gs .marketGridGS{gap:6px}
- #gs .marketGridGS article{padding:10px 2px}
- #gs .marketGridGS article>button{font-size:12px;padding:5px 4px}
- #gs .marketGridGS .marketInfoGS,#gs .marketGridGS h2{font-size:13px}
+ #gs .marketGridGS .marketInfoGS{font-size:13px}
  #gs .marketIconGS{width:46px;height:46px;border-radius:13px;padding:8px}
  #gs #devicePluginGS button{flex:auto}
  #gs #envGS{gap:12px}
@@ -236,14 +229,10 @@
 <div id="marketViewGS" hidden>
 <h2>设备插件</h2>
 <div class="marketGridGS" id="devicesGS">
-<article><button class="marketInfoGS" id="memDetailGS" type="button" aria-haspopup="dialog">内存诊断</button>
-<small id="memStateGS"></small><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
-<article><button class="marketInfoGS" id="ddnsInfoGS" type="button" aria-haspopup="dialog">DDNS-Go</button>
-<small>动态域名</small><button type="button" id="ddnsMarketGS" aria-haspopup="dialog">安装前检查</button></article>
-<article id="uptimeOfferGS" hidden><button class="marketInfoGS" id="uptimeInfoGS" type="button" aria-haspopup="dialog">系统运行时间</button>
-<small>开机时长</small><button type="button" id="uptimeMarketGS" aria-haspopup="dialog">查看详情</button></article>
+<article><button class="marketInfoGS" id="memDetailGS" type="button" aria-haspopup="dialog">内存诊断</button></article>
+<article><button class="marketInfoGS" id="ddnsMarketGS" type="button" aria-haspopup="dialog">DDNS-Go</button></article>
+<article id="uptimeOfferGS" hidden><button class="marketInfoGS" id="uptimeMarketGS" type="button" aria-haspopup="dialog">系统运行时间</button></article>
 </div>
-<output class="transferGS" role="status"></output>
 <h2>浏览器面板</h2>
 <p>面板只在这台设备的当前浏览器里显示，不占用路由器空间。</p>
 <div class="row"><input type="search" id="findGS" placeholder="搜索面板" aria-label="搜索面板"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>

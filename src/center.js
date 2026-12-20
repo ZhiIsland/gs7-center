@@ -325,7 +325,6 @@ function showMemory(){
  if(valid)run.click();
  else add(panel,'p','插件文件未通过校验，无法运行。请到「中心工具」修复或移除异常文件。');
 }
-$('installGS').onclick=()=>device.memcheck==='absent'?refreshDevice('install:memcheck'):showMemory();
 $('verifyGS').onclick=()=>refreshDevice();
 $('runGS').onclick=()=>{
  if(!updating&&device&&device.memcheck==='installed')showMemory();
@@ -1273,16 +1272,12 @@ function render(){
  $('dailyOpenGS').disabled=updating;
  const uptime=uptimeState();
  $('uptimeOfferGS').hidden=$('uptimeToolGS').hidden=!uptime;
- $('uptimeInfoGS').disabled=$('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
- $('uptimeMarketGS').textContent=uptime==='absent'?'查看安装方式':'管理插件';
+ $('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
  if(uptime&&uptime!=='absent')items.push(uptimePlugin);
  if(!canManageDdns()){ddnsRunning=null;ddnsUsbSeen=false}
  else if(['present','invalid'].includes(device.ddnsGo.state)||ddnsUsbSeen||ddnsRunning===true)items.push(ddnsPlugin);
  items.push(...state.plugins);
- $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
- $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
  $('memDetailGS').disabled=$('memManageGS').disabled=updating;
- $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
  $('refreshgs').disabled=updating;
  list.replaceChildren();
  for(const [id,tag,filter] of [['allgs','全部',null],['activegs','已启用',true],['offgs','已停用',false]]){
@@ -2005,8 +2000,6 @@ function renderTools(){
  $('smartGS').querySelector('small').textContent=device?.smartTrial===true?
   '可用测试域名检查缓存，不影响家中设备上网。':'仅测试安装和检查。不会更改当前上网设置。';
  $('makeBackupGS').disabled=$('openBackupGS').disabled=updating;
- $('ddnsMarketGS').textContent=!canManageDdns()?'安装前检查':
-  device.ddnsGo.state==='absent'&&device.ddnsGo.upload===true?'查看安装方式':'管理服务';
  $('ddnsOpenGS').textContent=canManageDdns()?'管理服务':'安装前检查';
  drawSpaceBudget($('spaceGS'),device&&device.enabled.storage?device.jffs:null);
  renderDevicePlugin();
@@ -2152,10 +2145,8 @@ function marketIcon(parent,id){
  svg.appendChild(path);parent.prepend(svg);
 }
 marketIcon($('memDetailGS'),'memcheck');
-marketIcon($('ddnsInfoGS'),'ddns-go');
-marketIcon($('uptimeInfoGS'),'uptime');
-$('ddnsInfoGS').onclick=()=>$('ddnsMarketGS').click();
-$('uptimeInfoGS').onclick=()=>$('uptimeMarketGS').click();
+marketIcon($('ddnsMarketGS'),'ddns-go');
+marketIcon($('uptimeMarketGS'),'uptime');
 function renderOffers(){
  const list=$('offersGS'),query=$('findGS').value.trim().toLowerCase();
  list.replaceChildren();
@@ -2167,31 +2158,28 @@ function renderOffers(){
   const info=button(card,'',()=>{
    resetDialog();
    $('gsTitle').textContent=p.name;
-   $('gsMeta').textContent='浏览器面板 · v'+p.version;
+   $('gsMeta').textContent='浏览器面板 · v'+p.version+(old?' · 本地 v'+old.version:'');
    marketIcon($('gsIcon'),p.id);
    add($('gsBody'),'p',description);
    add($('gsBody'),'p','显示指标：'+p.metrics.map(m=>titles[m]).join('、'));
    add($('gsBody'),'small','只保存在当前浏览器，不占用路由器空间。');
-   if(!action.disabled)button($('gsActions'),action.textContent,()=>{
+   const installed=old&&newer(old.version,p.version)?'本地版本较新':'已安装';
+   const action=button($('gsActions'),!old?'安装':canUpdate?'更新':installed,()=>{
     modal.close();
-    if(action.isConnected)action.click();
-   }).className='primaryGS';
+    if(!info.isConnected){$('msgGS').textContent='市场信息已变化，请刷新后重新选择。';return}
+    if(old&&!canUpdate)return;
+    if(old&&!confirm('将浏览器面板「'+old.name+'」从 v'+old.version+' 更新到 v'+p.version+'？保留启用状态，仅备份当前版本，可在「我的插件」中回退。'))return;
+    if(!old&&state.plugins.length>=20){$('msgGS').textContent='最多安装 20 个浏览器面板，请先卸载不用的面板。';return}
+    return installPanel(p,old);
+   });
+   if(pendingPanels.has(p.id))action.textContent='下载中';
+   action.disabled=pendingPanels.has(p.id)||!!old&&!canUpdate;
+   if(!action.disabled)action.className='primaryGS';
    modal.showModal();
   });
   info.className='marketInfoGS';info.setAttribute('aria-haspopup','dialog');
   marketIcon(info,p.id);
   add(info,'span',p.name);
-  add(card,'small',old?'本地 v'+old.version:'v'+p.version);
-  const installed=old&&newer(old.version,p.version)?'本地版本较新':'已安装';
-  const action=button(card,!old?'安装':canUpdate?'更新':installed,()=>{
-   if(old&&!canUpdate)return;
-   if(old&&!confirm('将浏览器面板「'+old.name+'」从 v'+old.version+' 更新到 v'+p.version+'？保留启用状态，仅备份当前版本，可在「我的插件」中回退。'))return;
-   if(!old&&state.plugins.length>=20){$('msgGS').textContent='最多安装 20 个浏览器面板，请先卸载不用的面板。';return}
-   return installPanel(p,old);
-  });
-  if(pendingPanels.has(p.id))action.textContent='下载中';
-  action.disabled=pendingPanels.has(p.id)||!!old&&!canUpdate;
-  if(!action.disabled)action.className='primaryGS';
  }
  if(!list.children.length)add(list,'p',query?'没有匹配的面板':'暂无面板');
 }

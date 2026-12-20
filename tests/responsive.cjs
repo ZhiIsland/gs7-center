@@ -210,6 +210,17 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await page.waitForSelector('#offersGS article');
       await check('market',true);
       for(const grid of ['#devicesGS','#offersGS']){
+        const icons=page.locator(grid+' .marketInfoGS');
+        await icons.first().hover();
+        const bare=await page.locator(grid+' article').evaluateAll(items=>items.every(item=>{
+          const button=item.querySelector('button');
+          return item.children.length===1 && button && [item,button].every(el=>{
+            const style=getComputedStyle(el);
+            return style.borderWidth==='0px' && style.backgroundColor==='rgba(0, 0, 0, 0)' &&
+                   style.backgroundImage==='none' && style.boxShadow==='none';
+          });
+        }));
+        assert.ok(bare,size+' '+grid+' only icons and names, no card or inline controls');
         const tiles=await page.locator(grid+' article').evaluateAll(cards=>cards.map(card=>{
           const box=card.getBoundingClientRect();
           return [box.top,box.left,card.querySelector('svg path').getAttribute('d')];
