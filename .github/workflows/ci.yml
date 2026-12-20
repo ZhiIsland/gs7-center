@@ -35,6 +35,7 @@ jobs:
           python3 tests/package_repair.py
           python3 tests/package_upgrade.py
           python3 tests/runner.py
+          python3 tests/async_memory.py
           sh tests/memory_job.sh
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'

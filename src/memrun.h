@@ -13,6 +13,7 @@
 #ifdef __linux__
 #include <sys/syscall.h>
 #include <sys/prctl.h>
+#include <grp.h>
 #include <sys/resource.h>
 
 /* Child only. Preserve stricter inherited limits and never raise a ceiling. */
@@ -24,8 +25,14 @@ static int gs_mem_limit(int resource,rlim_t ceiling){
  return setrlimit(resource,&r);
 }
 
+static int gs_mem_identity(void){
+ if(prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL))return -1;
+ if(geteuid()==0&&(setgroups(0,NULL)||setgid(65534)||setuid(65534)))return -1;
+ return getuid()==0||geteuid()==0||getgid()==0||getegid()==0?-1:0;
+}
+
 static int gs_mem_restrict(void){
- return prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL)||
+ return gs_mem_identity()||
         gs_mem_limit(RLIMIT_CORE,0)||gs_mem_limit(RLIMIT_FSIZE,0)||
         gs_mem_limit(RLIMIT_NOFILE,32)||gs_mem_limit(RLIMIT_AS,32UL*1024*1024);
 }

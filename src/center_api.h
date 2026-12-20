@@ -60,16 +60,22 @@ static void gs_reply(FILE *stream,const char *op){
  const char *state,*version;
  int rollback;
  unsigned long memory[4]={0};
- int special=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||
+ struct gs_job_reply job={0};
+ int special=!strcmp(op,GS_START)||!strncmp(op,GS_POLL,sizeof(GS_POLL)-1)||
+             !strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||
              !strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1)||
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
- if(gs_update(special?"status":op,bits)||gs_package(op,&state,memory,&version,&rollback)){fputs("{\"ok\":false}",stream);return;}
+ if(gs_update(special?"status":op,bits)||gs_package_request(&job,op,&state,memory,&version,&rollback)){fputs("{\"ok\":false}",stream);return;}
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
  fprintf(stream,"},\"memcheck\":\"%s\"",state);
  fprintf(stream,",\"memcheckVersion\":\"%s\",\"memcheckRollback\":%d",version,rollback);
- if(!strcmp(op,"run:memcheck"))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
+#ifdef __linux__
+ fputs(",\"memcheckAsync\":1",stream);
+ if(job.state)fprintf(stream,",\"jobId\":\"%s\",\"jobState\":\"%s\"",job.id,job.state);
+#endif
+ if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  if(bits[3]=='1'){
   struct statvfs space;
   long long avail=-1,total=-1;

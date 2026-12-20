@@ -1,6 +1,7 @@
 #ifndef GS_PACKAGE_H
 #define GS_PACKAGE_H
 #include "memrun.h"
+#include "async_memory.h"
 #ifdef __APPLE__
 #include <CommonCrypto/CommonDigest.h>
 #define GS_DIGEST(data,n,out) CC_SHA256(data,(CC_LONG)(n),out)
@@ -139,13 +140,15 @@ done:
  return rc;
 }
 
-static int gs_package(const char *op,const char **state,unsigned long memory[4],
+static int gs_package_request(struct gs_job_reply *job,const char *op,const char **state,unsigned long memory[4],
                       const char **version,int *rollback){
+ int start=job&&!strcmp(op,GS_START);
+ int query=job&&!strncmp(op,GS_POLL,sizeof(GS_POLL)-1);
  int install=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1);
  int repair=!strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1);
  int upgrade=!strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1);
  int revert=!strcmp(op,GS_ROLLBACK);
- int run=!strcmp(op,"run:memcheck"),remove_pkg=!strcmp(op,"remove:memcheck");
+ int run=start||!strcmp(op,"run:memcheck"),remove_pkg=!strcmp(op,"remove:memcheck");
  int dir=-1,fd=-1,rc=-1,valid=0;
  struct stat st,current;
  char data[GS_BYTES11],tmp[]=GS_HOME "/pkg.XXXXXX";
@@ -155,7 +158,7 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4],
  if(payload&&gs_version(payload,strlen(payload))!=(upgrade?11:10))return -1;
  if(install&&mkdir(GS_HOME,0700)&&errno!=EEXIST)return -1;
  dir=open(GS_HOME,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
- if(dir<0)return errno==ENOENT&&!run&&!payload?0:-1;
+ if(dir<0)return errno==ENOENT&&!run&&!query&&!payload?0:-1;
  if(fstat(dir,&st)||st.st_uid!=geteuid()||(st.st_mode&0077)||flock(dir,LOCK_EX|LOCK_NB))goto done;
  if((payload||remove_pkg)&&gs_clear_stage())goto done;
  if(repair){
@@ -176,7 +179,7 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4],
   rc=fsync(dir);goto done;
  }
  if(lstat(GS_FILE,&st)){
-  if(errno!=ENOENT||run||upgrade||revert)goto done;
+  if(errno!=ENOENT||run||query||upgrade||revert)goto done;
   if(!install){rc=0;goto done;}
   fd=mkstemp(tmp);
   if(fd<0)goto done;
@@ -205,6 +208,14 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4],
  *state=valid?"installed":"invalid";
  *version=valid==10?"1.0":valid==11?"1.1":"";
  *rollback=valid==11&&sizeof(gs_original)-1==GS_BYTES&&gs_pinned(gs_original);
+#ifdef __linux__
+ if(query){
+  if(valid)rc=gs_job_poll(op+sizeof(GS_POLL)-1,&st,job,memory);
+  goto done;
+ }
+#else
+ if(start||query)goto done;
+#endif
  if(run){
   int stream[2];
   /* Keep the verified inode locked until the diagnostic completes. */
@@ -213,6 +224,10 @@ static int gs_package(const char *op,const char **state,unsigned long memory[4],
   if(pipe(stream))goto done;
   if(write(stream[1],data,st.st_size)!=st.st_size){close(stream[1]);close(stream[0]);goto done;}
   close(stream[1]);
+#ifdef __linux__
+  if(start)rc=gs_job_start(stream[0],fd,&st,job);
+  else
+#endif
   rc=gs_memrun(stream[0],memory);
   close(stream[0]);
  }else if(!install||valid==10)rc=0;
@@ -220,5 +235,9 @@ done:
  if(fd>=0)close(fd);
  if(dir>=0)close(dir);
  return rc;
+}
+static inline int gs_package(const char *op,const char **state,unsigned long memory[4],
+                             const char **version,int *rollback){
+ return gs_package_request(NULL,op,state,memory,version,rollback);
 }
 #endif

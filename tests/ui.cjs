@@ -4,7 +4,10 @@ const read=n=>fs.readFileSync(input+'/'+n,'utf8');
 const session='gs7-center-shell-'+process.pid;
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
- let ctx;
+ let ctx,container;
+ const docker=(...args)=>require('node:child_process').execFileSync('docker',args,{encoding:'utf8',timeout:15000}).trim();
+ const nativeOps=[];
+
  try{
   ctx=await browser.newContext({viewport:{width:1120,height:870},serviceWorkers:'block'});
   const page=await ctx.newPage(),errors=[];
@@ -35,8 +38,16 @@ const session='gs7-center-shell-'+process.pid;
   const installGate=new Promise(resolve=>{releaseInstall=resolve});
   const payload=fs.readFileSync('docs/plugins/memcheck.sh','utf8');
   let memcheck='absent',runs=0,installs=0,repairs=0;
+  let memcheckAsync;
+  const jobRequests=[],jobReplies=[];
   await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
   const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
+  if(process.env.GS7_ARM_UI==='1'){
+   container=docker('run','--rm','-d','--init','--pull=never','--platform','linux/arm64','--network','none',
+    '--cap-drop=ALL','--user','65534:65534','--security-opt=no-new-privileges','--read-only',
+    '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=4m','-w','/tmp','-v',process.cwd()+'/out/test-api-arm64:/api:ro',
+    'alpine:3.22','sleep','90');
+  }
   await ctx.route('**/*',async route=>{
    const url=new URL(route.request().url()),name=url.pathname.slice(1);
    if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh'){
@@ -60,9 +71,19 @@ const session='gs7-center-shell-'+process.pid;
    if(name==='gs7_center.cgi'){
     const req=route.request();
     if(req.method()!=='POST'||req.headers()['x-gs7-center']!=='1')return route.abort();
+    if(container){
+     const body=req.postData();
+     const response=JSON.parse(docker('exec',container,'/api',body));
+     nativeOps.push({op:body.split(':')[0],response});
+     return route.fulfill({json:response});
+    }
     const [op,id]=req.postData().split(':');
     if(op==='off'||op==='on')enabled[id]=Number(op==='on');
-    let memory;
+    let memory,job;
+    if(op==='start'||op==='poll'){
+     jobRequests.push(req.postData());
+     job=await (jobReplies.shift()||{ok:false});
+    }
     if(op==='install'){
      installs++;
      await installGate;
@@ -90,7 +111,7 @@ const session='gs7-center-shell-'+process.pid;
     if(loseReply&&['upgrade','rollback'].includes(op)){
      loseReply=false;return route.abort('connectionreset');
     }
-    return route.fulfill({json:{ok:true,enabled,memcheck,memory,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1}});
+    return route.fulfill({json:{ok:true,enabled,memcheck,memory,memcheckAsync,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1,...job}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
    if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync(input+'/'+name)});
@@ -107,6 +128,34 @@ const session='gs7-center-shell-'+process.pid;
   await page.locator('#GS7_Center_menu').click();
   const loc=s=>page.locator(s),click=s=>loc(s).click(),open=id=>click('.tileGS[data-id='+id+']');
   await page.waitForSelector('#disksGS b');
+  if(container){
+   await click('#toolsGS');
+   const upload=(body,name)=>loc('#packageGS').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(body)});
+   await upload(sdk,'memcheck.gs7.json');
+   for(const version of ['1.0','1.1']){
+    if(version==='1.1'){
+     page.once('dialog',d=>d.accept());
+     await upload(update,'memcheck-1.1.gs7.json');
+    }
+    await page.waitForSelector('#pluginVersionGS:text("v'+version+'")');
+    await click('#runGS');
+    await page.waitForSelector('#gsBody .memoryGS');
+    const {response}=nativeOps.at(-1);
+    assert.equal(response.jobState,'done');
+    assert.equal(response.memcheckVersion,version);
+    assert.equal(response.jobId,nativeOps.filter(x=>x.op==='start').at(-1).response.jobId);
+    assert.deepEqual(await loc('#gsBody .memoryGS b').allTextContents(),response.memory.map(n=>(n/1024).toFixed(1)+' MiB'));
+    await click('#gsClose');
+   }
+   page.once('dialog',d=>d.accept());
+   await click('#removeGS');
+   await page.waitForSelector('#pluginStateGS:text("未安装")');
+   assert.equal(nativeOps.filter(x=>x.op==='start').length,2);
+   assert.ok(!nativeOps.some(x=>x.op==='run'||!x.response.ok));
+   assert.deepEqual(errors,[]);
+   console.log(session,'PASS Chrome to ARM64 API via isolated transport',nativeOps.map(x=>x.op).join(' '));
+   return;
+  }
   assert.equal(await loc('.tileGS[data-id]').count(),5);
   await page.waitForFunction(()=>[...document.querySelectorAll('.tileGS img')].filter(x=>x.naturalWidth).length===6);
   const shot=async name=>{await page.mouse.move(1,1);await page.screenshot({path:report+'/'+name+'.png',fullPage:true})};
@@ -290,6 +339,52 @@ const session='gs7-center-shell-'+process.pid;
   await page.waitForSelector('#pluginStateGS:text("已安装")');
   assert.match(await loc(toolStatus).innerText(),/已修复，尚未运行/);
   assert.equal(repairs,4);assert.equal(runs,3);
+  // Older firmware above uses run. Only opt into jobs after a fresh status.
+  memcheckAsync=1;
+  await click('#verifyGS');await page.waitForSelector('#runGS:enabled');
+  const jobId='0123456789abcdef'.repeat(2),other='e'.repeat(32);
+  const running={jobId,jobState:'running'};
+  const done={jobId,jobState:'done',memory:[2097152,1048576,0,0]};
+  const start='start:memcheck',poll='poll:memcheck:'+jobId;
+  const again='#gsActions button:text("刷新诊断")',remove='#gsActions button:text("卸载插件")';
+  const expectJobs=(...ops)=>assert.deepEqual(jobRequests.splice(0),ops);
+  jobReplies.push(running,running,done);
+  await click('#runGS');await page.waitForSelector('#gsBody:has-text("正在运行")');
+  assert.ok(await loc(again).isDisabled());assert.ok(await loc(remove).isDisabled());
+  await page.waitForSelector('#gsBody:has-text("1024.0 MiB")');
+  expectJobs(start,poll,poll);
+  for(const reply of [{jobState:'failed',jobId},{ok:false},{...done,jobId:other},{...done,memory:[1]}]){
+   jobReplies.push(running,reply);
+   await click(again);await page.waitForSelector('#gsBody:has-text("诊断失败")');
+   assert.ok(await loc(again).isEnabled());expectJobs(start,poll);
+  }
+  for(const reply of [{...running,jobId:'INVALID'},{ok:false}]){
+   jobReplies.push(reply);
+   await click(again);await page.waitForSelector('#gsBody:has-text("诊断失败")');
+   expectJobs(start);
+  }
+  // Keep a poll outstanding. Neither another poll nor another start is allowed.
+  let unblock;
+  const holdPoll=async()=>{
+   jobReplies.push(running,new Promise(resolve=>{unblock=resolve}));
+   const sent=page.waitForRequest(r=>r.postData()===poll);
+   await click(again);await sent;
+  };
+  await holdPoll();
+  await page.clock.fastForward(11000);
+  await page.waitForSelector('#gsBody:has-text("诊断超时")');
+  unblock(done);expectJobs(start,poll);
+  await holdPoll();
+  await page.keyboard.press('Escape');await page.waitForSelector('#gsModal',{state:'hidden'});
+  await page.clock.fastForward(1500);expectJobs(start,poll);
+  jobReplies.push({...done,jobId:other,memory:[2097152,524288,0,0]});
+  await click('#runGS');await page.waitForSelector('#gsBody:has-text("512.0 MiB")');
+  unblock(done);
+  await page.clock.fastForward(1500);
+  assert.match(await loc('#gsBody').innerText(),/512\.0 MiB/);
+  expectJobs(start);assert.equal(runs,3);
+  await click('#gsClose');
+  memcheckAsync=undefined;
   await confirmAction('#removeGS',true);
   await page.waitForSelector('#pluginStateGS:text("未安装")');
   await click('#marketGS');
@@ -377,6 +472,9 @@ const session='gs7-center-shell-'+process.pid;
   await page.setViewportSize({width:1120,height:870});
   assert.ok(await loc('#mainMenu').isVisible());
   assert.equal(await loc('#gsMobile').isVisible(),false);
-  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, local/online repair and integrity, SDK bundles, live transfer stages and retries, mobile stock shell and desktop resize');
- }finally{try{await ctx?.close()}finally{await browser.close()}}
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, async polling, timeout, cancellation and retry, local/online repair and integrity, SDK bundles, live transfer stages and retries, mobile stock shell and desktop resize');
+ }finally{
+  try{try{await ctx?.close()}finally{await browser.close()}}
+  finally{if(container)docker('stop','--time','1',container)}
+ }
 })().catch(e=>{console.error(e);process.exitCode=1});

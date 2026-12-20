@@ -88,6 +88,33 @@ async function packageText(file,signal,progress,upgrade){
  if(!bytes.length||bytes.some(x=>x>127||x===0))throw Error();
  return String.fromCharCode(...bytes);
 }
+async function postDevice(body,signal){
+ const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal,body});
+ const info=await result.json();
+ if(signal.aborted||!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
+ return info;
+}
+let diagnosis;
+async function runDiagnostic(signal){
+ if(device.memcheckAsync!==1)return postDevice('run:memcheck',signal);
+ let info=await postDevice('start:memcheck',signal);
+ const id=info.jobId;
+ if(typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id))throw Error();
+ // One request at a time. Never resubmit a lost start or fall back to run.
+ while(info.jobState==='running'){
+  if(info.memcheck!=='installed'||!modal.open||signal.aborted)throw Error();
+  await new Promise(resolve=>{
+   const timer=setTimeout(finish,300);
+   function finish(){clearTimeout(timer);signal.removeEventListener('abort',finish);resolve()}
+   signal.addEventListener('abort',finish,{once:true});
+  });
+  if(!modal.open||signal.aborted)throw Error();
+  info=await postDevice('poll:memcheck:'+id,signal);
+  if(info.jobId!==id)throw Error();
+ }
+ if(info.jobState!=='done')throw Error();
+ return {...info,memcheckAsync:1};
+}
 async function refreshDevice(operation='status',file){
  if(updating)return;
  const [op,id]=operation.split(':'),plugin=id==='memcheck';
@@ -100,6 +127,7 @@ async function refreshDevice(operation='status',file){
  }
  render();
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
+ if(op==='run')diagnosis=abort;
  try{
   let body=operation;
   if(op==='rollback'){
@@ -111,9 +139,8 @@ async function refreshDevice(operation='status',file){
    body+='\n'+script;
    submitted=true;
   }
-  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body});
-  const info=await result.json();
-  if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
+  const info=op==='run'?await runDiagnostic(abort.signal):await postDevice(body,abort.signal);
+  if(op==='run'&&(!modal.open||diagnosis!==abort))return;
   if(plugin&&info.memcheck!==(op==='remove'?'absent':'installed'))throw Error();
   if(op==='upgrade'&&info.memcheckVersion!=='1.1'||op==='rollback'&&info.memcheckVersion!=='1.0')throw Error();
   if(op==='run'&&(!Array.isArray(info.memory)||info.memory.length!==4||!info.memory.every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error();
@@ -131,8 +158,10 @@ async function refreshDevice(operation='status',file){
   }
   return info;
  }catch(e){
+  if(op==='run'&&(!modal.open||diagnosis!==abort))return;
   if(!plugin)device=null;
   let msg=plugin?'内存诊断操作失败，请刷新设备状态。':'未能确认路由器状态，请检查登录会话后刷新。';
+  if(op==='run')msg=abort.signal.aborted?'诊断超时，请稍后重试。':'诊断失败或任务已过期，请重试。';
   if(action){
    if(submitted&&device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
    retryPackage=submitted?null:file?'local':op;
@@ -146,6 +175,7 @@ async function refreshDevice(operation='status',file){
   }
   record(msg);$('msgGS').textContent=msg;
  }finally{
+  if(diagnosis===abort)diagnosis=null;
   clearTimeout(timer);updating=false;render();
  }
 }
@@ -170,12 +200,12 @@ function showMemory(){
  remove.className='dangerGS';
  const run=button(buttons,'刷新诊断',async()=>{
   remove.disabled=run.disabled=true;
-  panel.replaceChildren();add(panel,'p','读取中…');
+  panel.replaceChildren();add(panel,'p','正在运行内存诊断…').setAttribute('role','status');
   const result=await refreshDevice('run:memcheck');
   if(stamp!==generation||!modal.open)return;
   remove.disabled=run.disabled=false;
   panel.replaceChildren();
-  if(!result){add(panel,'p','诊断失败，请刷新设备状态。');return}
+  if(!result){add(panel,'p',$('msgGS').textContent).setAttribute('role','alert');return}
   ['物理内存','可用内存','交换空间','空闲交换空间'].forEach((label,i)=>{
    const item=add(panel,'div','','memoryGS');add(item,'small',label);
    add(item,'b',(result.memory[i]/1024).toFixed(1)+' MiB');
@@ -263,6 +293,7 @@ function status(p){
 }
 const label=on=>on===null?'待确认':on?'已启用':'已停用';
 function resetDialog(){
+ diagnosis?.abort();diagnosis=null;
  generation++;clearInterval(interval);samples.length=0;
  $('gsBody').replaceChildren();$('gsActions').replaceChildren();$('gsIcon').replaceChildren();last=null;
 }

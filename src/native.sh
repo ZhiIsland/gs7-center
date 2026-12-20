@@ -4,7 +4,7 @@ cd router/httpd
 cp -a "$PWD" /tmp/httpd
 cd /tmp/httpd
 ln -s "$SRCBASE/router/common.mak" ../common.mak
-cp /src/center_api.h /src/memrun.h /src/package.h .
+cp /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h .
 python3 /src/httpd.py
 make -j2 web.o httpd.o
 make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link

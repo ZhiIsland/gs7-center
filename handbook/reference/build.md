@@ -6,6 +6,7 @@
 |---|---|---|
 | python3 tests/handbook.py、catalog.py、storage.py、api.py（均在 tests 下） | 中心仓 GitHub Actions 和本机 | 文档链接、目录一致性、外置路径检查、临时目录 C 接口测试 |
 | python3 tests/package_lock.py、python3 tests/runner.py | 中心仓 GitHub Actions 和本机 | 多进程互斥、异常退出重试、超时和直接子进程回收 |
+| python3 tests/async_memory.py | 原生 Linux x86 和 ARM64 CI | 用独立进程提交、轮询和回收，检查短时失效、互斥、失败及文件安全 |
 | sh tests/memory_job.sh | 非 root Linux，需要 cc、OpenSSL 开发库和 timeout | 临时目录运行固定诊断，验证轮询、互斥、超时回收和重试。root 仅验证拒绝启动 |
 | node tests/responsive.cjs | 中心仓 x86 CI 和本机 Chrome | 无需固件，模拟不同容器宽度和采样中断 |
 | python3 -B tools/test_check_recovery.py | 固件仓 GitHub Actions 和本机 | 使用合成文件验证恢复工具的判定逻辑 |
@@ -49,6 +50,8 @@ python3 -B tests/ddns_mock.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
 
 ## 修改页面时如何跳过整机编译
+
+先执行 `bash tests/arm.sh` 生成 SDK 测试程序，再执行 `GS7_ARM_UI=1 bash tests/run.sh --source`。浏览器将中心请求转交断网 ARM64 容器内的测试程序，核对安装、异步运行、升级、再次运行及卸载。测试使用临时目录与模拟 HTTP 传输，不验证原厂登录或实际网络。
 
 只改插件页面和弹窗时，先用 `node tests/responsive.cjs` 直接测试源码。如果需要同时检查原厂菜单、导航和状态栏，已有本地基线卷的开发者可运行 `bash tests/run.sh --source`。脚本只读挂载基线卷，在临时目录重新注入当前页面，截图和日志保存在 `out/source-ui/`，不替换已有镜像和打包页面。两种测试都需要 Playwright 与 Chrome，设备响应由测试模拟。
 

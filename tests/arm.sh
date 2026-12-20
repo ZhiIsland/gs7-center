@@ -2,13 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Native Linux exercise uses Alpine libraries. The default uses the target SDK.
-opts=(--rm --platform linux/arm64 --read-only --tmpfs /tmp:rw,noexec --network none --cap-drop=ALL
+opts=(--rm --init --user 65534:65534 --platform linux/arm64 --read-only --tmpfs /tmp:rw,noexec --network none --cap-drop=ALL
       -v "$PWD/docs/plugins:/packages:ro" -w /tmp)
 if [[ $# == 1 && $1 == --native ]]; then
   if ! docker image inspect gs7-dev:arm64 >/dev/null 2>&1; then
     docker build --platform linux/arm64 -t gs7-dev:arm64 - < tests/arm.Dockerfile
   fi
-  opts+=(--tmpfs /out:rw,exec,nosuid,nodev,size=16m -v "$PWD/src:/src:ro" -v "$PWD/tests:/tests:ro" gs7-dev:arm64)
+  opts+=(--tmpfs /out:rw,exec,nosuid,nodev,size=16m,mode=0700,uid=65534,gid=65534 -v "$PWD/src:/src:ro" -v "$PWD/tests:/tests:ro" gs7-dev:arm64)
 elif [[ $# == 0 ]]; then
   mkdir -p out
   docker volume inspect gs7-58624-validation >/dev/null
@@ -33,6 +33,22 @@ body="$(printf "install:memcheck\\n"; cat /packages/memcheck.sh; printf .)"
 /out/test-api-arm64 "${body%.}" |grep -q "\"memcheck\":\"installed\""
 cmp /packages/memcheck.sh config/memcheck.sh
 /out/test-api-arm64 status |grep -q "\"memcheck\":\"installed\""
+async_check(){
+ start=$(/out/test-api-arm64 start:memcheck)
+ token=$(echo "$start" | sed -n "s/.*\"jobId\":\"\\([0-9a-f]*\\)\".*/\\1/p")
+ test "${#token}" -eq 32
+ for i in $(seq 1 40); do
+  reply=$(/out/test-api-arm64 "poll:memcheck:$token")
+  if echo "$reply" | grep -q "\"jobState\":\"done\""; then
+   echo "$reply" | grep -q "\"memory\":"
+   return
+  fi
+  echo "$reply" | grep -q "\"jobState\":\"running\""
+  sleep 0.1
+ done
+ return 1
+}
+async_check
 result="$(/out/test-api-arm64 run:memcheck)"
 echo "$result"
 echo "$result" |grep -Eq "\"memory\":\\[[1-9][0-9]*,[0-9]+,[0-9]+,[0-9]+\\]"
@@ -48,9 +64,10 @@ upgrade="$(printf "upgrade:memcheck\n"; cat /packages/memcheck-1.1.sh; printf .)
 /out/test-api-arm64 "${upgrade%.}" |grep -q "\"memcheckVersion\":\"1.1\""
 cmp /packages/memcheck-1.1.sh config/memcheck.sh
 /out/test-api-arm64 run:memcheck |grep -q "\"memory\":"
+async_check
 /out/test-api-arm64 rollback:memcheck |grep -q "\"memcheckVersion\":\"1.0\""
 cmp /packages/memcheck.sh config/memcheck.sh
 /out/test-api-arm64 remove:memcheck |grep -q "\"memcheck\":\"absent\""
 test ! -e config/memcheck.sh
-echo "ARM64 PASS install, persistence, real memory snapshot, corruption rejection, repair, upgrade, rerun, rollback, remove"
+echo "ARM64 PASS install, persistence, synchronous and async snapshots, corruption rejection, repair, upgrade, rerun, rollback, remove"
 '

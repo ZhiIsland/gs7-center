@@ -56,7 +56,7 @@ int main(void) {
     check("echo 300 150 50 20\n", 1, 0);
 #ifdef __linux__
     /* Verify the exec'd shell, not just the pre-exec helper. */
-    check("test \"$(ulimit -n)\" -le 32 && test \"$(ulimit -c)\" = 0 && "
+    check("test \"$(id -u)\" -ne 0 && test \"$(id -g)\" -ne 0 && test \"$(ulimit -n)\" -le 32 && test \"$(ulimit -c)\" = 0 && "
           "test \"$(ulimit -f)\" = 0 && test \"$(ulimit -v)\" -le 32768 && "
           "grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status && echo 300 150 50 20\n", 1, 0);
     struct rlimit parent;

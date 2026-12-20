@@ -23,6 +23,8 @@ def main():
     args = parser.parse_args()
     tasks = {name: [sys.executable, '-B', f'tests/{name}.py']
              for name in ('sdk', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
+    if sys.platform.startswith('linux'):
+        tasks['async_memory'] = [sys.executable, '-B', 'tests/async_memory.py']
     tasks['bundle'] = ['node', 'tests/bundle.cjs']
     tasks['space'] = ['node', 'tests/space.cjs']
     tasks['responsive'] = ['node', 'tests/responsive.cjs']
