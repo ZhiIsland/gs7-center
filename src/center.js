@@ -908,7 +908,7 @@ function openDdnsUsb(action){
 function ddnsControls(box,onWritable){
  const section=add(box,'section');section.id='ddnsControlGS';
  const status=add(section,'output');status.id='ddnsStatusGS';status.setAttribute('role','status');
- const activity=add(section,'p','正在检查服务状态…');
+ const activity=add(section,'p','正在检查服务状态…');activity.id='ddnsActivityGS';
  const activities=['等待首次更新','正在等待联网','无法获取公网地址，请检查网络','更新失败，请检查域名和令牌权限','公网地址没有变化','DDNS-Go 报告更新成功'];
  const staged=device?.ddnsGo?.state==='present';
  const external=canInstallDdnsUsb()&&device.ddnsGo.state==='absent';
@@ -922,9 +922,10 @@ function ddnsControls(box,onWritable){
  const usbStart=external&&device.enabled.storage&&button(actions,'从 U 盘启动…',()=>openDdnsUsb('ddns-start'));
  if(usbStart)usbStart.id='ddnsUsbStartGS';
  const stop=button(actions,'停止',()=>operate('stop'));
- const form=add(section,'div');form.hidden=!staged&&!external;
- add(form,'h3','设置域名');
- add(form,'p','保存后手动启动，域名就会随公网地址变化而更新。已有配置不会显示，修改时请重新填写令牌。');
+ const message=add(section,'output','','note');message.id='ddnsMessageGS';message.setAttribute('role','status');
+ const form=add(section,'div','','ddnsEditGS');form.hidden=!staged&&!external;
+ const formTitle=add(form,'h3','设置域名');
+ add(form,'p','保存后需手动启动。为保护隐私，已保存的域名和令牌不会显示。');
  const fields=add(form,'div','','ddnsFields');
  function field(label,id,type='text'){
   const wrap=add(fields,'label',label);
@@ -946,19 +947,22 @@ function ddnsControls(box,onWritable){
   secret.placeholder=pod?'32 位 DNSPod Token':'40 位 Cloudflare API Token';
  };
  provider.onchange();
- const settings=add(section,'div','','row');
+ const settings=add(section,'div','','row ddnsEditGS');
  const save=button(settings,'保存配置',configure);save.className='primaryGS';save.hidden=form.hidden;
  const clear=button(settings,'清除配置',()=>operate('clear'));clear.className='dangerGS';
- const message=add(section,'output','','note');message.id='ddnsMessageGS';message.setAttribute('role','status');
- let busy=false,current,closed=false;
+ let busy=false,current,config,closed=false,background,next;
  const abort=new AbortController();
- closeDdns=()=>{closed=true;wipe();domain.value='';abort.abort()};
+ function stopRefresh(){
+  clearTimeout(next);background?.abort();background=null;
+ }
+ closeDdns=()=>{closed=true;stopRefresh();wipe();domain.value='';abort.abort()};
  const controls=()=>{
   const writable=!busy&&['stopped','cleared','configured'].includes(current);
   for(const el of [provider,domain,id,secret,save])el.disabled=!writable||(!staged&&!external);
-  clear.disabled=!writable||current==='cleared';
-  start.disabled=!writable||current==='cleared'||device?.ddnsGo?.state!=='present';
-  if(usbStart)usbStart.disabled=!writable||current==='cleared';
+  const canStart=writable&&config!=='missing'&&config!=='invalid';
+  clear.disabled=!writable||config==='missing';
+  start.disabled=!canStart||device?.ddnsGo?.state!=='present';
+  if(usbStart)usbStart.disabled=!canStart;
   stop.disabled=busy||current!=='running';
   refresh.disabled=busy;
   onWritable?.(writable);
@@ -982,47 +986,89 @@ function ddnsControls(box,onWritable){
   operate('configure','\n'+JSON.stringify({dnsconf:[{ipv4,ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n');
  }
  const names={running:'服务运行中',stopped:'服务已停止',configured:'已保存配置，尚未启动',cleared:'已清除配置',queued:'请求已排队，正在检查状态…'};
+ async function request(payload,controller=new AbortController()){
+  const cancel=()=>controller.abort(),timer=setTimeout(cancel,8000);
+  abort.signal.addEventListener('abort',cancel);
+  try{
+   const info=await postCenter('ddns:'+payload,controller.signal);
+   if(info.dnsVerified!==false||typeof info.state!=='string'||!Object.hasOwn(names,info.state))throw Error();
+   if(info.state==='stopped'&&info.settings!==undefined&&!['ready','missing','invalid'].includes(info.settings))throw Error();
+   return info;
+  }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
+ }
+ function display(info,op){
+  current=info.state;
+  box.classList.toggle('ddnsRunningGS',current==='running');
+  config=current==='configured'?'ready':current==='cleared'?'missing':current==='stopped'?info.settings:undefined;
+  status.textContent=current==='queued'?'请求尚未完成，请稍后检查状态。':names[current];
+  formTitle.textContent=config==='ready'?'修改域名设置':'设置域名';
+  activity.classList.toggle('note',config==='invalid');
+  if(current==='running'){
+   const detail=Number.isInteger(info.activity)?activities[info.activity]:null;
+   const when=Number.isSafeInteger(info.lastSuccess)&&info.lastSuccess>0?'上次提交成功 '+new Date(info.lastSuccess*1000).toLocaleString('zh-CN')+'。':'';
+   activity.textContent=(detail?detail+'。':'')+when+'请到服务商确认域名是否生效。此处每 10 秒刷新一次。如需修改设置，请先停止服务。';
+  }else if(current==='cleared')activity.textContent='服务商处的解析记录仍然保留。';
+  else if(current==='queued')activity.textContent='';
+  else if(config==='missing')activity.textContent=form.hidden?'请先安装程序，再填写域名和令牌。':'请先填写域名和令牌，保存配置后再启动。';
+  else if(config==='invalid')activity.textContent='已保存的设置无法使用。请重新填写并保存，或清除配置。';
+  else if(config==='ready'){
+   const launch=staged?'点击「启动」开始更新域名。':usbStart?'装好 U 盘程序后，点击「从 U 盘启动」。':'请先安装程序。';
+   activity.textContent='设置已保存，无需重新填写。'+launch;
+  }else activity.textContent=op==='stop'?'已停止更新，设置和已有解析记录都会保留。':staged?'首次使用请先保存配置。已有配置可直接启动。':external&&usbStart?'已装到 U 盘？保存配置后可从 U 盘启动。':'';
+ }
+ function schedule(){
+  clearTimeout(next);
+  if(!closed&&!busy&&current==='running')next=setTimeout(refreshActivity,10000);
+ }
+ async function refreshActivity(){
+  if(closed||!modal.open||busy||!canManageDdns()||current!=='running')return;
+  if(document.hidden)return schedule();
+  const controller=new AbortController();
+  background=controller;
+  try{
+   const info=await request('status',controller);
+   if(background!==controller||closed||!modal.open||document.hidden)return;
+   if(!['running','stopped'].includes(info.state))throw Error();
+   if(info.state==='stopped')message.textContent='';
+   display(info,'status');controls();
+  }catch(e){
+   if(background===controller&&!closed&&modal.open&&!document.hidden)
+    status.textContent='未能刷新，以下为上次状态。请点「检查状态」。';
+  }finally{
+   if(background===controller){background=null;schedule()}
+  }
+ }
  async function operate(op,body=''){
   if(busy||closed||!canManageDdns())return;
-  if(op==='clear'&&!confirm('清除设备上的 DDNS-Go 配置和令牌？已有 DNS 记录会保留。'))return;
-  if(op==='start'&&!confirm('启动后会查询路由器的公网 IPv4 地址，并更新已保存域名的解析记录。确定启动？'))return;
-  busy=true;controls();message.textContent='';status.textContent='正在处理…';
-  const request=async payload=>{
-   const pending=new AbortController(),cancel=()=>pending.abort(),timer=setTimeout(cancel,8000);
-   abort.signal.addEventListener('abort',cancel);
-   try{
-    const info=await postCenter('ddns:'+payload,pending.signal);
-    if(info.dnsVerified!==false||typeof info.state!=='string'||!Object.prototype.hasOwnProperty.call(names,info.state))throw Error();
-    const detail=info.state==='running'&&Number.isInteger(info.activity)?activities[info.activity]:null;
-    const when=Number.isSafeInteger(info.lastSuccess)&&info.lastSuccess>0?'上次提交成功 '+new Date(info.lastSuccess*1000).toLocaleString('zh-CN')+'。':'';
-    if(info.state==='running')activity.textContent=(detail?detail+'。':'')+when+'请到服务商确认域名是否生效。停止后保留设置和解析记录。';
-    else if(info.state==='configured')activity.textContent=staged?'点击「启动」开始更新域名。':usbStart?'装好 U 盘程序后，点击「从 U 盘启动」。':'请先安装程序。';
-    else if(info.state==='cleared')activity.textContent='服务商处的解析记录仍然保留。';
-    else activity.textContent=op==='stop'?'已停止更新，设置和已有解析记录都会保留。':staged?'首次使用请先保存配置。已有配置可直接启动。':external&&usbStart?'已装到 U 盘？保存配置后可从 U 盘启动。':'';
-    return info.state;
-   }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
-  };
+  if(op==='clear'&&(clear.disabled||!confirm('清除设备上的 DDNS-Go 配置和令牌？已有 DNS 记录会保留。')))return;
+  if(op==='start'&&(start.disabled||!confirm('启动后会查询路由器的公网 IPv4 地址，并更新已保存域名的解析记录。确定启动？')))return;
+  stopRefresh();busy=true;controls();message.textContent='';status.textContent='正在处理…';
   try{
-   current=await request(op+body);body='';
-   if(current==='queued'){
+   let info=await request(op+body);body='';
+   if(info.state==='queued'){
     status.textContent=names.queued;
     for(let attempt=0;attempt<4;attempt++){
      await new Promise(resolve=>setTimeout(resolve,750));
      if(closed||!modal.open||!canManageDdns())return;
-     try{current=await request('status')}
+     try{info=await request('status')}
      catch(error){if(closed||attempt===3)throw error;continue}
-     if(current!=='queued'&&(op!=='start'||current==='running')&&(op!=='stop'||current==='stopped'))break;
+     if(info.state!=='queued'&&(op!=='start'||info.state==='running')&&(op!=='stop'||info.state==='stopped'))break;
     }
    }
-   status.textContent=current==='queued'?'请求尚未完成，请稍后检查状态。':names[current];
+   if(closed)return;
+   display(info,op);
+   if(current==='queued'&&(op==='start'||op==='stop'))message.textContent=op==='start'?'启动请求仍在等待，请稍后检查状态，不要重复提交。':'停止请求仍在等待，请勿拔盘，稍后检查状态。';
+   if(op==='start'&&current==='stopped')message.textContent='服务还未启动。请检查程序和域名设置，稍后点「检查状态」确认。';
+   if(op==='stop'&&current==='running')message.textContent='服务仍在运行。请勿拔盘，稍后点「检查状态」确认是否已停止。';
    if(op==='clear'&&current==='cleared'){wipe();domain.value=''}
   }catch(e){
    current=null;status.textContent='状态待确认';activity.textContent='';
-   message.textContent='未能确认操作结果，请检查设备和登录状态，再检查服务状态。';
-  }finally{busy=false;controls()}
+   const problem=op==='start'?'无法确认是否启动。':op==='stop'?'无法确认是否停止，请勿拔盘。':'未能确认操作结果。';
+   message.textContent=problem+'请检查设备和登录状态，再点「检查状态」。';
+  }finally{busy=false;controls();schedule()}
  }
  operate('status');
- return locked=>{busy=locked;controls()};
+ return locked=>{if(locked)stopRefresh();busy=locked;controls();schedule()};
 }
 const ddnsFiles=[
   {name:'官方压缩包',size:4319464,digest:'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173'},

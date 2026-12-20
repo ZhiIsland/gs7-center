@@ -170,9 +170,50 @@ static int service_error(const char *error){
     printf("{\"ok\":false,\"error\":\"%s\"}\n",error);
     return 1;
 }
+/* A stopped service may have settings even without an internal client.
+ * Never wait for an installer or open a FIFO/device as configuration. */
+static const char *settings_state(void){
+    int dir=open_plugin(0);
+    if(dir<0)return errno==ENOENT?"missing":"invalid";
+    const char *state="invalid";
+    int pin=-1,fd=-1;
+    struct stat before,after,parent;
+    char path[64],data[MAX_CONFIG];
+    if(flock(dir,LOCK_SH|LOCK_NB)){
+        if(errno==EWOULDBLOCK)state=NULL;
+        goto done;
+    }
+    pin=openat(dir,CONFIG_FILE,O_PATH|O_NOFOLLOW|O_CLOEXEC);
+    if(pin<0){
+        if(errno==ENOENT)state="missing";
+        goto done;
+    }
+    if(fstat(pin,&before)||!S_ISREG(before.st_mode)||before.st_uid||before.st_nlink!=1||
+       (before.st_mode&07777)!=0600||before.st_size<=0||before.st_size>=MAX_CONFIG||
+       fstat(dir,&parent)||parent.st_dev!=before.st_dev)goto done;
+    snprintf(path,sizeof(path),"/proc/self/fd/%d",pin);
+    fd=open(path,O_RDONLY|O_NONBLOCK|O_NOATIME|O_CLOEXEC);
+    if(fd>=0&&load_config(fd,data)==before.st_size&&
+       !fstatat(dir,CONFIG_FILE,&after,AT_SYMLINK_NOFOLLOW)&&
+       before.st_dev==after.st_dev&&before.st_ino==after.st_ino&&
+       before.st_ctim.tv_sec==after.st_ctim.tv_sec&&before.st_ctim.tv_nsec==after.st_ctim.tv_nsec)
+        state="ready";
+done:
+    if(fd>=0)close(fd);
+    if(pin>=0)close(pin);
+    close(dir);
+    return state;
+}
 static int request_service(int stop){
     int fd=service_socket(0);
-    if(fd<0)return errno==ECONNREFUSED?service_reply("stopped"):service_error("control");
+    if(fd<0){
+        if(errno!=ECONNREFUSED)return service_error("control");
+        if(stop)return service_reply("stopped");
+        const char *settings=settings_state();
+        if(!settings)return service_error("busy");
+        printf("{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"%s\"}\n",settings);
+        return 0;
+    }
     struct gs_event event={0};
     ssize_t n=-1;
     if(root_peer(fd)&&send(fd,stop?"Q":"?",1,MSG_NOSIGNAL)==1&&readable(fd,stop?3500:700))

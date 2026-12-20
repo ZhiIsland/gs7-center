@@ -89,13 +89,23 @@ static int gs_ddns_command(FILE *out,const char *request){
    fprintf(out,"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}",code,last);
    return 0;
   }
+  /* Only a stopped status query can disclose the settings category.
+   * Match the whole fixed response, never a prefix or an arbitrary field. */
+  if(!strcmp(action,"status")){
+   const char *settings[]={"missing","ready","invalid"};
+   for(i=0;i<3;i++){
+    char expected[112];
+    snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"%s\"}\n",settings[i]);
+    if(!strcmp(reply,expected)){fputs(expected,out);return 0;}
+   }
+  }
   const char *states[]={"running","stopped","configured","cleared"};
+  const char *commands[]={"status","status","configure","clear"};
   for(i=0;i<4;i++){
    char expected[96];
+   if(strcmp(action,commands[i]))continue;
    snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"%s\",\"dnsVerified\":false}\n",states[i]);
-   if((size_t)n==strlen(expected)&&!memcmp(reply,expected,n)){
-    fputs(expected,out);return 0;
-   }
+   if(!strcmp(reply,expected)){fputs(expected,out);return 0;}
   }
  }
  return -1;

@@ -612,6 +612,30 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
     ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n';
   ddnsReplies.push(ddnsState('stopped'));
   await click('#ddnsOpenGS');await ddnsWait('服务已停止');expectDdns('status');
+  const settingsReply=settings=>({...ddnsState('stopped'),settings});
+  const startService=control+':text-is("启动")',clearSettings=control+':text-is("清除配置")';
+  const refreshService=control+':text-is("检查状态")',stopService=control+':text-is("停止")';
+  assert.ok(await loc(startService).isEnabled(),'older firmware without settings');
+  for(const [settings,hint,canStart,canClear] of [
+    ['missing','请先填写域名和令牌',false,false],
+    ['invalid','重新填写并保存',false,true],
+    ['ready','设置已保存，无需重新填写',true,true]
+  ]){
+   ddnsReplies.push(settingsReply(settings));
+   await click(refreshService);
+   await page.waitForSelector('#ddnsActivityGS:has-text("'+hint+'")');
+   assert.equal(await loc(startService).isEnabled(),canStart);
+   assert.equal(await loc(clearSettings).isEnabled(),canClear);
+   assert.ok(await loc(saveDdns).isEnabled());
+   assert.equal(await secret.inputValue(),'');
+   assert.equal(await host.inputValue(),'');
+   expectDdns('status');await shot('ddns-settings-'+settings,false);
+  }
+  ddnsReplies.push(ddnsState('queued'),...Array.from({length:4},()=>settingsReply('ready')));
+  await confirmAction(startService,true);await ddnsWait('排队');
+  await page.waitForSelector('#ddnsMessageGS:has-text("服务还未启动")');
+  expectDdns('start','status','status','status','status');
+  assert.ok(await loc(startService).isEnabled());
   assert.equal(await secret.getAttribute('type'),'password');
   assert.ok(await tokenId.isHidden());
   await host.fill('bad.invalid?cmd=x');await secret.fill(fakeToken);await click(saveDdns);
@@ -646,6 +670,12 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   expectDdns('start','status','status','status');
   assert.match(await loc('#ddnsControlGS').innerText(),/DDNS-Go 报告更新成功.*上次提交成功.*请到服务商确认域名是否生效/);
   assert.ok(await loc(saveDdns).isDisabled());
+  ddnsReplies.push(ddnsState('queued'),...Array.from({length:4},()=>ddnsState('running')));
+  await click(stopService);await ddnsWait('排队');
+  await page.waitForSelector('#ddnsMessageGS:has-text("服务仍在运行")');
+  assert.ok(await loc(stopService).isEnabled());
+  assert.ok(await loc(saveDdns).isDisabled());
+  expectDdns('stop','status','status','status','status');
   ddnsReplies.push(ddnsState('queued'),ddnsState('stopped'));
   await click(control+':text("停止")');await ddnsWait('排队');await ddnsWait('服务已停止');
   expectDdns('stop','status');
@@ -653,6 +683,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   ddnsReplies.push(ddnsState('cleared'));
   await confirmAction(control+':text("清除配置")',true);await ddnsWait('已清除配置');
   expectDdns('clear');assert.equal(await host.inputValue(),'');
+  assert.ok(await loc(startService).isDisabled());assert.ok(await loc(clearSettings).isDisabled());
   await page.setViewportSize({width:320,height:780});
   assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await shot('ddns-control-320',false);

@@ -75,6 +75,10 @@
 #gs #ddnsInstallGS{width:100%}
 #gs #ddnsCheckGS progress{margin-top:10px}
 #gs #ddnsControlGS{margin-top:14px;padding-top:6px;border-top:1px solid var(--line)}
+#gs #ddnsCheckGS.ddnsRunningGS>:is(p,#ddnsInstallBoxGS,#ddnsResultGS),
+#gs #ddnsCheckGS.ddnsRunningGS #ddnsControlGS .ddnsEditGS{display:none}
+#gs #ddnsControlGS #ddnsActivityGS:not(:empty){background:#0f1521;border-radius:8px;padding:9px 12px;margin:8px 0 0;font-size:13px;color:#c1cde0}
+#gs #ddnsControlGS #ddnsActivityGS.note:not(:empty){color:#ffd498}
 #gs #ddnsControlGS .row{justify-content:flex-start;gap:6px}
 #gs #ddnsControlGS .ddnsFields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));margin-top:10px}
 #gs #ddnsControlGS label{color:var(--muted);font-size:13px;min-width:0}

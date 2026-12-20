@@ -58,7 +58,14 @@ reject(){
     if out=$(./ctl "$@"); then exit 1;fi
     test "$out" = "{\"ok\":false,\"error\":\"$want\"}" || { echo "$out";exit 1; }
 }
-expect stopped status
+settings(){
+    wanted="{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"$1\"}"
+    test "$(timeout 2 ./ctl status)" = "$wanted"
+    test "$(printf ddns:status | timeout 2 ./web)" = "$wanted"
+}
+settings missing
+expect stopped stop
+printf ddns:status | ./web http | grep -q '"ok":false'
 expect cleared clear
 reject absent start
 reject invalid_config configure </dev/null
@@ -74,6 +81,18 @@ JSON
 test ! -e test-center
 ./web <request | grep -q '"state":"configured"'
 cmp pod "$conf"
+touch -a -t 200001010000 "$conf"
+access=$(stat -c '%X' "$conf")
+settings ready
+test "$(stat -c '%X' "$conf")" = "$access"
+(
+    exec 9<"$dir"
+    flock -n 9
+    if out=$(timeout 2 ./ctl status); then exit 1; fi
+    test "$out" = '{"ok":false,"error":"busy"}'
+    printf ddns:status | timeout 2 ./web | grep -q ddns_rejected
+    flock -u 9
+)
 test "$(stat -c '%u:%a' "$dir")" = 0:700
 test "$(ls -A "$dir")" = service.json
 reject missing_or_unsafe start
@@ -90,12 +109,14 @@ chmod 500 "$dir/client"
 reject missing_or_unsafe configure <good
 rm "$dir/client"
 chmod 755 "$dir"
+settings invalid
 reject unsafe_directory configure <good
 chmod 700 "$dir"
 ln -s /dev/null "$dir/.service.stage"
 reject unsafe_config configure <good
 rm "$dir/.service.stage"
 ln "$conf" duplicate
+settings invalid
 reject unsafe_config configure <good
 rm duplicate
 cmp pod "$conf"
@@ -104,7 +125,18 @@ sed 's/"123"/"0123"/' pod > bad
 reject invalid_config configure <bad
 printf ddns:clear | ./web | grep -q '"state":"cleared"'
 test ! -e "$conf"
+settings missing
+mkfifo "$conf"
+settings invalid
+rm "$conf"
+ln -s /tmp/pod "$conf"
+settings invalid
+rm "$conf"
+head -c 768 /dev/zero > "$conf"
+settings invalid
+rm "$conf"
 expect configured configure <good
+settings ready
 cmp good "$conf"
 ./ctl install <payload
 cmp good "$conf"
@@ -114,8 +146,8 @@ for pattern in 's/cloudflare/callback/' 's/example.invalid/-bad.invalid/' 's/htt
     reject invalid_config configure <bad
     cmp good "$conf"
 done
-chmod 644 "$conf";reject missing_or_unsafe start;chmod 600 "$conf"
-echo broken > "$conf";reject invalid_config start
+chmod 644 "$conf";settings invalid;reject missing_or_unsafe start;chmod 600 "$conf"
+echo broken > "$conf";settings invalid;reject invalid_config start
 expect configured configure <good
 expect running start
 reject busy start
@@ -124,7 +156,7 @@ reject busy clear
 reject busy remove
 printf ddns:remove | ./web | grep -q ddns_rejected
 check(){
-    ./ctl status | grep -q '"state":"running","dnsVerified":false,"activity":[01],"lastSuccess":0'
+    ./ctl status | grep -q '^{"ok":true,"state":"running","dnsVerified":false,"activity":[01],"lastSuccess":0}$'
     awk '$4=="0A"{exit 1}' /proc/net/tcp /proc/net/tcp6
     pid=$(awk '$1=="Uid:"&&$2==48731 {split(FILENAME,p,"/");print p[3]}' /proc/[0-9]*/status)
     test -n "$pid"
@@ -142,17 +174,20 @@ expect stopped stop
 expect cleared clear
 expect configured configure <good
 test ! -e "/proc/$pid"
-expect stopped status
+settings ready
 expect stopped stop
 printf ddns:start | ./web | grep -q '"state":"queued"'
 sleep 1
 printf ddns:status | ./web | grep -q '"state":"running"'
 printf ddns:stop | ./web | grep -q '"state":"queued"'
 sleep 1
-expect stopped status
+settings ready
 expect cleared clear
 test ! -e "$conf"
+settings missing
 ./ctl remove
+settings missing
+echo "PASS CLI and HTTPS settings summary, no secret output, lock, FIFO and link refusal, no atime updates"
 echo "PASS config rejection, UID isolation, no listener, singleton, restart, stop and clear"
 """
 

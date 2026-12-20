@@ -23,7 +23,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   const info={control:true,upload:true,download:false,state:'absent',freeKiB:26588,requiredKiB:14721};
   const disk={label:'ROUTER',marker:'synthetic-marker-01',device:'8:1',freeKiB:1048576};
   const beginUsb='ddns:begin-usb '+disk.label+' '+disk.device+' '+disk.marker;
-  let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply;
+  let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply,settings,activity;
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.hostname!==session+'.invalid'){errors.push('unexpected external request');return route.abort()}
@@ -55,7 +55,12 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     return reply({state:'running',jobId});
    }
    if(cmd==='volume:poll '+jobId)return reply(volumeReply);
-   if(cmd==='ddns:status')return reply({state:mode==='active'?'running':'stopped',dnsVerified:false});
+   if(cmd==='ddns:status'){
+    if(mode==='holdRefresh'){held=route;return}
+    if(mode==='refreshLost')return route.abort('connectionreset');
+    return reply(mode==='active'?{state:'running',activity,dnsVerified:false}:{state:'stopped',settings,dnsVerified:false});
+   }
+   if(cmd==='ddns:stop')return reply({state:'stopped',settings:'ready',dnsVerified:false});
    if(cmd==='ddns:remove'){
     if(mode==='removeHeld'){held=route;return}
     if(mode==='removeLost')return route.abort('connectionreset');
@@ -90,7 +95,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    await click('#toolsGS');await click('#ddnsOpenGS');
    if(protocol==='https'&&info.control)
     await page.waitForSelector('#ddnsStatusGS:has-text("'+(mode==='active'?'服务运行中':'服务已停止')+'")');
-   if(await loc('details#ddnsInstallBoxGS').count())await click('#ddnsInstallBoxGS summary');
+   if(await loc('details#ddnsInstallBoxGS').isVisible())await click('#ddnsInstallBoxGS summary');
    requests.length=0;
   };
   const wait=text=>page.waitForSelector('#ddnsResultGS:has-text("'+text+'")');
@@ -241,11 +246,52 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    else assert.deepEqual(requests,[beginUsb,'chunk','ddns:abort '+jobId]);
    requests.length=0;
   }
+  mode='success';
+  for(const value of ['missing','invalid','ready']){
+   settings=value;await open();
+   assert.equal(await loc('#ddnsUsbStartGS').isEnabled(),value==='ready');
+   assert.equal(await loc('#ddnsControlGS button:text-is("清除配置")').isEnabled(),value!=='missing');
+   assert.ok(await loc('#ddnsControlGS button:text-is("保存配置")').isEnabled());
+   assert.equal(await loc('#ddnsDomainGS').inputValue(),'');
+   assert.equal(await loc('#ddnsSecretGS').inputValue(),'');
+  }
+  await page.clock.install();
+  mode='active';activity=0;await open();
+  const activityText=text=>page.waitForSelector('#ddnsActivityGS:has-text("'+text+'")');
+  const serviceText=text=>page.waitForSelector('#ddnsStatusGS:has-text("'+text+'")');
+  await activityText('等待首次更新');
+  assert.ok(await loc('#ddnsInstallBoxGS').isHidden());
+  assert.ok(await loc('#ddnsDomainGS').isHidden());
+  await page.evaluate(()=>Object.defineProperty(document,'hidden',{value:true,configurable:true}));
+  await page.clock.fastForward(11000);
+  assert.deepEqual(requests,[]);
+  await page.evaluate(()=>{delete document.hidden});
+  activity=5;await page.clock.fastForward(11000);await activityText('报告更新成功');
+  assert.deepEqual(requests.splice(0),['ddns:status']);
+  await loc('#ddnsControlGS').scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(root,'out/ddns-running-mobile.png')});
+  mode='refreshLost';await page.clock.fastForward(11000);await serviceText('未能刷新');
+  assert.deepEqual(requests.splice(0),['ddns:status']);
+  mode='active';activity=4;await page.clock.fastForward(11000);await activityText('公网地址没有变化');
+  assert.deepEqual(requests.splice(0),['ddns:status']);
+  mode='holdRefresh';held=null;
+  const autoRequest=page.waitForRequest(r=>r.postData()==='ddns:status');
+  await page.clock.fastForward(11000);await autoRequest;
+  const stop='#ddnsControlGS button:text-is("停止")';
+  assert.ok(await loc(stop).isEnabled());
+  await click(stop);await serviceText('服务已停止');
+  assert.ok(await loc('#ddnsInstallBoxGS').isVisible());
+  assert.ok(await loc('#ddnsDomainGS').isVisible());
+  await held.fulfill({json:{ok:true,state:'running',activity:5,dnsVerified:false}});
+  await page.clock.fastForward(30000);await serviceText('服务已停止');
+  assert.deepEqual(requests.splice(0),['ddns:status','ddns:stop']);
+  mode='active';await open();await page.keyboard.press('Escape');
+  await page.waitForSelector('#ddnsControlGS',{state:'detached'});
+  await page.clock.fastForward(30000);assert.deepEqual(requests,[]);
   usb=false;volumeDdnsImport=undefined;info.freeKiB=26588;
   mode='success';await open();
   // The device's fixed-source download has a separate 150 s UI deadline.
   mode='long';requests.length=0;
-  await page.clock.install();
   await confirm(download);await wait('正在下载并安装');
   await page.clock.fastForward(145000);
   assert.ok(await loc(download).isDisabled());
@@ -254,7 +300,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   assert.equal(requests.filter(r=>r==='ddns:download').length,1);
   assert.ok(!requests.includes('ddns:abort '+jobId));
   assert.deepEqual(errors,[]);
-  console.log(session,'PASS internal and USB local validation, exact binary chunks, abort, lost commit, gated download/removal, status refresh and no start');
+  console.log(session,'PASS internal and USB local validation, exact binary chunks, abort, lost commit, gated download/removal, settings, refresh visibility, manual priority, close and no start');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
   // On macOS a Chrome updater can inherit stderr after the browser exits.
