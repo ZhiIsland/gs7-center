@@ -18,6 +18,29 @@
 #define GS_FILE GS_HOME "/memcheck.sh"
 #define GS_BYTES 634
 #define GS_BYTES11 853
+#define GS_UPTIME_INSTALL "install:uptime\n"
+#define GS_UPTIME_START "start:uptime"
+#define GS_UPTIME_POLL "poll:uptime:"
+#define GS_UPTIME_CANCEL "cancel:uptime:"
+#define GS_UPTIME_REMOVE "remove:uptime"
+#define GS_UPTIME_FILE GS_HOME "/uptime.sh"
+#define GS_UPTIME_BYTES 418
+
+static int gs_uptime_op(const char *op){
+ return !strcmp(op,GS_UPTIME_START)||!strcmp(op,GS_UPTIME_REMOVE)||
+        !strncmp(op,GS_UPTIME_INSTALL,sizeof(GS_UPTIME_INSTALL)-1)||
+        !strncmp(op,GS_UPTIME_CANCEL,sizeof(GS_UPTIME_CANCEL)-1)||
+        !strncmp(op,GS_UPTIME_POLL,sizeof(GS_UPTIME_POLL)-1);
+}
+
+static int gs_uptime_version(const char *data,size_t size){
+ static const unsigned char uptime_pin[32]={
+  0x35,0xc2,0x22,0x2b,0x33,0x3e,0x35,0xf1,0x7c,0x10,0xd0,0xd5,0x0b,0xda,0x95,0x3a,
+  0xd5,0xe6,0x88,0x57,0xc6,0x7c,0x08,0xa6,0xdc,0x22,0xc4,0x1c,0x60,0x4d,0xc3,0xf1};
+ unsigned char hash[32];
+ return size==GS_UPTIME_BYTES&&GS_DIGEST((const unsigned char *)data,size,hash)&&
+        !memcmp(hash,uptime_pin,sizeof(hash))?10:0;
+}
 /* SHA-256 of the reviewed 1.0 file. Never trust a digest supplied by a client. */
 static int gs_pinned(const char *data){
  static const unsigned char pin[32]={
@@ -141,58 +164,69 @@ done:
 }
 
 static int gs_package_request(struct gs_job_reply *job,const char *op,const char **state,unsigned long memory[4],
-                      const char **version,int *rollback){
- int start=job&&!strcmp(op,GS_START);
- int query=job&&!strncmp(op,GS_POLL,sizeof(GS_POLL)-1);
- int install=!strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1);
- int repair=!strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1);
- int upgrade=!strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1);
- int revert=!strcmp(op,GS_ROLLBACK);
- int run=start||!strcmp(op,"run:memcheck"),remove_pkg=!strcmp(op,"remove:memcheck");
+                      const char **version,int *rollback,int uptime){
+ const char *file=uptime?GS_UPTIME_FILE:GS_FILE;
+ const char *cancel_prefix=uptime?GS_UPTIME_CANCEL:GS_CANCEL;
+ int cancel=job&&!strncmp(op,cancel_prefix,strlen(cancel_prefix));
+ const char *poll_prefix=cancel?cancel_prefix:uptime?GS_UPTIME_POLL:GS_POLL;
+ const char *install_prefix=uptime?GS_UPTIME_INSTALL:GS_INSTALL;
+ const size_t bytes=uptime?GS_UPTIME_BYTES:GS_BYTES;
+ int (*identify)(const char *,size_t)=uptime?gs_uptime_version:gs_version;
+ int start=job&&!strcmp(op,uptime?GS_UPTIME_START:GS_START);
+ int query=job&&!strncmp(op,poll_prefix,strlen(poll_prefix));
+ int install=!strncmp(op,install_prefix,strlen(install_prefix));
+ int repair=!uptime&&!strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1);
+ int upgrade=!uptime&&!strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1);
+ int revert=!uptime&&!strcmp(op,GS_ROLLBACK);
+ int run=start||(!uptime&&!strcmp(op,"run:memcheck"));
+ int remove_pkg=!strcmp(op,uptime?GS_UPTIME_REMOVE:"remove:memcheck");
  int dir=-1,fd=-1,rc=-1,valid=0;
  struct stat st,current;
  char data[GS_BYTES11],tmp[]=GS_HOME "/pkg.XXXXXX";
- const char *payload=install?op+sizeof(GS_INSTALL)-1:repair?op+sizeof(GS_REPAIR)-1:
+ const char *payload=install?op+strlen(install_prefix):repair?op+sizeof(GS_REPAIR)-1:
                      upgrade?op+sizeof(GS_UPGRADE)-1:revert?gs_original:NULL;
  *state="absent";*version="";*rollback=0;
- if(payload&&gs_version(payload,strlen(payload))!=(upgrade?11:10))return -1;
+ if(payload&&identify(payload,strlen(payload))!=(upgrade?11:10))return -1;
  if(install&&mkdir(GS_HOME,0700)&&errno!=EEXIST)return -1;
  dir=open(GS_HOME,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
  if(dir<0)return errno==ENOENT&&!run&&!query&&!payload?0:-1;
  if(fstat(dir,&st)||st.st_uid!=geteuid()||(st.st_mode&0077)||flock(dir,LOCK_EX|LOCK_NB))goto done;
- if((payload||remove_pkg)&&gs_clear_stage())goto done;
+ if(!uptime&&(payload||remove_pkg)&&gs_clear_stage())goto done;
  if(repair){
-  if(lstat(GS_FILE,&st)||gs_repair(dir,&st,payload))goto done;
+  if(lstat(file,&st)||gs_repair(dir,&st,payload))goto done;
   *state="installed";*version="1.0";rc=0;goto done;
  }
  if(remove_pkg){
   /* Never follow a corrupt symlink when removing it. */
-  if(lstat(GS_FILE,&st)){
+  if(lstat(file,&st)){
    if(errno==ENOENT)rc=0;
    goto done;
   }
   if(S_ISREG(st.st_mode)){
-   fd=open(GS_FILE,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+   fd=open(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
    if(fd<0||flock(fd,LOCK_EX|LOCK_NB))goto done;
   }
-  if(unlink(GS_FILE)&&errno!=ENOENT)goto done;
+  if(unlink(file)&&errno!=ENOENT)goto done;
   rc=fsync(dir);goto done;
  }
- if(lstat(GS_FILE,&st)){
+ if(lstat(file,&st)){
   if(errno!=ENOENT||run||query||upgrade||revert)goto done;
   if(!install){rc=0;goto done;}
   fd=mkstemp(tmp);
   if(fd<0)goto done;
-  if(write(fd,payload,GS_BYTES)!=GS_BYTES||fsync(fd)||rename(tmp,GS_FILE)){
+  if(write(fd,payload,bytes)!=(ssize_t)bytes||fsync(fd)||
+     (uptime&&(pread(fd,data,sizeof(data),0)!=(ssize_t)bytes||!gs_uptime_version(data,bytes)))||
+     rename(tmp,file)){
    unlink(tmp);goto done;
   }
   if(fsync(dir))goto done;
   *state="installed";*version="1.0";rc=0;goto done;
  }
- if(gs_repair_target(&st,&st)&&(st.st_size==GS_BYTES||st.st_size==GS_BYTES11)){
-  fd=open(GS_FILE,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+ if(gs_repair_target(&st,&st)&&(uptime?(st.st_size==GS_UPTIME_BYTES&&(st.st_mode&07777)==0600):
+                                  (st.st_size==GS_BYTES||st.st_size==GS_BYTES11))){
+  fd=open(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
   if(fd>=0&&!fstat(fd,&current)&&gs_repair_target(&st,&current)&&
-     read(fd,data,st.st_size)==st.st_size)valid=gs_version(data,st.st_size);
+     read(fd,data,st.st_size)==st.st_size)valid=identify(data,st.st_size);
  }
  if(upgrade||revert){
   if(valid!=(upgrade?10:11)||flock(fd,LOCK_EX|LOCK_NB))goto done;
@@ -210,7 +244,7 @@ static int gs_package_request(struct gs_job_reply *job,const char *op,const char
  *rollback=valid==11&&sizeof(gs_original)-1==GS_BYTES&&gs_pinned(gs_original);
 #ifdef __linux__
  if(query){
-  if(valid)rc=gs_job_poll(op+sizeof(GS_POLL)-1,&st,job,memory);
+  if(valid)rc=gs_job_poll(op+strlen(poll_prefix),&st,job,memory,uptime,cancel);
   goto done;
  }
 #else
@@ -225,7 +259,7 @@ static int gs_package_request(struct gs_job_reply *job,const char *op,const char
   if(write(stream[1],data,st.st_size)!=st.st_size){close(stream[1]);close(stream[0]);goto done;}
   close(stream[1]);
 #ifdef __linux__
-  if(start)rc=gs_job_start(stream[0],fd,&st,job);
+  if(start)rc=gs_job_start(stream[0],fd,&st,job,uptime);
   else
 #endif
   rc=gs_memrun(stream[0],memory);
@@ -238,6 +272,6 @@ done:
 }
 static inline int gs_package(const char *op,const char **state,unsigned long memory[4],
                              const char **version,int *rollback){
- return gs_package_request(NULL,op,state,memory,version,rollback);
+ return gs_package_request(NULL,op,state,memory,version,rollback,0);
 }
 #endif

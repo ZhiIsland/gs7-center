@@ -2,6 +2,7 @@
 #define GS_ASYNC_MEMORY_H
 #define GS_START "start:memcheck"
 #define GS_POLL "poll:memcheck:"
+#define GS_CANCEL "cancel:memcheck:"
 struct gs_job_reply { char id[33]; const char *state; };
 #ifdef __linux__
 #ifndef GS_JOB_HOME
@@ -17,7 +18,8 @@ struct gs_job_record {
  ino_t inode;
  struct timespec changed;
  unsigned long values[4];
- unsigned char complete;
+ unsigned char complete; /* 0 pending, 1 success, 2 cancelled, 3 failed */
+ unsigned char cancel;
 };
 
 /* One volatile slot. No request values in file names or process IDs. */
@@ -77,7 +79,18 @@ static int gs_job_token(char id[33]){
  return 0;
 }
 
-static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_reply *reply){
+/* The lifetime flock and this short POSIX commit lock are independent on
+   Linux tmpfs. A request never waits. Only the alarm-bounded worker waits. */
+static int gs_job_commit_lock(int slot,int wait){
+ struct flock lock={0};
+ lock.l_type=F_WRLCK;
+ lock.l_whence=SEEK_SET;
+ lock.l_start=offsetof(struct gs_job_record,complete);
+ lock.l_len=2;
+ return fcntl(slot,wait?F_SETLKW:F_SETLK,&lock);
+}
+
+static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_reply *reply,int uptime){
  struct gs_job_record rec={0};
  sigset_t all,previous;
  int slot,rc=-1;
@@ -85,7 +98,7 @@ static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_r
  if(gs_job_token(rec.id))return -1;
  rec.started=gs_mem_ms();
  rec.device=st->st_dev;rec.inode=st->st_ino;rec.changed=st->st_ctim;
- slot=gs_job_slot("memory",1);
+ slot=gs_job_slot(uptime?"uptime":"memory",1);
  if(slot<0)return -1;
  if(rec.started<0||flock(slot,LOCK_EX|LOCK_NB)||ftruncate(slot,0)||
     pwrite(slot,&rec,sizeof(rec),0)!=sizeof(rec))goto done;
@@ -94,9 +107,14 @@ static int gs_job_start(int input,int lock,const struct stat *st,struct gs_job_r
  pid=fork();
  if(pid==0){
   /* Keep both inherited file locks until exit. Publish completion last. */
-  if(input<3||lock<3||gs_job_isolate(input,lock,slot,4)||gs_mem_identity()||gs_memrun(input,rec.values))_exit(1);
-  if(pwrite(slot,rec.values,sizeof(rec.values),offsetof(struct gs_job_record,values))!=sizeof(rec.values))_exit(1);
-  rec.complete=1;
+  const struct gs_diag_control control={slot,offsetof(struct gs_job_record,cancel)};
+  if(input<3||lock<3||gs_job_isolate(input,lock,slot,4)||gs_diag_identity(uptime))_exit(1);
+  int failed=gs_diag_supervise(input,rec.values,uptime,&control);
+  if(gs_job_commit_lock(slot,1)||pread(slot,&rec.cancel,1,control.offset)!=1)_exit(1);
+  if(rec.cancel==1&&failed!=GS_DIAG_UNREAPED)rec.complete=2;
+  else rec.complete=(failed||rec.cancel)?3:1;
+  if(rec.complete==1&&pwrite(slot,rec.values,sizeof(rec.values),
+     offsetof(struct gs_job_record,values))!=sizeof(rec.values))_exit(1);
   _exit(pwrite(slot,&rec.complete,1,offsetof(struct gs_job_record,complete))==1?0:1);
  }
  sigprocmask(SIG_SETMASK,&previous,NULL);
@@ -109,22 +127,31 @@ done:
  return rc;
 }
 
-static int gs_job_poll(const char *id,const struct stat *st,struct gs_job_reply *reply,unsigned long values[4]){
+static int gs_job_poll(const char *id,const struct stat *st,struct gs_job_reply *reply,unsigned long values[4],int uptime,int cancel){
  struct gs_job_record rec;
  int slot,busy,rc=-1;
  long long now=gs_mem_ms();
  if(strlen(id)!=32||strspn(id,"0123456789abcdef")!=32)return -1;
- slot=gs_job_slot("memory",0);
+ slot=gs_job_slot(uptime?"uptime":"memory",cancel?-1:0);
  if(slot<0)return -1;
  busy=flock(slot,LOCK_SH|LOCK_NB);
  if(busy&&errno!=EWOULDBLOCK)goto done;
+ if(cancel&&(!busy||gs_job_commit_lock(slot,0)))goto done;
  if(pread(slot,&rec,sizeof(rec),0)!=sizeof(rec)||memcmp(rec.id,id,33)||
     rec.started<0||now<rec.started||now-rec.started>=GS_JOB_TTL_MS||
     rec.device!=st->st_dev||rec.inode!=st->st_ino||
     rec.changed.tv_sec!=st->st_ctim.tv_sec||rec.changed.tv_nsec!=st->st_ctim.tv_nsec)goto done;
+ if(cancel){
+  if(rec.complete||rec.cancel)goto done;
+  rec.cancel=1;
+  if(pwrite(slot,&rec.cancel,1,offsetof(struct gs_job_record,cancel))!=1)goto done;
+ }
  memcpy(reply->id,id,33);
  reply->state=busy?"running":"failed";
- if(!busy&&rec.complete==1&&rec.values[0]&&rec.values[1]<=rec.values[0]&&rec.values[3]<=rec.values[2]){
+ int valid=uptime?(rec.values[0]<=9999999999ULL&&!rec.values[1]&&!rec.values[2]&&!rec.values[3]):
+                  (rec.values[0]&&rec.values[1]<=rec.values[0]&&rec.values[3]<=rec.values[2]);
+ if(!busy&&rec.complete==2&&rec.cancel==1)reply->state="cancelled";
+ if(!busy&&rec.complete==1&&!rec.cancel&&valid){
   memcpy(values,rec.values,sizeof(rec.values));
   reply->state="done";
  }

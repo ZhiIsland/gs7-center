@@ -46,6 +46,8 @@ jobs:
         if: matrix.os == 'ubuntu-24.04-arm'
         run: |
           docker build -t gs7-dev:arm64 - < tests/arm.Dockerfile
+          python3 -B tests/uptime.py --arm64
+          python3 -B tests/schedule.py --arm64
           python3 -B tests/ddns_status_ipc.py
           python3 -B tests/settings_restore.py
           python3 -B tests/storage_snapshot.py

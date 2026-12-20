@@ -110,25 +110,40 @@ async function postDevice(body,signal){
  return info;
 }
 let diagnosis;
-async function runDiagnostic(signal){
- if(device.memcheckAsync!==1)return postDevice('run:memcheck',signal);
- let info=await postDevice('start:memcheck',signal);
+async function runDiagnostic(signal,idType='memcheck'){
+ const memory=idType==='memcheck';
+ if(!memory&&idType!=='uptime')throw Error();
+ if(memory&&device.memcheckAsync!==1)return postDevice('run:memcheck',signal);
+ let info=await postDevice('start:'+idType,signal);
  const id=info.jobId;
  if(typeof id!=='string'||!/^[0-9a-f]{32}$/.test(id))throw Error();
- // One request at a time. Never resubmit a lost start or fall back to run.
+ if(!modal.open||signal.aborted)throw Error();
+ let requested=false;
+ const cancel=device.diagnosticCancel===true?button($('gsActions'),'取消检查',()=>{
+  requested=true;cancel.disabled=true;cancel.textContent='正在取消…';
+ }):null;
+ try{
+ // Serialize cancellation and polling. A completed job can win the race.
  while(info.jobState==='running'){
-  if(info.memcheck!=='installed'||!modal.open||signal.aborted)throw Error();
+  if(info[idType]!=='installed'||!modal.open||signal.aborted)throw Error();
   await new Promise(resolve=>{
    const timer=setTimeout(finish,300);
    function finish(){clearTimeout(timer);signal.removeEventListener('abort',finish);resolve()}
    signal.addEventListener('abort',finish,{once:true});
   });
   if(!modal.open||signal.aborted)throw Error();
-  info=await postDevice('poll:memcheck:'+id,signal);
+  if(requested){
+   requested=false;
+   try{await postCenter('cancel:'+idType+':'+id,signal)}catch(e){if(signal.aborted)throw e}
+   if(!modal.open||signal.aborted)throw Error();
+  }
+  info=await postDevice('poll:'+idType+':'+id,signal);
   if(info.jobId!==id)throw Error();
  }
+ if(info.jobState==='cancelled')throw Object.assign(Error(),{cancelled:true});
  if(info.jobState!=='done')throw Error();
- return {...info,memcheckAsync:1};
+ return memory?{...info,memcheckAsync:1}:info;
+ }finally{cancel?.remove()}
 }
 async function refreshDevice(operation='status',file){
  if(updating)return;
@@ -176,7 +191,7 @@ async function refreshDevice(operation='status',file){
   if(op==='run'&&(!modal.open||diagnosis!==abort))return;
   if(!plugin)device=null;
   let msg=plugin?'内存诊断操作失败，请刷新设备状态。':'未能确认路由器状态，请检查登录会话后刷新。';
-  if(op==='run')msg=abort.signal.aborted?'诊断超时，请稍后重试。':'诊断失败或任务已过期，请重试。';
+  if(op==='run')msg=e.cancelled?'已取消检查。':abort.signal.aborted?'诊断超时，请稍后重试。':'诊断失败或任务已过期，请重试。';
   if(action){
    if(submitted&&device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
    retryPackage=submitted?null:file?'local':op;
@@ -302,12 +317,233 @@ function icon(parent,p){
 }
 let generation=0,interval,closeDdns,closeVolume;
  /*CHART*/
+const uptimePlugin={id:'uptime',name:'系统运行时间',version:'1.0'};
+function uptimeState(){
+ if(device?.uptimeAsync!==1)return null;
+ if(device.uptime==='installed')return device.uptimeVersion==='1.0'?'installed':null;
+ return ['absent','invalid'].includes(device.uptime)?device.uptime:null;
+}
+function elapsedText(seconds){
+ if(!Number.isSafeInteger(seconds)||seconds<0)throw Error();
+ const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
+ return (days?days+' 天 ':'')+(days||hours?hours+' 小时 ':'')+(days||hours||minutes?minutes+' 分 ':'')+seconds%60+' 秒';
+}
+function showUptime(){
+ if(updating||!uptimeState())return;
+ resetDialog();
+ const panel=$('gsBody'),buttons=$('gsActions'),stamp=generation;
+ const mode=uptimeState(),installed=mode==='installed',missing=mode==='absent';
+ const alive=()=>modal.open&&generation===stamp;
+ $('gsTitle').textContent=uptimePlugin.name;
+ $('gsMeta').textContent='设备插件 · v1.0 · '+(missing?'未安装':installed?'已安装':'需要重新安装');
+ icon($('gsIcon'),uptimePlugin);
+ add(panel,'p','查看路由器从上次开机到现在运行了多久。仅在点击查看时读取，不会重启路由器。');
+ const result=add(panel,'output');result.id='uptimeResultGS';result.setAttribute('role','status');
+ const say=(text,warn=false)=>{result.textContent=text;result.classList.toggle('note',warn)};
+ const file=add(panel,'input');file.type='file';file.accept='.tar.gz';file.hidden=true;
+ const controls=[];
+ const control=(label,fn)=>{const b=button(buttons,label,fn);controls.push(b);return b};
+ const lock=value=>{for(const b of controls)b.disabled=value};
+ async function act(op,local){
+  if(updating||!alive()||mode!==uptimeState())return;
+  if(op==='remove'&&!confirm('卸载「系统运行时间」？不会影响路由器运行或其他插件。'))return;
+  const abort=new AbortController(),signal=abort.signal,timer=setTimeout(()=>abort.abort(),10000);
+  let sent=false;
+  updating=true;lock(true);render();
+  if(op==='run')diagnosis=abort;
+  try{
+   let info;
+   if(op==='run'){
+    say('正在读取开机时间…');
+    info=await runDiagnostic(signal,'uptime');
+    if(!alive()||signal.aborted)return;
+    if(info.uptime!=='installed'||info.uptimeVersion!=='1.0')throw Error();
+    say('已连续运行 '+elapsedText(info.uptimeSeconds));
+    record('已查看系统运行时间');
+   }else{
+    let body=op+':uptime';
+    if(op==='install'){
+     say('正在核对安装包…');
+     if(local&&(!/\.tar\.gz$/i.test(local.name)||!local.size||local.size>4096))throw Error();
+     const bytes=local?new Uint8Array(await local.arrayBuffer()):uptimeArchive();
+     body+='\n'+await decodeUptime(bytes);
+     if(!alive()||signal.aborted)return;
+    }
+    say(op==='install'?'正在安装到路由器…':'正在卸载…');
+    sent=true;
+    info=await postDevice(body,signal);
+    if(info.uptime!==(op==='remove'?'absent':'installed')||info.uptimeAsync!==1||
+       (op==='install'&&info.uptimeVersion!=='1.0'))throw Error();
+    device=info;
+    const msg=op==='remove'?'已卸载系统运行时间':'系统运行时间已安装，点击「查看运行时间」即可查看。';
+    record(msg);$('msgGS').textContent=msg;
+    if(alive()){
+     if(op==='remove')modal.close();
+     else{updating=false;showUptime();$('uptimeResultGS').textContent=msg}
+    }
+   }
+  }catch(e){
+   if(sent){
+    device=null;
+    $('msgGS').textContent='操作结果尚未确认，请先刷新设备状态。';
+    if(alive())say($('msgGS').textContent,true);
+   }else if(alive())say(e.cancelled?'已取消检查。':op==='run'?'暂时无法读取运行时间，请稍后再试。':'未安装。请选择系统运行时间 1.0 的压缩包，或直接安装随附版本。',true);
+  }finally{
+   if(diagnosis===abort)diagnosis=null;
+   clearTimeout(timer);updating=false;render();
+   if(alive()&&uptimeState()===mode)lock(false);
+  }
+ }
+ if(missing){
+  add(panel,'p','随附安装包小于 1 KB，保存到内置空间。无需联网或 U 盘。');
+  control('安装到路由器',()=>act('install')).className='primaryGS';
+  control('选择本地安装包',()=>file.click());
+  file.onchange=()=>{const f=file.files[0];file.value='';if(f)act('install',f)};
+  control('保存安装包',()=>download('uptime-1.0.tar.gz',uptimeArchive(),'application/gzip'));
+ }else{
+  if(installed)control('查看运行时间',()=>act('run')).className='primaryGS';
+  else say('插件文件已损坏。请卸载后重新安装。',true);
+  control('卸载插件',()=>act('remove')).className='dangerGS';
+ }
+ button(buttons,'关闭',()=>modal.close());
+ if(!modal.open)modal.showModal();
+}
+$('uptimeOpenGS').onclick=$('uptimeMarketGS').onclick=showUptime;
 function status(p){
+ if(p===uptimePlugin)return uptimeState()==='installed';
  if(p===memcheck)return device.memcheck==='installed';
  return builtin.includes(p)?(device?!!device.enabled[p.id]:null):!state.off.includes(p.id);
 }
 const label=on=>on===null?'待确认':on?'已启用':'已停用';
+/*TRAFFIC*/
+/*SPEED*/
+let stopTraffic,stopSpeed;
+function networkView(panel){
+ const box=add(panel,'div');box.id='ratesGS';
+ const top=add(box,'div','','row');
+ const select=add(top,'select');select.setAttribute('aria-label','查看网络接口');select.hidden=true;
+ const result=add(box,'output');result.setAttribute('role','status');
+ const note=add(box,'small','按接口显示收发速度。硬件加速可能让部分流量不计入，多个接口可能重复统计。');
+ note.hidden=true;
+ let timer,request,previous,lastTime,rows=[],running=false;
+ const toggle=button(top,'查看实时流量',()=>{
+  if(running){stop();return}
+  running=true;note.hidden=false;toggle.textContent='停止查看';sample();
+ });
+ function stop(){
+  running=false;clearTimeout(timer);request?.abort();request=null;
+  select.hidden=note.hidden=true;result.textContent='';previous=null;rows=[];
+  toggle.textContent='查看实时流量';
+ }
+ stopTraffic=stop;
+ function speed(n){
+  if(n<1024)return Math.round(n)+' B/s';
+  return n<1048576?(n/1024).toFixed(1)+' KiB/s':(n/1048576).toFixed(2)+' MiB/s';
+ }
+ function display(){
+  const row=rows.find(item=>item.name===select.value);
+  result.textContent=!row?'暂时无法读取流量，请稍后重试。':row.state==='ok'?
+   '接收 '+speed(row.rx)+'　发送 '+speed(row.tx):
+   row.state==='overflow'?'无法计算速度，请检查浏览器版本或重新采样。':
+   row.state==='reset'?'计数已重置，正在重新测量…':'正在测量，约 4 秒后显示速度…';
+ }
+ select.onchange=display;
+ async function sample(){
+  if(!running||!modal.open)return;
+  if(document.hidden){previous=null;timer=setTimeout(sample,4000);return}
+  const controller=request=new AbortController(),timeout=setTimeout(()=>controller.abort(),3500);
+  try{
+   const {traffic}=await postCenter('traffic',controller.signal);
+   if(request!==controller)return;
+   const now=performance.now();
+   rows=trafficRates(previous,traffic,now-lastTime);
+   if(!rows.length)throw Error();
+   previous=traffic;lastTime=now;
+   const old=select.value;
+   if(Array.from(select.options,x=>x.value).join()!==rows.map(r=>r.name).join()){
+    select.replaceChildren();
+    for(const row of rows)add(select,'option',row.name).value=row.name;
+    if(rows.some(r=>r.name===old))select.value=old;
+   }
+   select.hidden=false;display();
+  }catch(e){
+   if(request!==controller)return;
+   rows=[];previous=null;select.hidden=true;display();
+  }finally{
+   clearTimeout(timeout);
+   if(request===controller&&running){request=null;timer=setTimeout(sample,4000)}
+  }
+ }
+}
+let closePlan;
+function showPlan(){
+ if(!device?.dailyCheck||updating||location.protocol!=='https:')return;
+ resetDialog();
+ const panel=$('gsBody'),buttons=$('gsActions');
+ $('gsTitle').textContent='每日检查';
+ $('gsMeta').textContent='路由器本地时间 · 重启后清除';
+ icon($('gsIcon'),builtin[0]);
+ add(panel,'p','每天记录一次空闲内存或开机时长，仅保留最近一次结果。更改时间或项目后需重新开启。');
+ add(panel,'p','关闭窗口后，路由器后台仍会检查。请保持安全管理服务开启。错过当分钟后不会补测。');
+ const form=add(panel,'div','','row');
+ const type=add(form,'select');type.setAttribute('aria-label','检查项目');
+ add(type,'option','空闲内存').value='memory';add(type,'option','开机时长').value='uptime';
+ const clock=add(form,'input');clock.type='time';clock.value='09:00';clock.setAttribute('aria-label','检查时间');
+ const summary=add(panel,'output');summary.id='planResultGS';summary.setAttribute('role','status');
+ let closed=false,pending,enabled=false,timer,dirty=false;
+ const save=button(buttons,'保存计划',()=>submit('set '+type.value+' '+clock.value));
+ save.className='primaryGS';
+ const toggle=button(buttons,'开启',()=>submit(enabled?'disable':'enable'));
+ const remove=button(buttons,'删除',()=>{if(confirm('删除每日检查计划和上次结果？'))submit('delete')});
+ const retry=button(buttons,'重新读取',()=>submit('status'));
+ button(buttons,'关闭',()=>modal.close());
+ toggle.hidden=remove.hidden=retry.hidden=true;
+ clock.oninput=type.onchange=()=>{dirty=true;toggle.disabled=true};
+ closePlan=()=>{closed=true;clearTimeout(timer);pending?.abort()};
+ async function submit(command){
+  if(closed||pending)return;
+  if(command.startsWith('set ')&&!/^set (memory|uptime) ([01][0-9]|2[0-3]):[0-5][0-9]$/.test(command)){
+   summary.textContent='请选择有效的检查时间。';return;
+  }
+  clearTimeout(timer);
+  const controller=pending=new AbortController(),limit=setTimeout(()=>controller.abort(),5000);
+  const fields=[save,toggle,remove,retry,type,clock];
+  fields.forEach(el=>el.disabled=true);
+  try{
+   const r=await postCenter('schedule:'+(command==='watch'?'status':command),controller.signal);
+   if(closed)return;
+   const labels={absent:'尚未设置计划',disabled:'已关闭',waiting:'等待检查',clock:'请等待路由器校准时间',done:'今天已完成',skipped:'今天已错过检查时间',error:'本次检查未完成'};
+   if(!Object.hasOwn(labels,r.state)||!['none','memory','uptime'].includes(r.action)||typeof r.enabled!=='boolean'||
+      !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(r.at))throw Error();
+   const absent=r.action==='none';
+   if(command!=='watch'||!dirty){
+    type.value=absent?'memory':r.action;clock.value=absent?'09:00':r.at;dirty=false;
+   }
+   enabled=r.enabled;
+   toggle.textContent=enabled?'关闭计划':'开启计划';
+   retry.hidden=true;toggle.hidden=remove.hidden=absent;
+   const date=String(r.lastDate);
+   const value=r.value!==null&&Number.isSafeInteger(r.value)&&r.value>=0&&/^\d{8}$/.test(date)?
+    '。上次记录 '+date.slice(0,4)+'-'+date.slice(4,6)+'-'+date.slice(6)+' · '+
+    (r.action==='memory'?'空闲 '+(r.value/1024).toFixed(1)+' MiB':elapsedText(r.value)):'';
+   summary.textContent=labels[r.state]+value;
+   fields.forEach(el=>el.disabled=false);
+   toggle.disabled=dirty;
+   if(enabled)timer=setTimeout(()=>submit('watch'),20000);
+  }catch(e){
+   if(!closed){
+    summary.textContent='暂时无法确认检查计划，请先重新读取。';
+    retry.hidden=false;retry.disabled=false;remove.disabled=false;
+   }
+  }finally{clearTimeout(limit);pending=null}
+ }
+ modal.showModal();submit('status');
+}
+$('dailyOpenGS').onclick=showPlan;
 function resetDialog(){
+ closePlan?.();closePlan=null;
+ stopTraffic?.();stopTraffic=null;
+ stopSpeed?.();stopSpeed=null;
  closeVolume?.();closeVolume=null;
  closeDdns?.();closeDdns=null;
  diagnosis?.abort();diagnosis=null;
@@ -338,7 +574,9 @@ function showPlugin(p,usbAction){
    const tile=add(panel,'div','','metric');tile.dataset.metric=m;add(tile,'small',titles[m]);add(tile,'b','采样中');
    if(m!=='free')add(tile,'progress').max=100;
   }
+  if(p.id==='monitor'&&device?.trafficAvailable===true)networkView(panel);
   if(p.id==='subnet')subnet(panel);
+  if(p.id==='tools'&&typeof mountSpeed==='function')stopSpeed=mountSpeed(panel);
   if(p.id==='tools')for(const [name,url] of [['路由表','Main_RouteStatus_Content'],['网络连接','Main_Netstat_Content'],['无线日志','Main_WStatus_Content'],['实时流量','Main_TrafficMonitor_realtime']])add(panel,'a',name).href='/'+url+'.asp';
  }else add(panel,'p',on===null?'暂时无法读取状态，请关闭窗口后刷新。':'此插件已停用，启用后即可使用。');
  if(custom){
@@ -823,6 +1061,13 @@ function render(){
  const list=$('listGS'),query=$('querygs').value.toLowerCase().trim(),items=[...builtin];
  const mode=device&&device.memcheck;
  if(mode==='installed'||mode==='invalid')items.push(memcheck);
+ $('dailyToolGS').hidden=device?.dailyCheck!==true||location.protocol!=='https:';
+ $('dailyOpenGS').disabled=updating;
+ const uptime=uptimeState();
+ $('uptimeOfferGS').hidden=$('uptimeToolGS').hidden=!uptime;
+ $('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
+ $('uptimeMarketGS').textContent=uptime==='absent'?'查看安装方式':'管理插件';
+ if(uptime&&uptime!=='absent')items.push(uptimePlugin);
  items.push(...state.plugins);
  $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
@@ -837,17 +1082,17 @@ function render(){
  }
  let panelHeading=false;
  for(const p of items){
-  const on=status(p),custom=state.plugins.includes(p),desc=p===memcheck?'Swap 交换空间':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
+  const on=status(p),custom=state.plugins.includes(p),desc=p===memcheck?'交换空间':p===uptimePlugin?'开机时长':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
   if((active!==null&&active!==on)||!(p.name+' '+p.id+' '+desc).toLowerCase().includes(query))continue;
   if(custom&&!panelHeading){add(list,'div','浏览器面板','sectionGS');panelHeading=true}
-  const box=button(list,'',p===memcheck?showMemory:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
+  const box=button(list,'',p===memcheck?showMemory:p===uptimePlugin?showUptime:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
   box.setAttribute('aria-haspopup','dialog');box.disabled=updating&&!custom;
   icon(box,p);
   const indicator=add(box,'span','',on?'flag onGS':'flag');
-  if(p===memcheck){
-   box.dataset.device='memcheck';
+  if(p===memcheck||p===uptimePlugin){
+   box.dataset.device=p.id;
    indicator.title=on?'已安装':'校验异常';
-   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+memoryVersion():'校验异常');
+   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+(p===memcheck?memoryVersion():p.version):'校验异常');
    add(box,'span',on?'运行':'查看','launch');continue;
   }
   indicator.title=label(on);

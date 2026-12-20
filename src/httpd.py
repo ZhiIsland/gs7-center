@@ -5,7 +5,7 @@ def amend(name,anchor,replacement):
  assert s.count(anchor.encode())==1,anchor
  p.write_bytes(s.replace(anchor.encode(),replacement.encode()))
 anchor="struct mime_handler mime_handlers[] =\n{"
-amend('web.c',anchor,'#define GS_DDNS_WEB do_ssl\n#include "center_api.h"\n'+anchor+'''
+amend('web.c',anchor,'#define GS_SCHEDULE_SYNCED() (nvram_get_int("ntp_ready")==1)\n#define GS_DDNS_WEB do_ssl\n#include "center_api.h"\n'+anchor+'''
     { "gs7_center.cgi", "application/json", no_cache_IE7, gs_input, gs_output, do_auth },''')
 anchor='boundary = cookies = referer = useragent = NULL;'
 amend('httpd.c',anchor,'int center_header = 0;\n\t'+anchor)
@@ -28,3 +28,17 @@ amend('httpd.c',anchor,anchor+'''
                 }
                 do_referer |= CHECK_REFERER;
             }''')
+# Dispatch in the normal LAN HTTPS loop, never inside SIGALRM.
+anchor = '\t\t\tcheck_alive_flag = 0;\n\t\t}'
+amend('httpd.c', anchor, anchor[:-1] + '''
+            if (do_ssl && !http_ipv6_only && http_ifname &&
+                nvram_match("lan_ifname", http_ifname)) {
+                extern void gs_schedule_heartbeat(void);
+                gs_schedule_heartbeat();
+            }
+        }''')
+anchor = '#include "center_api.h"'
+amend('web.c', anchor, anchor + '''
+void gs_schedule_heartbeat(void) {
+    gs_schedule_minute();
+}''')

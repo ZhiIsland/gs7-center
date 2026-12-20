@@ -8,7 +8,7 @@
 
 四版均已在[从启动起不接 U 盘的虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/cd532f8/docs/validation.md#p6-07-和-p6-08-从启动起不接-u-盘)中验证软件中心。可从内置空间安装和运行 DDNS-Go。只有 U 盘上装了程序时，缺盘会拒绝启动并保留设置。整机开机与联网仍待实测。
 
-- [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。设备包目前只支持经过审核的内存诊断版本。
+- [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。公开市场的设备下载只提供内存诊断。新版后台另随附系统运行时间压缩包。
 - 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
 - [DDNS-Go](handbook/guide.md#ddns-go) 已有官方包校验、HTTPS 在线和本地安装、配置、启停及卸载。Cloudflare、DNSPod 中国的单条 IPv4 更新在隔离回环环境测试过。内置和外置程序均通过 DNSPod 300 秒轮询测试，覆盖失败重试、地址不变跳过和变化后更新。可[查看公共 DNS 返回的地址](https://zhiisland.github.io/gs7-center/dns.html)。真实域名自动更新、整机安装和重启仍待测。
 - [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)。可在后台登记符合要求的空白专用盘，之后点击「查找 U 盘」选择。DDNS-Go 可查看设置是否已保存，运行时自动刷新更新状态，查询直接复用现有服务，减少后台进程启动次数。四版断网虚拟机在有盘和无盘环境合计通过 [768 次运行状态查询](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/validation.md#p9-07-ddns-go-空闲等待)。DDNS-Go 空闲时改为等待通知，域名检查周期不变。可在线或用本地压缩包直接安装到 U 盘，在内置空间仅保存配置。也可从内置导出。导出并校验后可单独卸载内置程序，模拟 UBIFS 可用空间增加约 4.85 MiB。支持直装的版本无需回迁即可修改配置。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
@@ -30,11 +30,11 @@
 | 功能 | 当前边界与后续工作 |
 |---|---|
 | DDNS-Go | 在线市场与中心工具均可打开设置，按服务商显示令牌申请提示。已验证[异常退出后最多两次重启](handbook/reference/build.md#p7-15-异常退出后继续更新)，模拟服务商收到新的地址。复核设备下载、本地上传、卸载与测试域名更新 |
-| 系统监控、流量统计 | 已有 CPU 与内存面板。计划核对设备读数，另评估流量计数的准确性和写入量 |
+| 系统监控、流量统计 | 已有 CPU 与内存面板，可按接口查看实时收发速度，待实测硬件加速对计数的影响 |
 | USB 存储管理、虚拟内存 | 选盘后可检查虚拟内存是否在用，已有文件自动识别大小。DDNS-Go 支持在线或用本地压缩包直接安装到 U 盘、手动导出、校验、外置启动、回迁和移除，待实机验证 |
 | 配置备份与恢复 | 开发版可将五个内置插件开关和个人面板保存为一个 .tar.gz 文件。恢复前分别预览和确认，已有面板保留当前版本。[四版无盘恢复](https://github.com/ZhiIsland/gs7-firmware/blob/a679d73/docs/validation.md#p6-09-无盘恢复内置开关)通过虚拟机验证。仅备份中心设置，排除 DDNS-Go 配置、凭据和 U 盘文件。待实机验收 |
 | [广告过滤](plugins/adguardhome/README.md)和 [SmartDNS 缓存](plugins/smartdns/README.md) | 已通过独立环境的拦截、查询、缓存和组合测试。暂不能在路由器安装，未更改原厂解析 |
-| 网络测速、定时任务 | 候选，尚未接入。分别核对负载上限和任务权限 |
+| 网络测速、定时任务 | 已接入局域网下载测速和每日只读检查。可随时取消测速，计划默认关闭，待实机核对 |
 
 ## 实机与发布
 

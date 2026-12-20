@@ -210,6 +210,10 @@
  #gs #listGS{grid-template-columns:minmax(0,1fr)}
  #gs .tabsGS{flex-wrap:wrap}
 }
+#gs #ratesGS{width:100%;display:grid;gap:10px;min-width:0}
+#gs #ratesGS output{line-height:1.6;overflow-wrap:anywhere}
+#gs #ratesGS select{max-width:100%}
+#gs #uptimeResultGS{width:100%;font-size:16px;overflow-wrap:anywhere}
 </style>
 <section id="gs">
 <header><div><h1>软件中心</h1></div><button type="button" id="refreshgs">刷新状态</button></header>
@@ -227,6 +231,8 @@
 <p>家里的公网地址变了，也能让同一个域名指向新地址。需要自己的域名。</p>
 <small>打开后可查看安装条件。安装后需手动启动。</small></div>
 <button type="button" id="ddnsMarketGS" aria-haspopup="dialog">安装前检查</button></article>
+<article id="uptimeOfferGS" hidden><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2>系统运行时间</h2>
+<p>查看路由器上次开机后运行了多久，无需联网。</p></div><button type="button" id="uptimeMarketGS" aria-haspopup="dialog">查看详情</button></article>
 <h2>浏览器面板</h2>
 <p>面板只在这台设备的当前浏览器里显示，不占用路由器空间。</p>
 <div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
@@ -239,6 +245,8 @@
 <div class="row"><button type="button" class="primaryGS" id="makeBackupGS" aria-haspopup="dialog">创建备份</button><button type="button" id="openBackupGS" aria-haspopup="dialog">选择备份恢复</button></div>
 <input type="file" id="backupFileGS" accept=".tar.gz" hidden>
 </article>
+<article id="dailyToolGS" hidden><div class="row"><h2>每日检查</h2><button type="button" id="dailyOpenGS" aria-haspopup="dialog">设置计划</button></div></article>
+<article id="uptimeToolGS" hidden><div class="row"><h2>系统运行时间</h2><button type="button" id="uptimeOpenGS" aria-haspopup="dialog">管理插件</button></div></article>
 <article id="devicePluginGS">
 <div class="row"><h2>设备插件管理</h2><small id="pluginStateGS" role="status"></small></div>
 <dl>

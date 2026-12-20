@@ -2,7 +2,7 @@
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖内存诊断、系统运行时间、DDNS-Go、SmartDNS 和 AdGuard Home。v2 包尚未接入市场或路由器。
+SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖内存诊断、系统运行时间、DDNS-Go、SmartDNS 和 AdGuard Home。运行时间的 v2 压缩包已有后台专用入口，其余 v2 包未接入市场或路由器。
 
 ## P4-04 · v2 离线测试包
 
@@ -61,7 +61,7 @@ python3 -B tools/plugin_sdk.py verify-v2 ../adguardhome.v2.tar.gz
 
 运行时间脚本位于 [SDK](../../tools/plugin_sdk.py) 的 `UPTIME_V1`，共 418 字节，SHA-256 为 `35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1`。两个诊断包分别打包，分别校验。交换程序、权限、目标路径或运行身份都会被拒绝。即使同时改写程序和包内摘要，也无法通过本地审核表。
 
-[离线回归](../../tests/sdk.py) 使用模拟输入验证已核对摘要的 awk 表达式，不执行包内内容。运行时间的 UID/GID 48732 仅供离线评审，上机前仍需核对冲突。P3-04 的任务运行、超时、停止、互斥和跨插件隔离仍待设备端验证。
+[离线回归](../../tests/sdk.py) 使用模拟输入验证已核对摘要的 awk 表达式，不执行包内内容。[设备处理程序](../architecture/plugin-system.md#p3-04-内存和运行时间)已在 ARM64 容器验证 UID/GID 48732、互斥与跨插件隔离，仍需在实机核对身份冲突和原厂认证。
 
 ## v1 生成与校验
 

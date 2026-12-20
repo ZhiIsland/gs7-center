@@ -12,6 +12,11 @@ with tempfile.TemporaryDirectory() as root:
  ddns=r['ddnsGo']
  assert ddns['state']=='absent' and not path.parent.exists()
  assert ddns['requiredKiB']==required and type(ddns['freeKiB']) is int and ddns['freeKiB']>=0
+ assert r['trafficAvailable'] is True and isinstance(execute('traffic')['traffic'],list)
+ assert execute('off:monitor')['enabled']['monitor']==0
+ assert execute('traffic')=={'ok':False}
+ assert 'trafficAvailable' not in execute('status')
+ assert execute('on:monitor')['trafficAvailable'] is True
  assert execute('off:storage')['enabled']['storage']==0
  def snapshot():
   device=execute('status')

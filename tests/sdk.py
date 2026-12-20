@@ -43,7 +43,7 @@ script = SCRIPT.read_bytes()
 raw = sdk.pack(script)
 meta = sdk.verify(raw)
 header = (ROOT/'src/package.h').read_text()
-pin = re.search(r'pin\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
+pin = re.search(r'\bpin\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
 assert meta['sha256'] == bytes(int(v, 16) for v in pin.split(',')).hex()
 assert meta['size'] == int(re.search(r'#define GS_BYTES (\d+)', header).group(1))
 assert list(meta) == ['schema', 'id', 'name', 'version', 'model', 'arch',

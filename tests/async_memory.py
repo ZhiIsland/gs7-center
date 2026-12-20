@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = 'install:memcheck\n' + (ROOT / 'docs/plugins/memcheck.sh').read_text()
 UPGRADE = 'upgrade:memcheck\n' + (ROOT / 'docs/plugins/memcheck-1.1.sh').read_text()
-START, POLL = 'start:memcheck', 'poll:memcheck:'
+START, POLL, CANCEL = 'start:memcheck', 'poll:memcheck:', 'cancel:memcheck:'
 RUN, REMOVE = 'run:memcheck', 'remove:memcheck'
 
 # Only the deterministic timing and failure cases use this wrapper. The
@@ -27,9 +27,17 @@ HARNESS = r'''
 #include <stdlib.h>
 #include "src/memrun.h"
 static int mode;
-static int fixture(int fd,unsigned long values[4]){
+static int fixture(int fd,unsigned long values[4],int uptime,const struct gs_diag_control *control){
     if(mode=='F')return -1;
-    if(mode!='G')return gs_memrun(fd,values);
+    if(mode=='C'){
+        /* Empty input with an open writer blocks the actual restricted shell. */
+        int input[2];
+        if(pipe(input))return -1;
+        int rc=gs_diag_supervise(input[0],values,uptime,control);
+        close(input[0]);close(input[1]);
+        return rc;
+    }
+    if(mode!='G')return gs_diag_supervise(fd,values,uptime,control);
     poll(NULL,0,1000);
     values[0]=100;
     values[1]=70;
@@ -37,7 +45,7 @@ static int fixture(int fd,unsigned long values[4]){
     values[3]=5;
     return 0;
 }
-#define gs_memrun fixture
+#define gs_diag_supervise fixture
 #define main request_main
 #include "tests/api.c"
 #undef main
@@ -119,7 +127,7 @@ def check(root):
                 time.sleep(0.02)
                 continue
             assert state == expected, result
-            if state == 'failed':
+            if state in ('failed', 'cancelled'):
                 assert 'memory' not in result
             else:
                 total, available, swap, free = result['memory']
@@ -159,6 +167,21 @@ def check(root):
     reject(POLL + wrong)
     reject(POLL + token + 'x')
 
+    reject(CANCEL + token)  # Already done.
+    cancelled = start('1.0', 'C')
+    time.sleep(0.05)
+    for op in (CANCEL, CANCEL + token, CANCEL + cancelled + 'x',
+               CANCEL + '0' * 32, 'cancel:uptime:' + cancelled):
+        reject(op)
+    assert request(POLL + cancelled)['jobState'] == 'running'
+    before = time.monotonic()
+    response = request(CANCEL + cancelled)
+    assert response['jobState'] == 'running' and response['jobId'] == cancelled
+    reject(CANCEL + cancelled)
+    finish(cancelled, '1.0', expected='cancelled')
+    assert time.monotonic() - before < 1, 'cancel did not interrupt the 1.5 second runner'
+    reject(CANCEL + cancelled)
+
     busy = start('1.0', 'G')
     assert busy != token
     reject(POLL + token)
@@ -181,6 +204,13 @@ def check(root):
     # Poll with the same implementation compiled with a short TTL.
     time.sleep(0.65)
     reject(POLL + token, 'T')
+    reject(CANCEL + token, 'T')
+    expired = start('1.1', 'C')
+    time.sleep(0.6)
+    reject(CANCEL + expired, 'T')
+    assert request(POLL + expired)['jobState'] == 'running'
+    assert request(CANCEL + expired)['jobId'] == expired
+    finish(expired, '1.1', expected='cancelled')
     record.write_bytes(b'truncated')
     reject(POLL + token)
     record.unlink()
@@ -208,12 +238,13 @@ def check(root):
     package.write_bytes(damaged)
     assert request()['memcheck'] == 'invalid'
     reject(POLL + token)
+    reject(CANCEL + token)
     reject(START)
     reject(RUN)
     assert request(REMOVE)['memcheck'] == 'absent'
     reject(START)
     print('PASS cross-process async memcheck 1.0/1.1, sync fallback, invalid and '
-          'expired IDs, busy operations, failure recovery, private storage and corruption')
+          'expired IDs, interrupted diagnostic jobs, busy operations, failure recovery, private storage and corruption')
 
 
 if __name__ == '__main__':

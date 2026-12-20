@@ -16,6 +16,10 @@
 #include "ddns_status.h"
 #include "ddns_control.h"
 #include "volume_web.h"
+#include "traffic.h"
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+#include "schedule.h"
+#endif
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -175,16 +179,21 @@ done:
 static void gs_reply(FILE *stream,const char *op){
  char bits[GS_COUNT+1];
  unsigned i;
- const char *state,*version;
- int rollback,restored=0;
+ const char *state,*version,*uptime_state,*uptime_version;
+ int rollback,uptime_rollback,restored=0,uptime=gs_uptime_op(op);
  unsigned long memory[4]={0};
  struct gs_job_reply job={0};
- int special=!strcmp(op,GS_START)||!strncmp(op,GS_POLL,sizeof(GS_POLL)-1)||
+ int special=uptime||!strncmp(op,"cancel:memcheck:",sizeof("cancel:memcheck:")-1)||!strcmp(op,GS_START)||!strncmp(op,GS_POLL,sizeof(GS_POLL)-1)||
              !strncmp(op,GS_INSTALL,sizeof(GS_INSTALL)-1)||
              !strncmp(op,GS_REPAIR,sizeof(GS_REPAIR)-1)||
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
 #if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(!strncmp(op,"schedule:",9)){
+  if(!GS_DDNS_WEB||!strcmp(op+9,"tick"))fputs("{\"ok\":false}",stream);
+  else gs_schedule_reply(stream,op+9);
+  return;
+ }
  if(GS_DDNS_WEB&&!strcmp(op,"status"))gs_ddns_expire();
  if(!strncmp(op,"settings:",9)){
   const char *error=gs_settings_restore(op,bits);
@@ -205,24 +214,42 @@ static void gs_reply(FILE *stream,const char *op){
   return;
  }
 #endif
- if((!restored&&gs_update(special?"status":op,bits))||gs_package_request(&job,op,&state,memory,&version,&rollback)){
+ if(!strcmp(op,"traffic")){
+  if(gs_update("status",bits)||bits[0]!='1'){fputs("{\"ok\":false}",stream);return;}
+  fputs("{\"ok\":true",stream);
+  gs_traffic_status(stream);
+  fputs("}",stream);
+  return;
+ }
+ /* Inspect the other package before mutating or launching the requested one.
+    A later lock conflict must not hide an already issued job ID. */
+ if((!restored&&gs_update(special?"status":op,bits))||
+    (!uptime&&gs_package_request(NULL,"status",&uptime_state,memory,&uptime_version,&uptime_rollback,1))||
+    gs_package_request(&job,uptime?"status":op,&state,memory,&version,&rollback,0)||
+    (uptime&&gs_package_request(&job,op,&uptime_state,memory,&uptime_version,&uptime_rollback,1))){
   fputs(restored?"{\"ok\":false,\"error\":\"settings_uncertain\"}":"{\"ok\":false}",stream);return;
  }
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
  fprintf(stream,"},\"memcheck\":\"%s\"",state);
  fprintf(stream,",\"memcheckVersion\":\"%s\",\"memcheckRollback\":%d",version,rollback);
+ fprintf(stream,",\"uptime\":\"%s\",\"uptimeVersion\":\"%s\"",uptime_state,uptime_version);
 #ifdef __linux__
- fputs(",\"memcheckAsync\":1",stream);
+ fputs(",\"memcheckAsync\":1,\"uptimeAsync\":1,\"diagnosticCancel\":true",stream);
  if(job.state)fprintf(stream,",\"jobId\":\"%s\",\"jobState\":\"%s\"",job.id,job.state);
 #endif
- if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
+ if(uptime&&job.state&&!strcmp(job.state,"done"))fprintf(stream,",\"uptimeSeconds\":%lu",memory[0]);
+ else if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  struct gs_capacity space;
  gs_ddns_status(stream,&space);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
- if(GS_DDNS_WEB)gs_settings_status(stream,&space);
+ if(GS_DDNS_WEB){
+  gs_settings_status(stream,&space);
+  fputs(",\"dailyCheck\":true",stream);
+ }
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true",stream);
 #endif
+ if(bits[0]=='1')fputs(",\"trafficAvailable\":true",stream);
  if(bits[3]=='1')fprintf(stream,",\"jffs\":[%lld,%lld]",space.free_kib,space.total_kib);
  if(bits[4]=='1')fprintf(stream,",\"hnat\":%d,\"wed\":%d",access("/sys/module/mtkhnat",F_OK)==0,access("/sys/module/mtk_wed",F_OK)==0);
  fputs("}",stream);

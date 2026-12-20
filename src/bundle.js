@@ -74,3 +74,14 @@ async function encodePanelArchive(bytes){
  if(!(bytes instanceof Uint8Array)||!bytes.length||bytes.length>4096)throw Error('面板大小错误');
  return archiveStream(canonicalTar([['panel.json',bytes]]),true);
 }
+
+// SDK v2, pinned uptime 1.0. Only submit the built-in payload after a complete tar comparison.
+function uptimeArchive(){
+ return Uint8Array.from(atob('H4sIAAAAAAAC/+2UzW7TQBCAc/ZTTLdFbUTqrH+TRgoSKggOVYUAiUMJ1cZeN0sTO+w6tNCGJ+DArUfEM4C49MDb0PIWzDppKAjBqeXAfLa8M7M7M571jkciV5k0pfvcFHntauBIHIbViPw68ph7C7myezwMgxrw2jUwMaXQmL72f3LETDKQI8E6foOplHXYZFyqkWQNlgscOuzs4+nZ6fvzL+/OP7z9evL528knnHsptVFFjtOey1EfFakconbvUQs1oZMBKsKOcYiGTOnRgdA2XOByvGLX4/5u1I59O72vcps5VWIvL0ypErQZ9RqXh14bxYHwo9j6RomP9IMgkEGUea3E4ylPI95PxUYUiDSScbsdtZK4lfC2iFNcnoReEvMwTYLMw7BjqUfK2Hc3rLMzL9bVUqSs12ATuwNhuxXgZuxdklPsEJWLclby3MkM5oWjCc+w3QYxKQt7nkrWycTQyAbT8sVEaVklqxzEwb59DV0kmWG9qfOPv/9YvBoWIr3SHH/t/9D/uf85bjr1/7WwvNTsq7xpBs4yYPPCpsxLqWF2xAGb24Ung2IowcikyFMDRuWJhH5RlK7z4Pbj+13r32lOjJ4JZqFaydna3L29tdXddOThuNAlWBeYGdEkE8B+gFXnyAFEZbC2/RCWuuDB8TGscFh6A81nO3x9o3dzx+1VQvWA39hWmuhUxbEMZb5XDtZWvDrcAi+w8S5MvjX5QR2OFqv7IgXMutDloSrn6rR6XpTfBTPpm1Jj4AbgfSnNOgR1Z+rc3b4DP8qxgTH1vKr65cBjrfIyA3bDPM1Z4yKDM12Fpv09NGffwKkRBEEQBEEQBEEQBEEQBEEQBEEQBEEQBEH8ke9LUVp3ACgAAA=='),c=>c.charCodeAt(0));
+}
+async function decodeUptime(bytes){
+ if([31,139,8,0,0,0,0,0].some((b,i)=>bytes[i]!==b))throw Error();
+ const expected=await archiveStream(uptimeArchive(),false),actual=await archiveStream(bytes,false);
+ if(actual.some((b,i)=>b!==expected[i]))throw Error();
+ return new TextDecoder('utf-8',{fatal:true}).decode(expected.slice(1536,1536+418));
+}

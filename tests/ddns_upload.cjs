@@ -10,7 +10,7 @@ const binary=require('node:zlib').gunzipSync(packed).subarray(23552,23552+108791
 assert.equal(digest(binary),'0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b');
 const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#090a14}</style>'+
  read('src/center.html').toString().replace('/*SCRIPT*/',()=>read('src/center.js').toString()
-   .replace('/*BUNDLE*/',()=>read('src/bundle.js')).replace('/*BACKUP*/',()=>read('src/backup.js').toString()).replace('/*SPACE*/',()=>read('src/space.js')).replace('/*CHART*/',()=>read('src/plot.js')));
+   .replace('/*BUNDLE*/',()=>read('src/bundle.js')).replace('/*BACKUP*/',()=>read('src/backup.js').toString()).replace('/*SPACE*/',()=>read('src/space.js')).replace('/*SPEED*/',()=>read('src/speed.js').toString()).replace('/*CHART*/',()=>read('src/plot.js')));
 (async()=>{
  const browser=await chromium.launch({channel:'chrome',headless:true});
  let ctx;
