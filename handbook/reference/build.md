@@ -45,7 +45,7 @@ python3 -B tests/ddns_mock.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 
 脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。
 
-`tests/ddns_mock.py` 在四个独立的 `--network=none` 容器内运行。对照组应等待联网，客户端未发出 IP 或回调请求。另三组仅在容器内将 `alidns.aliyuncs.com` 映射到 `127.0.0.1`，检查客户端从回环服务取得 `192.0.2.42`，向本地回调提交 `router.example.invalid` 的 A 记录请求，并正确记录 HTTP 200 成功和 503 失败。恢复组使用 `-f 2`，检查同一进程先收到 503、下一轮收到 200，未验证默认 300 秒间隔。以上检查不访问真实 DNS 服务，也不修改宿主机 hosts。
+`tests/ddns_mock.py` 在六个独立的 `--network=none` 容器内运行。对照组应等待联网，客户端未发出 IP 或回调请求。另五组仅在容器内将 `alidns.aliyuncs.com` 映射到 `127.0.0.1`，检查客户端从回环服务取得 `192.0.2.42`，向本地回调提交 `router.example.invalid` 的 A 记录请求，并正确记录 HTTP 200 成功和 503 失败。恢复组使用 `-f 2`，检查同一进程先收到 503、下一轮收到 200，未验证默认 300 秒间隔。地址变化组也使用两秒间隔，依次返回两次 192.0.2.42 和一次 192.0.2.43，检查回调次数并记录进程驻留内存、峰值与线程数。IPv6 组要求容器具有 ::1 地址，地址源通过 IPv6 回环提供 2001:db8::42，回调通过 IPv4 回环接收 AAAA 请求。以上检查不访问真实 DNS 服务，也不修改宿主机 hosts。
 
 将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
 
