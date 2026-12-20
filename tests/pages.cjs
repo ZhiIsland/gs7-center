@@ -14,7 +14,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     if(process.argv.includes('--offline')){
       // Browser-managed downloads can bypass Playwright request interception.
       // Use a real loopback origin with a fixed set of published files.
-      const files=new Set(['index.html','style.css','market.js','logo.svg','catalog.json',
+      const files=new Set(['index.html','style.css','market.js','logo.svg','catalog.json','compatibility.json',
         'plugins/memcheck-1.0.tar.gz','plugins/memcheck-1.1.tar.gz',...catalog.plugins.map(p=>'panels/'+p.id+'.tar.gz')]);
       const types={gz:'application/gzip',html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',svg:'image/svg+xml',sh:'text/plain'};
       server=require('node:http').createServer((req,res)=>{
@@ -34,7 +34,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     }
     const response = await page.goto(base);
     assert.equal(response.status(),200);
-    await page.waitForSelector('#cards article');
+    await page.waitForSelector('#cards article button');
     assert.equal(await page.locator('#cards article').count(),2);
     assert.equal(await page.locator('article').filter({hasText:'内存诊断'}).count(),1);
     assert.doesNotMatch(await page.innerText('body'),/JSON|memcheck.sh/i);
@@ -107,6 +107,84 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     }
     page.off('request',trace);
     assert.deepEqual(requests,[]);
+    if(process.argv.includes('--offline')){
+      await page.keyboard.press('Escape');
+      await page.locator('#compat summary').click();
+      for(const [key,pattern] of [['model',/GS7 标准版/],['architecture',/ARM 64/],['firmware',/58624/],['center',/0\.1\.0-dev/]]){
+        await page.selectOption('#'+key,{index:1});
+        assert.match(await page.innerText('#status'),pattern);
+        assert.equal(await page.locator('article button').count(),0);
+        assert.equal(await page.locator('a#asset[href],a#download[href]').count(),0);
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await page.selectOption('#'+key,{index:0});
+        assert.equal(await page.locator('article button').count(),2);
+      }
+      const published=JSON.parse(fs.readFileSync('docs/compatibility.json'));
+      let scenario;
+      await page.route(base+'compatibility.json',route=>{
+        if(scenario==='offline')return route.abort();
+        if(typeof scenario==='string')return route.fulfill({contentType:'application/json',body:scenario});
+        return route.fulfill({json:scenario});
+      });
+      async function simulate(policy,pattern){
+        scenario=policy;
+        await page.reload();
+        await page.waitForSelector('#retry');
+        assert.match(await page.innerText('#status'),pattern);
+        assert.equal(await page.locator('article button').count(),0);
+        await page.click('#panels');
+        assert.equal(await page.locator('article button').count(),0);
+      }
+      await simulate({...published,expires:'2000-01-01T00:00:00Z'},/已过期/);
+      await simulate({...published,target:{...published.target,model:'GS7 Pro'}},/不完整/);
+      await simulate({...published,listed:{...published.listed,smartdns:['1.0']}},/不完整/);
+      await simulate({...published,listed:{memcheck:['1.0','1.0']}},/不完整/);
+      await simulate({...published,listed:{'ddns-go':['9.0']}},/不完整/);
+      await simulate('{',/不完整/);
+      await simulate(' '.repeat(4096)+JSON.stringify(published),/不完整/);
+      await simulate('offline',/无法连接/);
+      await page.click('#verify');
+      await page.setInputFiles('#localPackage',{name:'local.tar.gz',mimeType:'application/gzip',buffer:expected});
+      await page.waitForFunction(()=>document.querySelector('#verdict').textContent.includes('校验通过'));
+      await page.keyboard.press('Escape');
+      scenario={...published,listed:{memcheck:['1.0']}};
+      await page.click('#retry');
+      await page.waitForFunction(()=>document.querySelector('#status').textContent==='');
+      assert.equal(await page.locator('.unavailable').count(),3);
+      await page.click('#devices');
+      assert.equal(await page.locator('.unavailable').count(),1);
+      assert.match(await page.innerText('.unavailable'),/已下架/);
+      await page.click('article button');
+      assert.equal(await page.locator('#version option[value="1"]').evaluate(el=>el.disabled),true);
+      assert.match(await page.innerText('#version'),/升级包已下架/);
+      await page.keyboard.press('Escape');
+      await page.locator('#compat summary').click();
+      await page.check('#onlyAvailable');
+      assert.equal(await page.locator('article').count(),1);
+      await page.selectOption('#model',{index:1});
+      assert.equal(await page.locator('article').count(),0);
+      assert.match(await page.innerText('#notice'),/没有可下载/);
+      scenario={...published,listed:{memcheck:['1.1']}};
+      await page.reload();
+      await page.click('article button');
+      assert.match(await page.getAttribute('#download','href'),/memcheck-1\.1\.tar\.gz$/);
+      assert.equal(await page.locator('#version option[value="0"]').evaluate(el=>el.disabled),true);
+      await page.keyboard.press('Escape');
+      scenario=published;
+      await page.reload();
+      await page.waitForSelector('article button');
+      assert.equal(await page.locator('article button').count(),2);
+      const now=new Date('2026-12-20T10:00:00Z');
+      await page.clock.install({time:now});
+      scenario={...published,expires:'2026-12-20T10:01:00Z'};
+      await page.reload();
+      await page.click('article button');
+      assert.ok(await page.isVisible('#download'));
+      await page.clock.fastForward(61000);
+      assert.match(await page.innerText('#status'),/已过期/);
+      assert.equal(await page.locator('dialog[open],a#asset[href],a#download[href]').count(),0);
+      console.log('PASS compatibility, withdrawal, expiration, corruption, offline verification and recovery');
+    }
     const testOrigin=fixture?'http://127.0.0.1:'+fixture.address().port+'/':'http://gs7.invalid/';
     if(!fixture)await page.route(testOrigin,r=>r.fulfill({contentType:'text/html',body:'<title>Test</title>'}));
     await page.goto(testOrigin);

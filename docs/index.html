@@ -6,8 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <title>插件市场 · GS7 Center</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=archive3">
-<script defer src="market.js?v=archive3"></script>
+<link rel="stylesheet" href="style.css?v=compat1">
+<script defer src="market.js?v=compat1"></script>
 </head>
 <body>
 <header><nav class="wrap"><a class="brand" href="./"><img src="logo.svg" width="35" height="35" alt="">GS7 Center</a>
@@ -29,6 +29,18 @@
 <path fill="#252b46" d="M149 88 136 26 143 29 160 84ZM188 71 180 10 186 13 199 66ZM304 70 318 13 325 10 315 75ZM344 88 359 29 366 26 355 93Z"/>
 <path d="m224 80 24-11 23 10-24 11z" stroke="#ff567a" stroke-width="3"/></g></svg>
 </section>
+<details class="compat" id="compat">
+<summary>选择设备 <span id="selection"></span></summary>
+<p>默认展示开发测试机型。请按路由器后台的信息选择，本站不会连接你的路由器。</p>
+<div class="choices">
+<label>路由器型号<select id="model"><option value="GS7">GS7 标准版</option><option>GS7 Air</option><option>GS7 Pro</option><option>GS7 Pro Max</option><option>其他型号</option></select></label>
+<label>处理器类型<select id="architecture"><option value="arm64">ARM 64 位</option><option>ARM 32 位</option><option>其他或不确定</option></select></label>
+<label>固件版本<select id="firmware"><option>3.0.0.6.102_58624</option><option>其他或不确定</option></select></label>
+<label>软件中心<select id="center"><option>0.1.0-dev</option><option>其他版本</option><option>未安装</option></select></label>
+</div>
+<label class="only"><input id="onlyAvailable" type="checkbox">只显示当前设备可下载的版本</label>
+</details>
+<div id="availability"><span id="status" role="status">正在核对上架信息…</span><button id="retry" hidden>重新检查</button></div>
 <div class="bar"><div class="tabs"><button id="devices" aria-pressed="true">设备插件</button><button id="panels" aria-pressed="false">个人面板</button></div>
 <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" placeholder="搜索当前分类" aria-label="搜索当前分类"></label></div>
 <section id="cards" aria-live="polite"></section>

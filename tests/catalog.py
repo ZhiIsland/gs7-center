@@ -37,3 +37,24 @@ for item in items:
     assert tar == gzip.decompress(sdk.pack_panel(path.read_bytes()))
 assert files | {p.with_suffix('.tar.gz') for p in files} == set((root/'panels').iterdir())
 print('PASS catalog and',len(files),'offline panels in JSON and USTAR')
+
+# Keep the old panel catalog independent of the public download restrictions.
+from datetime import datetime, timezone
+profile = root / 'compatibility.json'
+assert profile.is_file() and not profile.is_symlink() and profile.stat().st_size <= 4096
+policy = json.loads(profile.read_bytes())
+assert set(policy) == {'schema', 'expires', 'target', 'listed'} and type(policy['schema']) is int
+assert policy['schema'] == 1
+assert policy['target'] == {'model':'GS7', 'architecture':'arm64',
+                            'firmware':'3.0.0.6.102_58624', 'center':'0.1.0-dev'}
+expires = datetime.strptime(policy['expires'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+assert expires > datetime.now(timezone.utc), 'Review compatibility before renewing the market'
+reviewed = {'memcheck': {'1.0', '1.1'}, 'ddns-go': {'6.18.2'},
+            'cpu-pulse': {'1.0'}, 'ram-balance': {'1.0'}, 'system-pair': {'1.0'}}
+assert isinstance(policy['listed'], dict)
+for name, versions in policy['listed'].items():
+    assert name in reviewed and isinstance(versions, list)
+    assert len(versions) == len(set(versions)) and set(versions) <= reviewed[name]
+for panel in items:
+    assert panel['version'] in reviewed[panel['id']]
+print('PASS GS7 static market profile and reviewed release subset')
