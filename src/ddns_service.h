@@ -1,3 +1,4 @@
+#include "child_fds.h"
 /* Included only by the privileged, local installer. No HTTP or TCP control. */
 #include <grp.h>
 #include <poll.h>
@@ -260,10 +261,7 @@ static int run_service(const char *cmd){
         /* In particular, do not leak a calling shell's extra FDs to the client. */
         long limit=sysconf(_SC_OPEN_MAX);
         if(limit<3||limit>1048576)return service_error("descriptor_limit");
-#ifdef SYS_close_range
-        if(syscall(SYS_close_range,3U,~0U,0U))
-#endif
-        for(int i=3;i<limit;i++)close(i);
+        if(gs_close_inherited(limit,-1,-1,-1))return service_error("descriptor_limit");
     }
     if(!strcmp(cmd,"status")||!strcmp(cmd,"stop"))return request_service(!strcmp(cmd,"stop"));
     int dir=open_plugin(0);

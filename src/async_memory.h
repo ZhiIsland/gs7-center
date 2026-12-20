@@ -56,14 +56,7 @@ static int gs_job_isolate(int input,int lock,int slot,unsigned seconds){
  nullfd=open("/dev/null",O_RDWR);
  if(nullfd<0)return -1;
  for(i=0;i<3;i++)if(dup2(nullfd,i)<0)return -1;
-#ifdef SYS_close_range
- int highest=input>lock?input:lock;
- if(slot>highest)highest=slot;
- if(!syscall(SYS_close_range,(unsigned)highest+1,~0u,0u))limit=highest+1;
-#endif
- for(i=3;i<limit;i++)
-  if(i!=input&&i!=lock&&i!=slot&&close(i)<0&&errno!=EBADF)return -1;
- return 0;
+ return gs_close_inherited(limit,input,lock,slot);
 }
 
 static int gs_job_token(char id[33]){

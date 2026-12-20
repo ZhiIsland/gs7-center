@@ -19,7 +19,7 @@
 
 与固件编译并行，软件中心已在模拟环境验证手机菜单、窄屏弹窗和监控超时重试。内存诊断运行期间，其他进程仍可读取状态和切换开关。浏览器面板已可离线回退一版，存储弹窗可查看 JFFS 总容量和可用比例。中心工具支持估算安装空间，并可在确认后修复损坏的内存诊断脚本。[插件 SDK](handbook/reference/plugin-sdk.md) 支持打包已审核的内存诊断，安装时显示传输和设备校验阶段。支持从 1.0 升级至 1.1 并离线回退。写入结果未确认时会提示刷新校验，防止按旧状态重复提交。待实机验证。
 
-内存诊断已接入异步接口，页面可以关闭并停止查询。执行时限制资源并检查非 root 身份，待实机验证。市场分设备插件和个人面板，提供 `.tar.gz` 下载。内存诊断在同一张卡片按用途选择版本。[DDNS-Go](handbook/guide.md#ddns-go) 可直接校验官方压缩包，并用本机工具复核暂存程序，支持 HTTPS 管理启停和 IPv4 配置。已做隔离测试，待实机与测试域名验收。固件增加可选[紧凑布局](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/optimization.md)，实际网络表现待测。
+内存诊断已接入异步接口，页面可以关闭并停止查询。执行时限制资源并检查非 root 身份，待实机验证。市场分设备插件和个人面板，提供 `.tar.gz` 下载。内存诊断在同一张卡片按用途选择版本。[DDNS-Go](handbook/guide.md#ddns-go) 可直接校验官方压缩包，并用本机工具复核暂存程序，支持 HTTPS 管理启停和 IPv4 配置。已做隔离测试，待实机与测试域名验收。固件增加可选[紧凑布局](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/optimization.md)，另有[后台子进程启动开销对照](handbook/architecture/overview.md#p9-02-子进程文件描述符)，实际网络表现待测。
 
 [USB 插件目录和交换空间](handbook/reference/usb.md)保留手动命令行工具。P6-07 已将这些操作接入原 HTTPS 后台的「存储空间」弹窗。启动不等待 U 盘，也不自动开启交换区。命令行工具已在 [ARM64 虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/65092ba/docs/validation.md)完成换页和停用验证，网页已通过模拟验证，GS7 实机待验收。**交换区启用后不能拔盘。**
 

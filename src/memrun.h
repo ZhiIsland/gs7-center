@@ -1,3 +1,4 @@
+#include "child_fds.h"
 #ifndef GS_MEMRUN_H
 #define GS_MEMRUN_H
 #include <errno.h>
@@ -73,12 +74,7 @@ static void gs_mem_child(int fd,int output,long limit){
  if(dup2(fd,0)<0||dup2(output,1)<0||fcntl(0,F_SETFD,0)<0||fcntl(1,F_SETFD,0)<0)_exit(126);
  errfd=open("/dev/null",O_WRONLY);
  if(errfd<0||dup2(errfd,2)<0)_exit(126);
-#ifdef SYS_close_range
- if(syscall(SYS_close_range,3u,~0u,0u)<0)
-#endif
- {
-  for(i=3;i<limit;i++)if(close(i)<0&&errno!=EBADF)_exit(126);
- }
+ if(gs_close_inherited(limit,-1,-1,-1))_exit(126);
 #ifdef __linux__
  /* Apply after closing inherited descriptors using the original limit. */
  if(gs_mem_restrict())_exit(126);

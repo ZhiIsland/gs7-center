@@ -37,10 +37,7 @@ static int gs_ddns_command(FILE *out,const char *request){
   sigset_t mask;
   int nullfd=open("/dev/null",O_RDWR);
   if(nullfd<0||dup2(pair[1],0)<0||dup2(async?nullfd:pair[1],1)<0||dup2(nullfd,2)<0)_exit(126);
-#ifdef SYS_close_range
-  if(syscall(SYS_close_range,3U,~0U,0U))
-#endif
-  for(i=3;i<maxfd;i++)close(i);
+  if(gs_close_inherited(maxfd,-1,-1,-1))_exit(126);
   sigemptyset(&mask);sigprocmask(SIG_SETMASK,&mask,NULL);
   for(i=1;i<NSIG;i++)signal(i,SIG_DFL);
   execve(GS_DDNS_CTL,args,env);

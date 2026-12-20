@@ -36,6 +36,8 @@ jobs:
           python3 tests/package_upgrade.py
           python3 tests/runner.py
           python3 tests/async_memory.py
+          cc -std=c11 -Os -Wall -Wextra -Werror tests/child_fds.c -o "$RUNNER_TEMP/gs7-fds"
+          "$RUNNER_TEMP/gs7-fds"
           sh tests/memory_job.sh
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'

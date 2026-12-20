@@ -120,7 +120,7 @@ if __name__ == '__main__':
            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=80m,mode=1777',
            '-v',str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
            '-v',str(ROOT/'src')+':/src:ro','gs7-dev:arm64','sh','-ec',PROBE]
-    cid=subprocess.check_output(cmd,text=True,timeout=20).strip()
+    cid=subprocess.check_output(cmd,text=True,timeout=120).strip()
     try:
         subprocess.run(['docker','start','-ai',cid],input=raw,check=True,timeout=60)
     finally:
