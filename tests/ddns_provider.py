@@ -6,6 +6,7 @@ The test CA, TLS key, host mappings and all listeners live in the isolated
 container. Success means the client made the expected requests only.
 --sustained exercises DNSPod retry, stable address, and changed address in
 separate processes using the default interval and no external network.
+--usb uses the volume worker on mock storage, with no internal client.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -394,9 +395,47 @@ def archive():
     return data.getvalue()
 
 
-def run(payload, scenario):
+def usb_probe():
+    """Run the same provider assertions without a JFFS client at launch."""
+    from volume_ddns import SETUP
+    # Reuse the mocked block-device identity from the volume tests, keeping
+    # the real compiled volume worker, installer and supervisor.
+    setup = SETUP.split('if [ "$(id -u)" != 0 ];')[0]
+    setup = (setup.replace('/work/home','/tmp/test-center').replace('/work/ctl','/tmp/ctl')
+             .replace('cd /work','cd /tmp').replace('-o fixture','-o volume')
+             .replace('result=$(./fixture ', 'result=$(./volume '))
+    setup += r"""
+echo 'MemAvailable: 1048576 kB' >meminfo
+printf '%s\n' "$token" >"$mnt/.gs7-volume-id"
+awk '$5=="/tmp/mnt/fixture"' /proc/self/mountinfo | sed 's/ - tmpfs / - ext4 /' >mountinfo
+run 0 prepare ddns-go 10879138 67108864
+run 0 ddns-export ddns-go
+run 0 ddns-check ddns-go
+usb_start(){
+    ./ctl remove >/dev/null
+    test ! -e test-center/ddns-go/client
+    run 0 ddns-start ddns-go
+    echo "$result" | grep -q '"state":"running_usb"'
+    ./ctl status | grep -q '"state":"running"'
+    test ! -e test-center/ddns-go/client
+}
+echo 'Using verified USB pool with simulated mount identity'
+"""
+    probe = PROBE.replace('./fixture &', setup+'\n./fixture &')
+    probe = probe.replace('./ctl start | grep -q \'"state":"running"\'', 'usb_start')
+    if probe.count('    usb_start\n')!=2 or './ctl start ' in probe or 'usb_start(){' not in probe:
+        raise ValueError('expected two external start paths')
+    # Configuration changes require a verified internal copy. Restore it
+    # between providers, then remove it before each external launch.
+    return probe.replace('if test "$marker" = step-11; then',
+                         'if test "$marker" = step-11; then\n        run 0 ddns-restore ddns-go')
+
+
+def run(payload, scenario, usb=False):
     hosts = ['--add-host=' + name + ':127.0.0.1'
              for name in ('alidns.aliyuncs.com', 'api.ipify.org', 'api.cloudflare.com', 'dnsapi.cn')]
+    extra = ['--tmpfs=/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,mode=0700',
+             '-v',str(ROOT/'tools/volume_probe.c')+':/volume_probe.c:ro'] if usb else []
     cmd = ['docker', 'create', '-i', '--init', '--pull=never', '--platform=linux/arm64',
            '--network=none', '--read-only', '--cap-drop=ALL', '--cap-add=CHOWN',
            '--cap-add=SETUID', '--cap-add=SETGID', '--cap-add=KILL', '--cap-add=FOWNER',
@@ -404,7 +443,7 @@ def run(payload, scenario):
            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=96m,mode=1777',
            '--tmpfs=/rom/etc/ssl/certs:rw,noexec,nosuid,nodev,size=1m,mode=0755',
            '-e', 'SCENARIO=' + scenario, *hosts, '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
-           '-v', str(ROOT/'src')+':/src:ro', 'gs7-dev:arm64', 'sh', '-ec', PROBE]
+           '-v', str(ROOT/'src')+':/src:ro', *extra, 'gs7-dev:arm64', 'sh', '-ec', usb_probe() if usb else PROBE]
     cid = subprocess.check_output(cmd, text=True, timeout=120).strip()
     try:
         subprocess.run(['docker', 'start', '-ai', cid], input=payload, check=True, timeout=440 if scenario else 120)
@@ -415,12 +454,13 @@ def run(payload, scenario):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sustained', action='store_true', help='test one default 300-second cycle in three parallel containers')
+    parser.add_argument('--usb', action='store_true', help='start via the volume worker with no internal executable')
     args = parser.parse_args()
     payload = archive()
     if not args.sustained:
-        return run(payload, '')
+        return run(payload, '', args.usb)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(run, payload, name) for name in ('retry', 'same', 'change')]
+        jobs = [pool.submit(run, payload, name, args.usb) for name in ('retry', 'same', 'change')]
         for job in jobs:
             job.result()
 
