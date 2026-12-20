@@ -35,7 +35,7 @@ jobs:
           python3 tests/runner.py
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: ${{ runner.temp }}/gs7-npm
           key: gs7-npm-${{ runner.os }}-${{ runner.arch }}-playwright-1.56.1

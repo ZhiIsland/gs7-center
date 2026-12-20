@@ -15,7 +15,7 @@
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
-推送检查不包含刷机和完整固件编译。固件仓另有[手动整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
+推送检查不包含刷机和完整固件编译。中心仓 CI 只缓存浏览器测试的 npm 下载。固件仓更新中心指针或构建入口时自动触发[整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
 
 ## 日常开发
 
