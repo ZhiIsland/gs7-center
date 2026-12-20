@@ -93,6 +93,8 @@ sleep 1.5
 check
 test "$first" != "$pid"
 expect stopped stop
+expect cleared clear
+expect configured configure <good
 test ! -e "/proc/$pid"
 expect stopped status
 expect stopped stop

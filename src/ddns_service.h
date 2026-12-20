@@ -201,7 +201,7 @@ static pid_t launch_service(int app,int config,int logfd){
     fexecve(app,args,env);
     _exit(126);
 }
-static void supervise(int sock,int app,int config,int ready){
+static void supervise(int dir,int sock,int app,int config,int ready){
     if(setsid()<0||chdir("/"))_exit(1);
     int null=open("/dev/null",O_RDWR);
     for(int i=0;i<3;i++)if(dup2(null,i)<0)_exit(1);
@@ -238,6 +238,10 @@ static void supervise(int sock,int app,int config,int ready){
             if(root_peer(peer)&&readable(peer,150)&&recv(peer,&cmd,1,0)==1){
                 if(cmd=='Q'){
                     terminate_child(child);
+                    /* A stopped reply permits immediate configuration changes.
+                     * Drop the shared lock before exposing stopped status. */
+                    if(flock(dir,LOCK_UN))_exit(1);
+                    close(dir);
                     close(sock);
                     send(peer,"S",1,MSG_NOSIGNAL);
                     _exit(0);
@@ -283,7 +287,7 @@ static int run_service(const char *cmd){
     if(pid<0)return service_error("fork");
     if(!pid){
         close(pipefd[0]);
-        supervise(sock,app,config,pipefd[1]);
+        supervise(dir,sock,app,config,pipefd[1]);
         _exit(1);
     }
     close(pipefd[1]);
