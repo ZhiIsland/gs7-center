@@ -75,18 +75,19 @@ def install(root):
     return program
 
 
-def apply_rules(program, data, expected):
+def apply_rules(program, data, expected, *, work=None):
+    work = work or program.parent
     # Only fixed test domains. Reject partial, unexpected and excessively large updates.
     require(0 < len(data) <= 65536 and sha(data) == expected, 'rule digest or size')
     names = data.decode('ascii').splitlines()
     require(0 < len(names) <= 2048 and all(
         re.fullmatch(r'[a-z0-9]{1,40}\.gs7\.test', name) for name in names), 'rule format')
-    candidate = program.parent / 'candidate.yaml'
+    candidate = work / 'candidate.yaml'
     try:
         candidate.write_text(CONFIG + ''.join(f'  - "||{name}^"\n' for name in names))
-        subprocess.run([program, '-w', program.parent, '-c', candidate, '--check-config',
+        subprocess.run([program, '-w', work, '-c', candidate, '--check-config',
                         '--no-check-update'], check=True, capture_output=True, timeout=8)
-        candidate.replace(program.parent / 'config.yaml')
+        candidate.replace(work / 'config.yaml')
     finally:
         candidate.unlink(missing_ok=True)
 
@@ -125,8 +126,8 @@ def query(port, name, blocked=False, *, servfail=False, timeout=0.5):
         require(flags & 15 == 0 and answers == 1 and reply.endswith(IP), 'wrong A record')
 
 
-def exercise(root, resolver, crash=False, expanded=False):
-    program = root / 'AdGuardHome'
+def exercise(root, resolver, crash=False, expanded=False, *, program=None):
+    program = program or root / 'AdGuardHome'
     config = root / 'config.yaml'
     with subprocess.Popen([program, '-w', root, '-c', config, '--no-check-update'],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:

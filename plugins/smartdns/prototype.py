@@ -39,13 +39,15 @@ def unpack(archive, directory):
             target.chmod(0o400 if name.endswith('.1') else 0o500)
 
 
-def start(directory):
+def start(directory, *, work=None):
+    directory = directory.absolute()
+    work = work.absolute() if work else directory
     # Reject occupied service ports without stopping or modifying their owner.
     # A successful probe is not a readiness signal. The caller must still query both.
     for protocol in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
         with socket.socket(type=protocol) as check:
             check.bind(BIND)
-    config = directory / 'smartdns.conf'
+    config = work / 'smartdns.conf'
     config.write_text(f'''bind {BIND[0]}:{BIND[1]}
 bind-tcp {BIND[0]}:{BIND[1]}
 server {UPSTREAM[0]}:{UPSTREAM[1]}
@@ -60,5 +62,5 @@ audit-enable no
 ''', encoding='ascii')
     # Use the upstream musl loader explicitly. No absolute library links or system changes.
     return subprocess.Popen(
-        ['./libc.so', '--library-path', '.', './smartdns', '-f', '-p', '-', '-c', str(config)],
-        env={'HOME': str(directory)}, cwd=directory, stdin=subprocess.DEVNULL)
+        [directory / 'libc.so', '--library-path', str(directory), directory / 'smartdns', '-f', '-p', '-', '-c', str(config)],
+        env={'HOME': str(work)}, cwd=work, stdin=subprocess.DEVNULL)

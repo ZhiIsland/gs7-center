@@ -13,6 +13,8 @@ import threading
 import time
 import guard
 import smart
+import plugin_sdk as sdk
+import plugin_store as store
 
 STOCK = (guard.HOST, 53)
 RELAY = (guard.HOST, 15553)
@@ -156,21 +158,62 @@ def fallback(relay):
     print('filtered stock fallback in %.1f ms' % (elapsed * 1000))
 
 
+@contextmanager
+def installed(root, plugin, version, source):
+    package = sdk.pack_v2(Path(source).read_bytes(), plugin, version)
+    guard.require(store.transact(root, plugin, 'install', package) == [version], 'install failed')
+    del package
+    installed_dir = None
+    try:
+        with store.locked(root, plugin) as home:
+            [(active, folder)] = store.current(home, plugin)
+            installed_dir = home / folder
+            guard.require(active == version, 'wrong version')
+            store.inspect(home / folder, plugin, version)
+            # An active service must not lose its program to an uninstall.
+            try:
+                store.transact(root, plugin, 'remove')
+            except BlockingIOError:
+                pass
+            else:
+                raise AssertionError('uninstall accepted while in use')
+            yield home / folder / plugin
+            store.inspect(home / folder, plugin, version)
+    finally:
+        guard.require(not store.transact(root, plugin, 'remove'), 'remove failed')
+        guard.require(not store.transact(root, plugin, 'status'), 'still installed')
+        guard.require(installed_dir is None or not installed_dir.exists(), 'program files remain')
+
+
 def run(root, server, relay):
+    catalog = root / 'store'
+    catalog.mkdir(mode=0o700)
+    with installed(catalog, 'smartdns', '48.5', '/input.tar.gz') as cache:
+        with installed(catalog, 'adguardhome', '1.0.2', '/bundle.tar.gz') as service:
+            exercise(root, server, relay, cache, service / 'AdGuardHome')
+        guard.require((cache / 'smartdns').is_file(), 'removing filter removed cache')
+    print('PASS SDK v2 installation, busy refusal, verified files, independent removal')
+
+
+def exercise(root, server, relay, cache, program):
     smart.UPSTREAM = STOCK
     guard.CONFIG = guard.CONFIG.replace('127.0.0.1:53"', f'127.0.0.1:{RELAY[1]}"')
-    program = guard.install(root)
     rule = (guard.AD + '\n').encode()
-    guard.apply_rules(program, rule, guard.sha(rule))
-    cache = root / 'cache'
-    cache.mkdir()
-    smart.unpack(Path('/input.tar.gz'), cache)
-    with managed(smart.start(cache)) as first:
+    guard.apply_rules(program, rule, guard.sha(rule), work=root)
+    config = root / 'config.yaml'
+    saved = config.read_bytes()
+    try:
+        guard.apply_rules(program, rule[:-1], guard.sha(rule), work=root)
+    except ValueError:
+        guard.require(config.read_bytes() == saved, 'bad rules replaced working config')
+    else:
+        raise AssertionError('bad rules accepted')
+    with managed(smart.start(cache, work=root)) as first:
         ready(first, smart.BIND[1])
         guard.require(server.queries == [guard.GOOD], 'cold query did not reach stock DNS')
         for crash in (True, False):
             server.queries.clear()
-            guard.exercise(root, server, crash=crash)
+            guard.exercise(root, server, crash=crash, program=program)
             expected = [guard.EXTRA, guard.AD, guard.GOOD] if crash else [guard.AD, guard.GOOD]
             guard.require(server.queries == expected, 'unexpected upstream queries')
             guard.require(first.poll() is None, 'filter exit stopped SmartDNS')
@@ -206,7 +249,7 @@ def run(root, server, relay):
             first.kill()
             guard.require(first.wait(timeout=3) == -9, 'cache did not exit')
             fallback(relay)
-            with managed(smart.start(cache)) as second:
+            with managed(smart.start(cache, work=root)) as second:
                 ready(second, smart.BIND[1])
                 recover(relay)
                 before = len(server.queries)
