@@ -134,11 +134,12 @@ async function refreshDevice(operation='status',file){
   if(!plugin)device=null;
   let msg=plugin?'内存诊断操作失败，请刷新设备状态。':'未能确认路由器状态，请检查登录会话后刷新。';
   if(action){
-   retryPackage=file?'local':op;
+   if(submitted&&device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
+   retryPackage=submitted?null:file?'local':op;
    const reason=submitted?'未确认设备写入结果，请先刷新状态，再决定是否重试。':
     file?'未提交到设备。请重新选择有效的 .sh 或 .gs7.json 文件，最大 4 KiB。':
     '未提交到设备。请检查网络和下载内容后重试。';
-   msg=action+'失败。'+(abort.signal.aborted?'请求超时。':'')+reason;
+   msg=action+(submitted?'结果待确认。':'失败。')+(abort.signal.aborted?'请求超时。':'')+reason;
    transferStatus('failed',msg);
   }else if(!device){
    retryPackage=null;transferStatus('idle');
@@ -330,7 +331,7 @@ function render(){
  const mode=device&&device.memcheck;
  if(mode==='installed'||mode==='invalid')items.push(memcheck);
  items.push(...state.plugins);
- $('memTitleGS').textContent='内存诊断 · v'+memoryVersion();
+ $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
  $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
  $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
@@ -430,7 +431,7 @@ function renderDevicePlugin(){
  $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
   invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .sh、.gs7.json 文件，最大 4 KiB。':
   absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 的 .sh 或 .gs7.json 文件，最大 4 KiB。':
-  '请检查登录状态并刷新校验。';
+  device?'写入结果待确认，请点击「刷新校验」查看当前版本。':'请检查登录状态并刷新校验。';
  $('onlineRepairGS').textContent=retryPackage==='repair'?'重试在线修复':'在线修复';
  $('onlineRepairGS').hidden=!invalid;
  $('onlineRepairGS').disabled=updating||!invalid;

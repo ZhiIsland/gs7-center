@@ -48,7 +48,12 @@ static int stage_sync(int fd){
     static int count;
     if(++count==1&&fail("file-sync"))return -1;
     if(count==2&&(fail("dir-sync")||fail("double-failure")))return -1;
-    return fsync(fd);
+    /* Force the compensating replace after a failed directory sync. */
+    if(count==2&&!strncmp(fault,"restore-",8)){errno=EIO;return -1;}
+    int rc=fsync(fd);
+    if(!rc&&((count==1&&fail("after-file-sync"))||
+             (count==2&&fail("after-dir-sync"))))_exit(88);
+    return rc;
 }
 static ssize_t stage_read(int fd,void *buf,size_t n,off_t offset){
     ssize_t count=pread(fd,buf,n,offset);
@@ -56,10 +61,13 @@ static ssize_t stage_read(int fd,void *buf,size_t n,off_t offset){
     return count;
 }
 static int stage_rename(const char *from,const char *to){
+    static int count;
+    if(++count==2&&fail("restore-before-rename"))_exit(88);
     if(fail("before-rename"))_exit(88);
     if(fail("rename")||(triggered&&!strcmp(fault,"double-failure")))return -1;
     int rc=rename(from,to);
     if(!rc&&fail("after-rename"))_exit(88);
+    if(!rc&&count==2&&fail("restore-after-rename"))_exit(88);
     return rc;
 }
 static int snapshot(int fd,unsigned long values[4]){
@@ -153,16 +161,33 @@ def check(root):
         reject(op, 'double-failure')
         expect(new)
         expect(old, reverse)
-        for fault in ('interrupted-write', 'before-rename', 'after-rename'):
+        # Each request starts a fresh process. Crashes model lost replies
+        # and released locks, not power loss or filesystem persistence.
+        for fault, current, leftover in (
+                ('interrupted-write', old, new[:len(new) // 2]),
+                ('after-file-sync', old, new),
+                ('before-rename', old, new),
+                ('after-rename', new, None),
+                ('after-dir-sync', new, None),
+                ('restore-before-rename', new, old),
+                ('restore-after-rename', old, None)):
             request(op, fault, interrupted=True)
-            if fault == 'after-rename':
-                expect(new)
+            paths = {active} if leftover is None else {active, stage}
+            assert set(directory.iterdir()) == paths, fault
+            if leftover is not None:
+                assert stage.read_bytes() == leftover, fault
+            expect(current)
+            assert request(RUN)['memory'][0] == len(current), fault
+            # Neither status nor run may promote or clean a staged file.
+            assert set(directory.iterdir()) == paths, fault
+            if leftover is not None:
+                assert stage.read_bytes() == leftover, fault
+            if current == new:
+                reject(op)  # The transition already happened.
             else:
-                assert stage.exists()
-                expect(old)
-                assert request(RUN)['memory'][0] == len(old)
                 expect(new, op)
-            assert not stage.exists()
+            expect(new)
+            assert set(directory.iterdir()) == {active}, fault
             expect(old, reverse)
         active.write_bytes(b'X' + old[1:])
         r = request()
@@ -201,7 +226,8 @@ def check(root):
     assert request(REMOVE)['memcheck'] == 'absent'
     assert set(directory.iterdir()) == {target}
     print('PASS pinned upgrade and rollback, status, locks, storage faults, '
-          'interrupted writes, retries, invalid content, unsafe links and removal')
+          'interrupted writes, sync and restore, retries, stage cleanup, '
+          'invalid content, unsafe links and removal')
 
 
 if __name__ == '__main__':

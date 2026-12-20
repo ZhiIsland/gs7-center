@@ -29,7 +29,7 @@ const session='gs7-center-shell-'+process.pid;
   const requests=[],packages=[];
   const sdk=fs.readFileSync('docs/plugins/memcheck.gs7.json','utf8');
   const update=fs.readFileSync('docs/plugins/memcheck-1.1.gs7.json','utf8');
-  let version='1.0',updates=0,rollbacks=0,brokenDownload=true;
+  let version='1.0',updates=0,rollbacks=0,brokenDownload=true,loseReply=false;
   let failDownload=true,releaseDownload,releaseInstall;
   const downloadGate=new Promise(resolve=>{releaseDownload=resolve});
   const installGate=new Promise(resolve=>{releaseInstall=resolve});
@@ -87,6 +87,9 @@ const session='gs7-center-shell-'+process.pid;
      memory=[2097152,1572864,0,0];
     }
     if(op==='remove'&&id==='memcheck')memcheck='absent';
+    if(loseReply&&['upgrade','rollback'].includes(op)){
+     loseReply=false;return route.abort('connectionreset');
+    }
     return route.fulfill({json:{ok:true,enabled,memcheck,memory,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
@@ -196,10 +199,18 @@ const session='gs7-center-shell-'+process.pid;
   const localPackage=(body,name='memcheck.sh')=>loc('#packageGS').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});
   const localBundle=body=>localPackage(body,'memcheck.gs7.json');
   await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
-  await localPackage(payload+'x');await page.waitForSelector('#chooseGS:not([disabled])');
+  const refreshUnconfirmed=async()=>{
+   await page.waitForSelector('#pluginStateGS:text("状态未知")');
+   assert.match(await loc(toolStatus).innerText(),/未确认设备写入结果/);
+   for(const id of ['installGS','chooseGS','runGS','removeGS','upgradeGS','rollbackGS','onlineRepairGS']){
+    assert.ok(await loc('#'+id).isDisabled(),id);
+   }
+   await click('#verifyGS');
+   await page.waitForSelector('#verifyGS:not([disabled])');
+  };
+  await localPackage(payload+'x');await refreshUnconfirmed();
   assert.equal(installs,2);assert.equal(memcheck,'absent');
-  assert.match(await loc(toolStatus).innerText(),/未确认设备写入结果/);
-  assert.equal(await loc('#chooseGS').innerText(),'重新选择文件');
+  assert.equal(await loc('#chooseGS').innerText(),'离线安装');
   assert.match(await loc('#healthGS').innerText(),/已连接/);
   await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
   assert.equal(packages.length,1);assert.equal(memcheck,'installed');
@@ -222,11 +233,15 @@ const session='gs7-center-shell-'+process.pid;
   await confirmAction('#rollbackGS',true);
   await page.waitForSelector('#pluginVersionGS:text("v1.0")');
   assert.equal(rollbacks,1);
+  loseReply=true;
   page.once('dialog',dialog=>dialog.accept());
   await localPackage(update,'memcheck-1.1.gs7.json');
+  await refreshUnconfirmed();
   await page.waitForSelector('#pluginVersionGS:text("v1.1")');
   assert.equal(updates,2);
+  loseReply=true;
   await confirmAction('#rollbackGS',true);
+  await refreshUnconfirmed();
   await page.waitForSelector('#pluginVersionGS:text("v1.0")');
   assert.equal(rollbacks,2);assert.equal(runs,2);
   await click('#runGS');await page.waitForSelector('#gsBody:has-text("未启用交换空间")');
@@ -245,7 +260,7 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(packages.length,1);assert.equal(repairs,0);
   page.once('dialog',d=>d.dismiss());await localPackage(payload);assert.equal(repairs,0);
   page.once('dialog',d=>d.accept());await localPackage(payload+'x');
-  await page.waitForSelector('#msgGS:text("修复失败")');
+  await refreshUnconfirmed();
   assert.equal(memcheck,'invalid');assert.equal(repairs,1);
   page.once('dialog',d=>d.accept());await localPackage(payload);
   await page.waitForSelector('#pluginStateGS:text("已安装")');
