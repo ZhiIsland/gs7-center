@@ -26,7 +26,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   const jobId='6'.repeat(32);
   const script=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V1)'],{cwd:root}).toString();
   const script11=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V11)'],{cwd:root}).toString();
-  let version='1.0',onlineBytes;
+  let version='1.0',onlineBytes,mem='1.1';
   await ctx.route('**/*',async route=>{
    const req=route.request(),uri=new URL(req.url());
    if(uri.href==='https://zhiisland.github.io/gs7-center/plugins/uptime-1.1.tar.gz'){
@@ -63,7 +63,11 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     else assert.equal(body,'schedule:status');
     return route.fulfill({json:{ok:true,at:'09:00',action:plan==='absent'?'none':'memory',state:plan,enabled:plan==='waiting',value:null}});
    }
-   if(body==='install:uptime\n'+script)state='installed';
+   if(body==='rollback:memcheck')mem='1.0';
+   else if(body==='remove:memcheck')mem='';
+   else if(body==='install:memcheck\n'+read('docs/plugins/memcheck.sh'))mem='1.0';
+   else if(body==='upgrade:memcheck\n'+read('docs/plugins/memcheck-1.1.sh'))mem='1.1';
+   else if(body==='install:uptime\n'+script)state='installed';
    else if(body==='upgrade:uptime\n'+script11)version='1.1';
    else if(body==='rollback:uptime')version='1.0';
    else if(body==='repair:uptime\n'+script11)state='installed';
@@ -78,7 +82,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
    }else assert.equal(body,'status');
    if(lose){lose=false;return route.abort()}
    return route.fulfill({json:{ok:true,enabled:{monitor:1,storage:1,tools:1,accel:1,subnet:1},
-    jffs:[20480,32768],trafficAvailable:true,memcheck:'installed',memcheckVersion:'1.1',
+    jffs:[20480,32768],trafficAvailable:true,memcheck:mem?'installed':'absent',memcheckVersion:mem,memcheckRollback:Number(mem==='1.1'),
     uptime:state,uptimeVersion:state==='installed'?version:'',uptimeRollback:Number(version==='1.1'),uptimeRepairVersion:state==='invalid'?version:'',uptimeAsync:1,pluginPreferences:prefs,ddnsGo:{control:true,state:"present",upload:true,download:true},ddnsAuto:true,dailyCheck:true,diagnosticCancel:true,...extra}});
   });
   await page.goto(base);
@@ -142,7 +146,25 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await page.waitForSelector('#ratesGS output:has-text("接收")',{timeout:7500});
   await click('#gsClose');
   const done=samples;prefs=true;await click('#refreshgs');await click('#toolsGS');
-  await click('#preferencesOpenGS');
+  await click('#memManageGS');
+  await page.waitForSelector('#gsMeta:has-text("已安装 v1.1")');
+  page.once('dialog',d=>d.accept());await press('回退到 1.0');
+  await page.waitForSelector('#gsBody:has-text("已恢复到 1.0")');
+  assert.ok(await page.evaluate(()=>document.querySelector('#gsModal').scrollWidth<=document.querySelector('#gsModal').clientWidth+1));
+  if(process.env.GS7_CAPTURE_DETAILS){
+   fs.mkdirSync(path.join(root,'out'),{recursive:true});
+   await page.screenshot({path:path.join(root,'out','memory-detail-mobile.png')});
+  }
+  page.once('dialog',d=>d.accept());await press('卸载插件');
+  await page.waitForSelector('#gsBody:has-text("已卸载")');
+  await click('#gsClose');await click('#marketGS');await click('#memDetailGS');
+  const localMemory=v=>page.locator('#gsBody input[type=file]').setInputFiles({buffer:read('docs/plugins/memcheck-'+v+'.tar.gz'),name:'memory.tar.gz',mimeType:'application/gzip'});
+  await localMemory('1.1');await page.waitForSelector('#gsBody:has-text("未提交到设备")');assert.equal(mem,'');
+  await localMemory('1.0');await page.waitForSelector('#gsBody:has-text("安装完成")');
+  page.once('dialog',d=>d.accept());await localMemory('1.1');
+  await page.waitForSelector('#gsBody:has-text("已更新到 1.1")');
+  assert.equal(mem,'1.1');assert.equal(state,'installed');
+  await press('显示设置');
   await page.locator('#pref-uptime').selectOption('compact');
   await click('#gsBody .row:has(#pref-uptime) .primaryGS');
   await page.waitForSelector('#prefResultGS:has-text("系统运行时间显示设置已保存")');
@@ -152,7 +174,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await page.locator('#gsBody .row:has(#pref-memcheck)').getByText('恢复默认').click();
   await page.waitForFunction(()=>document.querySelector('#pref-memcheck').value==='MiB');
   assert.equal(format,'compact');bad=false;seconds=90061;
-  await click('#gsClose');await click('#uptimeOpenGS');await press('查看运行时间');await result('1 天 01:01:01');
+  await click('#gsClose');await click('#toolsGS');await click('#uptimeOpenGS');await press('查看运行时间');await result('1 天 01:01:01');
   await click('#gsClose');await click('#ddnsOpenGS');
   await page.waitForSelector('#ddnsBootGS:enabled');
   page.once('dialog',d=>d.dismiss());await click('#ddnsBootGS');assert.equal(boot,false);

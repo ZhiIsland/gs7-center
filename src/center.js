@@ -218,6 +218,59 @@ async function refreshDevice(operation='status',file){
 function confirmRemoval(){
  return confirm(device.memcheck==='invalid'?'从路由器移除校验异常的内存诊断文件？移除后需重新安装。':'从路由器卸载内存诊断？');
 }
+function memoryDetails(message=''){
+ if(updating)return;
+ resetDialog();
+ const panel=$('gsBody'),actions=$('gsActions'),stamp=generation;
+ const mode=device?.memcheck,installed=mode==='installed',broken=mode==='invalid';
+ const version=installed?memoryVersion():'1.0';
+ const upgrade=installed&&device.memcheckVersion==='1.0';
+ const rollback=installed&&version==='1.1'&&device.memcheckRollback===1;
+ const current=()=>modal.open&&generation===stamp;
+ $('gsTitle').textContent=memcheck.name;
+ $('gsMeta').textContent='内置空间 · '+(installed?'已安装 v'+version:broken?'需要修复':mode==='absent'?'未安装':'待确认');
+ icon($('gsIcon'),memcheck);
+ add(panel,'p','查看还剩多少内存、虚拟内存是否在用。仅在检查时运行，不会更改上网设置。');
+ add(panel,'small','程序小于 1 KB · 无需 U 盘 · 不会开机自启');
+ const result=add(panel,'output',message,'transferGS');
+ result.setAttribute('role','status');
+ const control=(label,fn)=>button(actions,label,fn);
+ async function change(op,file){
+  if(!current()||updating)return;
+  if(op==='remove'&&!confirmRemoval())return;
+  if(op==='rollback'&&!confirm('恢复到内存诊断 1.0？显示设置会保留。'))return;
+  if(op==='upgrade'&&!confirm('更新到内存诊断 1.1？之后可以离线回退。'))return;
+  if(op==='repair'&&!confirm('用内存诊断 1.0 替换损坏的文件？修复后可再更新。'))return;
+  for(const b of actions.querySelectorAll('button'))b.disabled=true;
+  result.textContent='正在确认设备状态…';
+  const info=await refreshDevice(op==='status'?'status':op+':memcheck',file);
+  if(!current())return;
+  const success={install:'安装完成。点「运行诊断」查看结果。',upgrade:'已更新到 1.1。',repair:'修复完成。',remove:'已卸载。',rollback:'已恢复到 1.0。',status:'状态已刷新。'};
+  memoryDetails(info?success[op]:$('msgGS').textContent||'请刷新设备状态。');
+  if(!info)$('gsBody').querySelector('output').dataset.state='failed';
+ }
+ if(installed){
+  control('运行诊断',showMemory).className='primaryGS';
+  if(canPrefer())control('显示设置',showPreferences);
+  if(rollback)control('回退到 1.0',()=>change('rollback'));
+ }
+ if(mode==='absent'||upgrade||broken){
+  const op=upgrade?'upgrade':broken?'repair':'install';
+  add(panel,'p',upgrade?'1.1 版兼容没有虚拟内存统计的系统。':broken?'修复会恢复到 1.0 版。':'在线安装会从插件市场下载 1.0 版，安装后不会自动运行。');
+  control(upgrade?'更新到 1.1':broken?'在线修复':'在线安装',()=>change(op)).className=installed?'':'primaryGS';
+  const file=add(panel,'input');file.type='file';file.accept='.tar.gz';file.hidden=true;
+  file.onchange=()=>{const f=file.files[0];file.value='';if(!f||!current())return;
+   if(!/\.tar\.gz$/i.test(f.name)){result.textContent='请选择 .tar.gz 压缩包，无需解压。';return}
+   change(op,f);
+  };
+  control(upgrade?'选择本地更新包':broken?'选择本地修复包':'选择本地安装包',()=>file.click());
+ }
+ if(installed||broken)control('卸载插件',()=>change('remove')).className='dangerGS';
+ if(!installed&&!broken&&mode!=='absent')control('刷新设备状态',()=>change('status')).className='primaryGS';
+ control('关闭',()=>modal.close());
+ if(!modal.open)modal.showModal();
+}
+$('memDetailGS').onclick=$('memManageGS').onclick=()=>memoryDetails();
 function showMemory(){
  resetDialog();
  const panel=$('gsBody'),buttons=$('gsActions'),stamp=generation;
@@ -227,19 +280,19 @@ function showMemory(){
  icon($('gsIcon'),memcheck);
  const remove=button(buttons,'卸载插件',async()=>{
   if(!confirmRemoval())return;
-  remove.disabled=run.disabled=true;
+  manage.disabled=remove.disabled=run.disabled=true;
   const result=await refreshDevice('remove:memcheck');
   if(stamp!==generation||!modal.open)return;
   if(result)modal.close();
-  else{remove.disabled=false;run.disabled=!valid;panel.replaceChildren();add(panel,'p','卸载失败，请刷新设备状态。')}
+  else{manage.disabled=remove.disabled=false;run.disabled=!valid;panel.replaceChildren();add(panel,'p','卸载失败，请刷新设备状态。')}
  });
  remove.className='dangerGS';
  const run=button(buttons,'刷新诊断',async()=>{
-  remove.disabled=run.disabled=true;
+  manage.disabled=remove.disabled=run.disabled=true;
   panel.replaceChildren();add(panel,'p','正在运行内存诊断…').setAttribute('role','status');
   const result=await refreshDevice('run:memcheck');
   if(stamp!==generation||!modal.open)return;
-  remove.disabled=run.disabled=false;
+  manage.disabled=remove.disabled=run.disabled=false;
   panel.replaceChildren();
   if(!result){add(panel,'p',$('msgGS').textContent).setAttribute('role','alert');return}
   ['物理内存','可用内存','交换空间','空闲交换空间'].forEach((label,i)=>{
@@ -251,6 +304,8 @@ function showMemory(){
   add(panel,'p',result.memory[2]?'当前已启用交换空间。':'当前未启用交换空间。');
  });
  run.className='primaryGS';run.disabled=!valid;
+ const manage=button(buttons,'管理插件',()=>memoryDetails());
+ manage.disabled=valid;
  button(buttons,'关闭',()=>modal.close());
  modal.showModal();
  if(valid)run.click();
@@ -423,6 +478,7 @@ function showUptime(){
   control('安装到路由器',()=>act('install')).className='primaryGS';
  }else if(installed){
   control('查看运行时间',()=>act('run')).className='primaryGS';
+  if(canPrefer())control('显示设置',showPreferences);
   if(upgrade){
    add(panel,'p','1.1 版能识别更多开机时间格式。可离线更新，保留显示设置。');
    control('更新到 1.1',()=>act('upgrade'));
@@ -1166,6 +1222,7 @@ function render(){
  $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
  $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
+ $('memDetailGS').disabled=$('memManageGS').disabled=updating;
  $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
  $('refreshgs').disabled=updating;
  list.replaceChildren();

@@ -62,6 +62,8 @@
 #gs #devicePluginGS .locationGS dd{font:13px/1.6 monospace;overflow-wrap:anywhere}
 #gs #devicePluginGS:not([data-state="installed"]) #pluginStateGS{color:var(--muted)}
 #gs #devicePluginGS[data-state="invalid"] #pluginStateGS,#gs #devicePluginGS[data-state="invalid"] #pluginCheckGS{color:#ffb76f}
+#gs #memDetailGS{padding:3px 8px;font-size:13px}
+#gs #gsBody .transferGS{width:100%}
 #gs .transferGS:not(:empty){margin:10px 0;font-size:13px}
 #gs .transferGS[data-state="busy"]{color:#9dccff}
 #gs .transferGS[data-state="failed"]{color:#ffbb87}
@@ -226,7 +228,7 @@
 <h2>设备插件</h2>
 <article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2 id="memTitleGS">内存诊断 · v1.0</h2>
 <p>查看路由器还剩多少内存。点开才会检查，无需 U 盘。</p>
-<small id="memStateGS"></small><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
+<small id="memStateGS"></small> <button id="memDetailGS" type="button" aria-haspopup="dialog">查看详情</button><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
 <article><img class="glyph" alt="" src="/images/gs7-center/subnet.png"><div><h2>DDNS-Go</h2>
 <p>家里的公网地址变了，也能让同一个域名指向新地址。需要自己的域名。</p>
 <small>打开后可查看安装条件。安装后需手动启动。</small></div>
@@ -249,7 +251,7 @@
 <article id="dailyToolGS" hidden><div class="row"><h2>每日检查</h2><button type="button" id="dailyOpenGS" aria-haspopup="dialog">设置计划</button></div></article>
 <article id="uptimeToolGS" hidden><div class="row"><h2>系统运行时间</h2><button type="button" id="uptimeOpenGS" aria-haspopup="dialog">管理插件</button></div></article>
 <article id="devicePluginGS">
-<div class="row"><h2>设备插件管理</h2><small id="pluginStateGS" role="status"></small></div>
+<div class="row"><h2>设备插件管理</h2><button id="memManageGS" type="button" aria-haspopup="dialog">管理内存诊断</button><small id="pluginStateGS" role="status"></small></div>
 <dl>
 <div><dt>插件</dt><dd>内存诊断</dd></div>
 <div><dt>已安装版本</dt><dd id="pluginVersionGS"></dd></div>
