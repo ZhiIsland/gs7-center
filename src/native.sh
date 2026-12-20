@@ -4,7 +4,7 @@ cd router/httpd
 cp -a "$PWD" /tmp/httpd
 cd /tmp/httpd
 ln -s "$SRCBASE/router/common.mak" ../common.mak
-cp /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h .
+cp /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h .
 python3 /src/httpd.py
 make -j2 web.o httpd.o
 make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link
@@ -20,3 +20,19 @@ done
 grep -a -q gs7_center.cgi httpd
 grep -a -q X-GS7-Center httpd
 cp httpd /build/httpd
+
+# Build only the offline installer. The upstream client stays outside the image.
+openssl="$SRCBASE/router/openssl"
+target="$SRCBASE/router/aarch64-musl/target"
+"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -I/src -I"$openssl/include" \
+ -fPIE -pie -Wl,-z,relro,-z,now -o gs7-ddns-install /ddns_install.c -L"$openssl" -lcrypto
+"$bin-strip" gs7-ddns-install
+"$bin-readelf" -h gs7-ddns-install | grep AArch64
+"$bin-readelf" -l gs7-ddns-install | grep -F '[Requesting program interpreter: /lib/ld-musl-aarch64.so.1]'
+test -s "$target/lib/ld-musl-aarch64.so.1"
+"$bin-readelf" -d gs7-ddns-install | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/installer-deps
+printf '%s\n' libc.so libcrypto.so.1.1 libgcc_s.so.1 | diff - /tmp/installer-deps
+while read -r dep; do
+ test -s "$target/lib/$dep" || test -s "$target/usr/lib/$dep"
+done </tmp/installer-deps
+install -m 0644 gs7-ddns-install /build/gs7-ddns-install

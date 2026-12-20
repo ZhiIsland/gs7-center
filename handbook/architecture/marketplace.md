@@ -4,17 +4,20 @@
 
 ## 现状
 
-[GitHub Pages](https://zhiisland.github.io/gs7-center/) 从 `ZhiIsland/gs7-center` 的 `main` 分支 `docs/` 发布。站点提供搜索和下载，设备安装由路由器管理页发起。工程手册位于 `handbook/`，不参与站点发布。
+[GitHub Pages](https://zhiisland.github.io/gs7-center/) 从 `ZhiIsland/gs7-center` 的 `main` 分支 `docs/` 发布。站点按「设备插件」「个人面板」分栏，搜索范围是当前分类。`docs/market.js` 动态生成详情和下载链接。内存诊断只有一张卡片，详情中选择首次安装或修复 1.0、从 1.0 升级到 1.1。DDNS-Go 只链接[离线准备指南](../guide.md#ddns-go)。设备安装由路由器管理页发起。工程手册位于 `handbook/`，不参与站点发布。
 
 | 路径 | 用途 |
 | --- | --- |
 | `docs/catalog.json` | 浏览器面板目录。结构为 `schema: 1` 和 `plugins`，上限 64 KiB、100 项 |
 | `docs/panels/<id>.json` | 离线面板文件，保留 `id`、`name`、`version`、`metrics`，去掉目录中的 `description`。单份上限 4 KiB，每个浏览器站点最多 20 份 |
-| `docs/plugins/memcheck.gs7.json` | [清单 v1](../reference/plugin-sdk.md) 和同一份脚本组成的离线包，当前 938 字节 |
-| `docs/plugins/memcheck-1.1.gs7.json` | 1170 字节的升级包。只允许支持该版本的中心从有效的 1.0 升级，回退使用固件内的 1.0 |
+| `docs/panels/<id>.tar.gz` | 市场下载的个人面板包，只有 `panel.json` |
+| `docs/plugins/memcheck-1.0.tar.gz` | 首次安装或修复，压缩后 634 字节 |
+| `docs/plugins/memcheck-1.1.tar.gz` | 从有效的 1.0 升级，压缩后 730 字节 |
+| `docs/plugins/memcheck.gs7.json` | [清单 v1](../reference/plugin-sdk.md) 和同一份脚本组成的旧版离线包，当前 938 字节 |
+| `docs/plugins/memcheck-1.1.gs7.json` | 1170 字节的旧版升级包。只允许支持该版本的中心从有效的 1.0 升级，回退使用固件内的 1.0 |
 | `docs/plugins/memcheck.sh` | 单独的设备诊断包，固件固定审核摘要，不能通过面板目录替换 |
 
-`src/center.js` 在用户打开市场或刷新时请求目录，超时 7 秒。点击安装设备插件才下载脚本，下载与同源提交共用 10 秒预算。跨域请求省略凭据和 Referer，拒绝重定向。站点仍可见来源 IP 和浏览器发送的 Origin。市场断网时可用本地面板与离线导入。
+`src/center.js` 在用户打开市场或刷新时请求目录，超时 7 秒。选择安装、升级或修复后才下载相应的压缩包，下载与同源提交共用 10 秒预算。跨域请求省略凭据和 Referer，拒绝重定向。站点仍可见来源 IP 和浏览器发送的 Origin。市场断网时可用本地面板与离线导入。
 
 市场只允许将本地面板更新到更高版本。确认时显示两个版本，面板列表和每个面板的一份旧定义同次写入浏览器存储。回退保留停用状态并清除备份。加载时忽略损坏、重复或版本不低于当前定义的备份。此机制不适用于设备程序。
 
@@ -31,4 +34,4 @@
 
 ## 验收
 
-`tests/catalog.py` 检查面板目录与离线文件一致性。`tests/package_catalog.py` 对照固定摘要与长度检查内存诊断文件、市场下载链接和安装地址。`tests/ui.cjs` 模拟后台安装、更新、错误包和断网。`tests/pages.cjs` 检查线上搜索、下载、窄屏和跨域读取。ddns-go 上架前另测错误架构、超限、下载中断、摘要不匹配、旧目录缓存和版本撤回，确认拒绝安装且原服务不受影响。
+`tests/catalog.py` 检查面板目录与离线文件一致性。`tests/package_catalog.py` 对照固定摘要与长度检查内存诊断文件和安装地址。`tests/ui.cjs` 模拟后台安装、更新、错误包和断网。`tests/pages.cjs` 检查市场分类、搜索、动态下载链接、窄屏和跨域读取。ddns-go 上架前另测错误架构、超限、下载中断、摘要不匹配、旧目录缓存和版本撤回，确认拒绝安装且原服务不受影响。

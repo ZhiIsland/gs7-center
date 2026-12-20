@@ -38,7 +38,11 @@ Linux 接口返回 `memcheckAsync: 1` 时，页面提交 `start:memcheck`，取�
 
 ## 唯一新增候选 ddns-go
 
-[上游 v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) 已做 Linux ARM64 静态检查及隔离容器启动观察。未接入安装、配置或真实 DNS 更新。不得将现有内存诊断执行路径扩展为常驻服务。
+[上游 v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) 已做 Linux ARM64 静态检查及隔离容器启动观察。本轮只接入离线准备和只读检查，未接入配置、启动或真实 DNS 更新。不得将现有内存诊断执行路径扩展为常驻服务。
+
+[安装器](../../tools/ddns_install.c) 的固件目标路径为 `/usr/sbin/gs7-ddns-install`。仅允许本机 root 用 `install` 提交固定版本原始字节，或用 `remove` 移除暂存文件。安装器独立核对摘要、长度、目录、锁与空间，先同步并回读，再重命名。重复写入相同内容可跳过。若返回 `commit_unknown`，需先核实实际文件。以上动作均不会启动客户端。
+
+`ddnsGo` 状态包含 `state`、`freeKiB`、`requiredKiB`。状态值为 `absent`、`present`、`invalid` 或 `unknown`。设备探测只看元数据，`present` 不代表摘要通过。浏览器在本地核对用户选择的文件，管理接口不接收客户端程序。
 
 `tests/ddns_mock.py` 以原版 `-noweb` 客户端验证[自定义回调](https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143)。断网对照组停在联网检查。仅在五个测试容器内将探测域名解析到回环后，客户端读取模拟 IPv4 地址并提交 A 记录请求，分别记录 HTTP 200 成功和 503 失败。恢复组将轮询间隔缩至 2 秒，同一进程在收到 503 后重新读取地址，再次提交相同记录并收到 200。地址变化组连续读取相同 IPv4 两次，再读取新地址，仅首次和地址变化后各提交一次。IPv6 组通过 ::1 取得文档地址并提交 AAAA 记录到本地模拟服务。没有模拟真实 WAN 重连。回调结果不能证明权威 DNS 记录已生效。
 
@@ -57,6 +61,6 @@ Linux 接口返回 `memcheckAsync: 1` 时，页面提交 `start:memcheck`，取�
 
 - 在中心仓根目录运行 `python3 tests/package_lock.py`。临时测试程序控制执行器停留时间，以独立进程检查状态、开关、重复安装、运行与删除冲突，以及成功、失败和请求进程终止后的重试。该用例不模拟原厂 HTTP 调度。
 - 子进程超时与回收另见[执行边界](security.md)。
-- 既有接口和页面回归参照 `tests/api.py`、`tests/arm.sh`、`tests/run.sh`。这些测试不覆盖 ddns-go。
+- 既有接口和页面回归参照 `tests/api.py`、`tests/arm.sh`、`tests/run.sh`。这些测试不能证明 DDNS-Go 已在真机部署或更新解析。
 - 用隔离测试域名验证首次更新、记录未变、凭据失效和网络中断。界面必须区分进程存活、最近成功更新时间和更新失败原因。
 - 覆盖并发安装、重复启停、升级中断、配置回退、重启恢复和卸载。确认没有第二个实例、额外管理端口或遗留凭据。具体服务商与健康检查判据待规划确认。

@@ -1,5 +1,8 @@
 """Check the SDK wire format, firmware pin, input bounds and offline CLI."""
+import gzip
 import hashlib
+import io
+import tarfile
 import json
 from pathlib import Path
 import re
@@ -148,3 +151,46 @@ for reviewed in (script, upgrade_script):
 sample(script, memory)
 sample(upgrade_script, memory, b'1024 700 0 0\n')
 print('PASS SDK 1.1 CLI and pin, mixed-package rejection, both versions on stdin fixtures')
+
+
+def check_archive(raw, members):
+    assert raw[:8] == bytes.fromhex('1f8b080000000000')
+    data = gzip.decompress(raw)
+    assert len(data) == 10240
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as package:
+        assert package.getnames() == list(members)
+        for item in package:
+            assert item.type == tarfile.REGTYPE and item.mode == 0o644
+            assert item.uid == item.gid == item.mtime == 0
+            assert not item.uname and not item.gname and not item.pax_headers
+            assert data[item.offset+257:item.offset+265] == b'ustar\x0000'
+            assert package.extractfile(item).read() == members[item.name]
+    return data
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    for source, manifest in [(SCRIPT, meta), (upgrade_path, upgrade_meta)]:
+        version = manifest['version']
+        package = root/f'memcheck-{version}.tar.gz'
+        assert cli('pack', source, package, '--version', version) == manifest
+        assert cli('verify', package) == manifest
+        packed = package.read_bytes()
+        assert packed == sdk.pack_tar(source.read_bytes(), version=version)
+        data = check_archive(packed, {'manifest.json': wire(manifest),
+                                      'memcheck.sh': source.read_bytes()})
+        for bad in [packed[:-1], packed + b'\x00', packed + packed, packed.ljust(4097),
+                    packed[:4] + b'1234' + packed[8:], sdk.compress(data + b'\x00'),
+                    sdk.compress(data.replace(b'awk', b'xxx')),
+                    sdk.compress(data.replace(b'manifest.json', b'../unsafe.txt')),
+                    sdk.compress(data[:1024] * 2 + data[2048:]),
+                    sdk.compress(data[:-1] + b'x'), sdk.compress(bytes(1024 * 1024))]:
+            reject(sdk.verify, bad)
+    panel = ROOT/'docs/panels/cpu-pulse.json'
+    output = root/'panel.tar.gz'
+    assert cli('pack-panel', panel, output) == json.loads(panel.read_bytes())
+    check_archive(output.read_bytes(), {'panel.json': panel.read_bytes()})
+    reject(sdk.verify, output.read_bytes())
+    for bad in [raw, b'{}', b'x' * 4097, panel.read_bytes().replace(b'cpu-pulse', b'memcheck')]:
+        reject(sdk.pack_panel, bad)
+print('PASS deterministic USTAR, CLI, panel isolation, bounded gzip and tamper rejection')

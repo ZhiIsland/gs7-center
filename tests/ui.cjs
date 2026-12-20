@@ -25,13 +25,16 @@ const session='gs7-center-shell-'+process.pid;
     document.getElementById('FormTitle').style.height='1986px';
    };
   `;
-  let mobile=false;
+  let mobile=false,ddnsGo,networkCount=0;
   let i=0,usage=0;
   const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
   const requests=[],packages=[];
   const sdk=fs.readFileSync('docs/plugins/memcheck.gs7.json','utf8');
   const update=fs.readFileSync('docs/plugins/memcheck-1.1.gs7.json','utf8');
+  const v10=fs.readFileSync('docs/plugins/memcheck-1.0.tar.gz'),v11=fs.readFileSync('docs/plugins/memcheck-1.1.tar.gz');
+  const panelRequests=[];
+  let panelOverride;
   let version='1.0',updates=0,rollbacks=0,brokenDownload=true,loseReply=false;
   let failDownload=true,releaseDownload,releaseInstall;
   const downloadGate=new Promise(resolve=>{releaseDownload=resolve});
@@ -49,17 +52,23 @@ const session='gs7-center-shell-'+process.pid;
     'alpine:3.22','sleep','90');
   }
   await ctx.route('**/*',async route=>{
+   networkCount++;
    const url=new URL(route.request().url()),name=url.pathname.slice(1);
-   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh'){
+   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.0.tar.gz'){
     if(failDownload){failDownload=false;return route.abort()}
     packages.push(route.request());
     await downloadGate;
-    return route.fulfill({body:payload,headers:{'Access-Control-Allow-Origin':'*'}});
+    return route.fulfill({body:v10,contentType:'application/gzip',headers:{'Access-Control-Allow-Origin':'*'}});
    }
-   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.gs7.json'){
-    const body=brokenDownload?update.replace('1.1','1.2'):update;
+   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.tar.gz'){
+    const body=brokenDownload?v11.subarray(0,17):v11;
     brokenDownload=false;
     return route.fulfill({body,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
+   if(url.href===new URL('panels/cpu-pulse.tar.gz',marketURL).href){
+    panelRequests.push(route.request());
+    const body=panelOverride||fs.readFileSync('docs/panels/cpu-pulse.tar.gz');
+    return route.fulfill({body,contentType:'application/gzip',headers:{'Access-Control-Allow-Origin':'*'}});
    }
    if(url.href===marketURL){
     requests.push(route.request());
@@ -111,7 +120,7 @@ const session='gs7-center-shell-'+process.pid;
     if(loseReply&&['upgrade','rollback'].includes(op)){
      loseReply=false;return route.abort('connectionreset');
     }
-    return route.fulfill({json:{ok:true,enabled,memcheck,memory,memcheckAsync,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1,...job}});
+    return route.fulfill({json:{ok:true,enabled,memcheck,memory,ddnsGo,memcheckAsync,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1,...job}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
    if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync(input+'/'+name)});
@@ -130,12 +139,12 @@ const session='gs7-center-shell-'+process.pid;
   await page.waitForSelector('#disksGS b');
   if(container){
    await click('#toolsGS');
-   const upload=(body,name)=>loc('#packageGS').setInputFiles({name,mimeType:'application/json',buffer:Buffer.from(body)});
-   await upload(sdk,'memcheck.gs7.json');
+   const upload=(body,name)=>loc('#packageGS').setInputFiles({name,mimeType:'application/gzip',buffer:body});
+   await upload(v10,'memcheck-1.0.tar.gz');
    for(const version of ['1.0','1.1']){
     if(version==='1.1'){
      page.once('dialog',d=>d.accept());
-     await upload(update,'memcheck-1.1.gs7.json');
+     await upload(v11,'memcheck-1.1.tar.gz');
     }
     await page.waitForSelector('#pluginVersionGS:text("v'+version+'")');
     await click('#runGS');
@@ -158,7 +167,7 @@ const session='gs7-center-shell-'+process.pid;
   }
   assert.equal(await loc('.tileGS[data-id]').count(),5);
   await page.waitForFunction(()=>[...document.querySelectorAll('.tileGS img')].filter(x=>x.naturalWidth).length===6);
-  const shot=async name=>{await page.mouse.move(1,1);await page.screenshot({path:report+'/'+name+'.png',fullPage:true})};
+  const shot=async (name,fullPage=true)=>{await page.mouse.move(1,1);await page.screenshot({path:report+'/'+name+'.png',fullPage})};
   assert.match(await loc('#disksGS').innerText(),/无需连接 U 盘/);
   await shot('preview');assert.equal(i,0);
   await page.clock.install();
@@ -180,22 +189,39 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('.tileGS[data-id]').count(),4);
   await click('#allgs');await open('storage');await click('#gsActions button:text("启用插件")');
   await page.waitForSelector('#disksGS b');await click('#toolsGS');
+  // An older HTTP backend exposes neither ddnsGo metadata nor WebCrypto.
+  await click('#ddnsOpenGS');
+  assert.match(await loc('#ddnsCheckGS').innerText(),/未提供状态/);
+  assert.match(await loc('#ddnsResultGS').innerText(),/HTTPS/);
+  assert.ok(await loc('#ddnsCheckGS button').isDisabled());
+  await click('#gsClose');
   const upload=p=>loc('#importgs').setInputFiles({name:'memory.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(p))});
   const m={id:'custom',name:'自定义面板',version:'1.0',metrics:['free']};
   await upload({...m,script:'invalid'});await page.waitForSelector('#msgGS:text("无效")');
   await upload(m);await page.waitForSelector('#exportGS');
-  const download=async selector=>{
+  const download=async (selector,filename)=>{
    const [file]=await Promise.all([page.waitForEvent('download'),click(selector)]);
-   return fs.readFileSync(await file.path(),'utf8');
+   if(filename)assert.equal(file.suggestedFilename(),filename);
+   return fs.readFileSync(await file.path());
   };
-  assert.deepEqual(JSON.parse(await download('#exportGS')),m);
+  const exported=await download('#exportGS','custom.tar.gz'),example=await download('#exampleGS','memory.tar.gz');
+  const execFile=require('node:child_process').execFileSync;
+  const unpack=input=>JSON.parse(execFile('tar',['-xzOf','-','panel.json'],{input}));
+  assert.deepEqual(unpack(exported),m);
+  assert.equal(unpack(example).id,'memory');
   await click('#refreshgs');await page.waitForSelector('#healthGS:text("已连接")');
   await shot('tools');
-  assert.match(await download('#downloadGS'),/已导入/);await click('#clearGS');
+  assert.match((await download('#downloadGS')).toString(),/已导入/);await click('#clearGS');
   assert.equal(await loc('#logsGS').innerText(),'暂无记录');
   await click('#homeGS');await loc('#querygs').fill('custom');assert.equal(await loc('.tileGS').count(),1);
   await open('custom');page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载面板")');
   assert.equal(await loc('.tileGS').count(),0);
+  const importArchive=buffer=>loc('#importgs').setInputFiles({name:'panel.tar.gz',mimeType:'application/gzip',buffer});
+  await importArchive(v10);await page.waitForSelector('#msgGS:text("面板包无效")');
+  for(const [id,buffer] of [['custom',exported],['memory',example]]){
+   await importArchive(buffer);await page.waitForSelector('.tileGS[data-id='+id+']');
+   await open(id);page.once('dialog',d=>d.accept());await click('#gsActions button:text("卸载面板")');
+  }
   assert.equal(requests.length,0);
   await click('#marketGS');await page.waitForSelector('#offersGS article');
   assert.equal(requests.length,1);
@@ -245,7 +271,7 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('#pluginStateGS').innerText(),'未安装');
   assert.equal(await loc('#pluginCheckGS').innerText(),'无文件');
   assert.ok(await loc('#runGS').isHidden());
-  const localPackage=(body,name='memcheck.sh')=>loc('#packageGS').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});
+  const localPackage=(body,name='memcheck.sh')=>loc('#packageGS').setInputFiles({name,mimeType:name.endsWith('.tar.gz')?'application/gzip':'text/plain',buffer:Buffer.from(body)});
   const localBundle=body=>localPackage(body,'memcheck.gs7.json');
   await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
   const refreshUnconfirmed=async()=>{
@@ -257,6 +283,11 @@ const session='gs7-center-shell-'+process.pid;
    await click('#verifyGS');
    await page.waitForSelector('#verifyGS:not([disabled])');
   };
+  for(const invalid of [v10.subarray(0,17),v11,exported]){
+   await localPackage(invalid,'memcheck-1.0.tar.gz');await page.waitForSelector('#chooseGS:not([disabled])');
+   assert.match(await loc(toolStatus).innerText(),/未提交到设备/);
+   assert.equal(installs,1);
+  }
   await localPackage(payload+'x');await refreshUnconfirmed();
   assert.equal(installs,2);assert.equal(memcheck,'absent');
   assert.equal(await loc('#chooseGS').innerText(),'离线安装');
@@ -284,7 +315,7 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(rollbacks,1);
   loseReply=true;
   page.once('dialog',dialog=>dialog.accept());
-  await localPackage(update,'memcheck-1.1.gs7.json');
+  await localPackage(v11,'memcheck-1.1.tar.gz');
   await refreshUnconfirmed();
   await page.waitForSelector('#pluginVersionGS:text("v1.1")');
   assert.equal(updates,2);
@@ -335,7 +366,7 @@ const session='gs7-center-shell-'+process.pid;
   await localBundle(sdk);await page.waitForSelector('#pluginStateGS:text("已安装")');
   assert.equal(installs,4);assert.equal(runs,3);
   await damage();
-  page.once('dialog',d=>d.accept());await localBundle(sdk);
+  page.once('dialog',d=>d.accept());await localPackage(v10,'memcheck-1.0.tar.gz');
   await page.waitForSelector('#pluginStateGS:text("已安装")');
   assert.match(await loc(toolStatus).innerText(),/已修复，尚未运行/);
   assert.equal(repairs,4);assert.equal(runs,3);
@@ -391,8 +422,11 @@ const session='gs7-center-shell-'+process.pid;
   const panel=catalog.plugins[0];
   await loc('#findGS').fill(panel.id);
   const offer='#offersGS article button';
-  await click(offer);
-  assert.equal(await loc(offer).innerText(),'已安装');
+  assert.equal(panelRequests.length,0);
+  await click(offer);await page.waitForSelector(offer+':text("已安装")');
+  assert.equal(panelRequests.length,1);
+  const panelHeaders=await panelRequests[0].allHeaders();
+  assert.ok(!panelHeaders.cookie&&!panelHeaders.referer&&!panelHeaders.authorization);
   const localPanels=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('GS7.Center.v1')));
   const original=(await localPanels()).plugins[0];
   await click('#homeGS');await open(panel.id);
@@ -404,7 +438,20 @@ const session='gs7-center-shell-'+process.pid;
   assert.ok(updatePrompt.includes('v'+original.version+' 更新到 v9999.99'));
   assert.deepEqual((await localPanels()).plugins,[original]);
   assert.deepEqual((await localPanels()).previous,[]);
+  // A stale file on Pages must never overwrite the local panel or its history.
   await confirmAction(offer,true);
+  await page.waitForSelector('#msgGS:text("下载或校验失败")');
+  assert.deepEqual((await localPanels()).plugins,[original]);
+  assert.deepEqual((await localPanels()).previous,[]);
+  panelOverride=execFile('python3',['-c',`
+import io,sys,tarfile
+data=sys.stdin.buffer.read()
+with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FORMAT) as archive:
+    file=tarfile.TarInfo('panel.json')
+    file.size=len(data)
+    archive.addfile(file,io.BytesIO(data))
+`],{input:JSON.stringify({...original,version:panel.version,metrics:panel.metrics})});
+  await confirmAction(offer,true);await page.waitForSelector(offer+':text("已安装")');
   assert.match(await loc('#offersGS').innerText(),/本地 v9999\.99/);
   assert.deepEqual((await localPanels()).previous,[original]);
   assert.deepEqual((await localPanels()).off,[panel.id]);
@@ -440,6 +487,7 @@ const session='gs7-center-shell-'+process.pid;
   await page.evaluate(()=>localStorage.clear());
   memcheck='absent';mobile=true;
   for(const width of [320,390]){
+   ddnsGo={state:width===320?'invalid':'absent',freeKiB:width===320?13697:14721,requiredKiB:14721};
    await page.setViewportSize({width,height:844});
    await page.reload();
    await page.waitForSelector('#disksGS b');
@@ -464,6 +512,13 @@ const session='gs7-center-shell-'+process.pid;
    await open('monitor');await page.waitForSelector('#gsModal[open]');
    assert.ok(await fits());await click('#gsClose');
    await click('#toolsGS');assert.ok(await fits());
+   await click('#ddnsOpenGS');
+   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/空间不足，还差 1,024 KiB/:/满足要求/);
+   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/暂存文件异常/:/未发现暂存文件/);
+   assert.ok(await fits());
+   assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await shot('ddns-'+width,false);
+   await click('#gsClose');
    await damage();assert.ok(await fits());await shot('shell-repair-'+width);
    memcheck='absent';
    await click('#gsMobile button:text("退出登录")');
@@ -472,6 +527,47 @@ const session='gs7-center-shell-'+process.pid;
   await page.setViewportSize({width:1120,height:870});
   assert.ok(await loc('#mainMenu').isVisible());
   assert.equal(await loc('#gsMobile').isVisible(),false);
+  mobile=false;
+  ddnsGo={state:'unknown',freeKiB:-1,requiredKiB:14721};
+  await page.goto('https://gs7.invalid/GS7_Center.asp');
+  await page.waitForSelector('#disksGS b');
+  await click('#toolsGS');await click('#ddnsOpenGS');
+  assert.match(await loc('#ddnsCheckGS').innerText(),/状态未知/);
+  assert.match(await loc('#ddnsCheckGS').innerText(),/无法判断/);
+  await click('#gsClose');
+  ddnsGo={state:'present',freeKiB:26588,requiredKiB:14721};
+  await click('#refreshgs');await page.waitForSelector('#verifyGS:enabled');
+  await click('#ddnsOpenGS');
+  const checkText=await loc('#ddnsCheckGS').innerText();
+  assert.match(checkText,/已暂存，设备文件尚未校验/);
+  assert.match(checkText,/26,588 KiB \/ 14,721 KiB/);
+  assert.deepEqual(await loc('#ddnsCheckGS a').evaluateAll(a=>a.map(x=>x.href)),[
+   'https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2',
+   'https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go'
+  ]);
+  const beforeDdns=networkCount;
+  const checkFile=buffer=>loc('#ddnsFileGS').setInputFiles({name:'ddns-go',mimeType:'application/octet-stream',buffer});
+  await checkFile(Buffer.alloc(100));
+  await page.waitForSelector('#ddnsResultGS:has-text("大小不符")');
+  await checkFile(Buffer.alloc(10879138));
+  await page.waitForSelector('#ddnsResultGS:has-text("SHA-256 不符")');
+  // Optional local release fixture. Never fetch or run the upstream program.
+  const archive='out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz';
+  if(fs.existsSync(archive)){
+   assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(archive)).digest('hex'),
+    '98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173');
+   const binary=require('node:child_process').execFileSync('tar',['-xOf',archive,'ddns-go'],{maxBuffer:11000000});
+   await checkFile(binary);
+   await page.waitForSelector('#ddnsResultGS:has-text("校验通过")');
+   console.log(session,'PASS WebCrypto verified local Linux ARM64 release');
+  }else console.log(session,'SKIP positive DDNS-Go release fixture unavailable');
+  assert.equal(networkCount,beforeDdns,'file verification must stay local');
+  await shot('ddns-check',false);
+  await click('#gsClose');
+  await click('#ddnsOpenGS');
+  assert.equal(await loc('#ddnsResultGS').innerText(),'');
+  await click('#gsClose');
+  console.log(session,'PASS offline DDNS-Go preflight, legacy HTTP, narrow layouts and no file transfer');
   assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, async polling, timeout, cancellation and retry, local/online repair and integrity, SDK bundles, live transfer stages and retries, mobile stock shell and desktop resize');
  }finally{
   try{try{await ctx?.close()}finally{await browser.close()}}

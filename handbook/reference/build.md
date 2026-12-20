@@ -13,11 +13,11 @@
 | python3 tests/integration.py | 固件仓 GitHub Actions 和本机 | 子模块指针、合成页面注入和脚本语法 |
 | bash tests/arm.sh | 已准备工具链的本机 | ARM64 容器中执行诊断、损坏拦截、修复、重新运行及卸载 |
 | bash tests/run.sh | 有中心构建输出的本机 | 原厂菜单片段和模拟响应，需安装 Playwright 和 Chrome |
-| node tests/pages.cjs --offline | 中心仓 x86 CI 和本机 | 使用测试专属回环 HTTP 服务提供本地市场下载，检查原始包、同长度篡改、长度异常和文件选择期间的网络请求 |
+| node tests/pages.cjs --offline | 中心仓 x86 CI 和本机 | 使用测试专属回环 HTTP 服务提供本地市场下载，检查分类、版本选择、压缩包、同长度篡改、长度异常和文件选择期间的网络请求 |
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
-推送检查不包含刷机和完整固件编译。中心仓 CI 只缓存浏览器测试的 npm 下载。固件仓只更新中心指针时运行快速集成检查。只有推送涉及 build.sh、baseline/prepare.sh 或 baseline/Dockerfile* 的改动，或手动启动时才运行[整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
+推送检查不包含刷机和完整固件编译。中心仓 CI 只缓存浏览器测试的 npm 下载。固件仓更新中心指针或集成脚本时运行快速集成检查。集成脚本变更后复用本地基线检查打包结果。只有推送涉及 baseline/prepare.sh 或 baseline/Dockerfile* 的改动，或手动启动时才运行[整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
 
 ## 日常开发
 
@@ -33,6 +33,18 @@ Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归�
 ## 外置卷原型检查
 
 在中心仓运行 `python3 -B tests/volume_guard.py` 检查合成挂载快照。预先准备上文的 `gs7-dev:arm64` 镜像后，运行 `python3 -B tests/volume_probe.py`。脚本在断网容器中编译只读探测程序，使用临时 tmpfs 检查挂载表、卷身份、路径、权限及容量。测试版注入延迟以模拟采样间目录替换和超时，随后复测原版。测试无需接入 USB，真实掉盘和内核 I/O 阻塞仍需 M07 验收。
+
+## DDNS-Go 离线准备和暂存测试
+
+先按[离线准备指南](../guide.md#ddns-go)获取 v6.18.2 两个上游文件。在中心仓运行以下测试。第一条只跑合成故障用例，第二条还验证真实发布包及禁止覆盖。第三条需要本地 `gs7-dev:arm64` 镜像，使用断网容器和临时目录检查安装器，覆盖权限、错误输入、空间不足、重复写入、故障重试和移除。三条命令都不会启动 DDNS-Go。
+
+```sh
+python3 -B tests/ddns_prepare.py
+python3 -B tests/ddns_prepare.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
+python3 -B tests/ddns_install.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
+```
+
+固件集成目标为 `/usr/sbin/gs7-ddns-install`，只嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`remove` 移除暂存客户端。禁止上传本地程序、凭据、设备配置及原始日志。实机检查见 M09。
 
 ## ddns-go 隔离检查
 
@@ -59,10 +71,13 @@ python3 -B tests/ddns_mock.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 
 ## 维护市场与早期构建入口
 
-GitHub Pages 发布 main 分支的 /docs，无需自建服务。若使用自己的仓库，请同步修改 src/center.js 与测试中的站点地址。新增面板时，在 docs/catalog.json 添加 id、name、version、metrics、description，在 docs/panels/ 保存同名 JSON，去掉 description。更新请递增版本。提交前运行以下检查。Linux 本机测试需要 OpenSSL 开发库，macOS 使用系统 CommonCrypto。
+GitHub Pages 发布 main 分支的 /docs，无需自建服务。若使用自己的仓库，请同步修改 src/center.js 与测试中的站点地址。新增面板时，在 docs/catalog.json 添加 id、name、version、metrics、description，在 docs/panels/ 保存同名 JSON，去掉 description。使用 [SDK 的 pack-panel](plugin-sdk.md) 生成同名 `.tar.gz`，同步 `docs/market.js` 中的下载元数据，更新请递增版本。提交前运行以下检查。Linux 本机测试需要 OpenSSL 开发库，macOS 使用系统 CommonCrypto。
 
 ```sh
 python3 tests/catalog.py
+python3 tests/package_catalog.py
+python3 tests/sdk.py
+node tests/pages.cjs --offline
 python3 tests/storage.py
 python3 tests/api.py
 ```

@@ -1,14 +1,20 @@
 from pathlib import Path
-import os,hashlib
+import os,hashlib,stat
 def inventory(base):
     return {str(p.relative_to(base)):(p.lstat().st_mode,os.readlink(p) if p.is_symlink() else hashlib.sha256(p.read_bytes()).digest() if p.is_file() else None) for p in Path(base).rglob('*')}
 old,new=map(inventory,['/tmp/old','/tmp/root'])
 changed=sorted(p for p in old.keys()|new.keys() if old.get(p)!=new.get(p))
 print("Rootfs delta",changed[:10])
 assert b'gs7_center.cgi' in Path('/tmp/root/usr/sbin/httpd').read_bytes()
+installer='usr/sbin/gs7-ddns-install'
+binary=Path('/tmp/root')/installer
+assert installer not in old and binary.lstat().st_mode==(stat.S_IFREG|0o500)
+assert binary.read_bytes()==Path('/build/gs7-ddns-install').read_bytes()
+for dep in ('lib/ld-musl-aarch64.so.1','lib/libc.so','lib/libgcc_s.so.1','usr/lib/libcrypto.so.1.1'):
+    assert (Path('/tmp/root')/dep).is_file(),dep
 icons=['www/images/gs7-center/'+p.name for p in Path('/src/icons').glob('*.png')]
 assert len(icons)==6
-assert changed==sorted(['usr/sbin/httpd','www/GS7_Center.asp','www/index_style.css','www/require/modules/menuTree.js','www/images/gs7-center']+icons)
+assert changed==sorted([installer,'usr/sbin/httpd','www/GS7_Center.asp','www/index_style.css','www/require/modules/menuTree.js','www/images/gs7-center']+icons)
 for icon in icons:
     assert (Path('/tmp/root')/icon).read_bytes()==(Path('/src/icons')/Path(icon).name).read_bytes()
 p=Path('/build/center.trx').read_bytes()

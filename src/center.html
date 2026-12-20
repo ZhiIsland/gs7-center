@@ -62,6 +62,16 @@
 #gs #spaceGS output{display:block;margin:10px 0;color:#66e4bf}
 #gs #spaceGS output.note{color:#ffd498}
 #gs #spaceGS .row{margin-top:12px}
+#gs #ddnsGS>div{flex:1 1 180px}
+#gs #ddnsGS small{display:block;margin-top:4px}
+#gs #ddnsCheckGS{width:100%;min-width:0}
+#gs #ddnsCheckGS .row{align-items:baseline;margin:0 0 10px}
+#gs #ddnsCheckGS .row span{text-align:right;font-size:13px}
+#gs #ddnsCheckGS h3{font-size:15px;margin:16px 0 6px;border-top:1px solid var(--line);padding-top:14px}
+#gs #ddnsCheckGS button{margin-top:12px}
+#gs #ddnsCheckGS output{font-size:13px;margin:8px 0 0}
+#gs #ddnsCheckGS .linksGS{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#gs #ddnsCheckGS a{width:auto;flex:1 1 120px}
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
 #gs #marketViewGS article{display:flex;align-items:center;gap:18px}
@@ -130,7 +140,7 @@
 <p>安装到路由器 JFFS，按需读取内存和交换空间。无需 U 盘，不创建交换文件。</p>
 <small id="memStateGS"></small><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
 <h2>浏览器面板</h2>
-<p>来自 GitHub Pages 的 JSON 面板，仅保存在当前浏览器。</p>
+<p>从 GitHub Pages 下载 .tar.gz 面板包，仅保存在当前浏览器。</p>
 <div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
 <div id="offersGS"></div>
 </div>
@@ -156,16 +166,18 @@
 <button type="button" class="dangerGS" id="removeGS" hidden>卸载插件</button>
 <button type="button" id="verifyGS">刷新校验</button>
 </div>
-<input type="file" id="packageGS" hidden accept=".sh,.gs7.json"></article>
+<input type="file" id="packageGS" hidden accept=".tar.gz,.sh,.gs7.json"></article>
+<article id="ddnsGS" class="row"><div><h2>DDNS-Go</h2><small>动态域名解析 · 离线准备 · 未启用</small></div>
+<button type="button" id="ddnsOpenGS" aria-haspopup="dialog">安装前检查</button></article>
 <article id="spaceGS"></article>
 <article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>
-<p>仅在本浏览器保存 JSON 面板，每份最多 4 KiB。暂不支持安装 tar.gz 插件包。</p>
+<p>导入或导出 .tar.gz 面板包，每份最多 4 KiB。面板仅保存在当前浏览器。</p>
 <div class="row"><button type="button" class="primaryGS" id="loadGS">导入面板</button><button type="button" id="exampleGS">下载示例</button><select id="pickGS" aria-label="选择导出的面板"></select><button type="button" id="exportGS">导出面板</button></div></article>
 <article><div class="row"><h2>操作日志</h2><small>当前页面 · 最近 50 条</small></div><p></p><div id="logsGS"></div>
 <div class="row" style="margin-top:12px"><button type="button" id="downloadGS">下载日志</button><button type="button" id="clearGS">清空日志</button></div></article>
 </div>
 <small>软件中心 0.1.0-dev</small>
-<input type="file" hidden id="importgs" accept=".json">
+<input type="file" hidden id="importgs" accept=".tar.gz,.json">
 <dialog id="gsModal" aria-labelledby="gsTitle">
 <header><span id="gsIcon"></span><div><h2 id="gsTitle"></h2><small id="gsMeta"></small></div><button type="button" id="gsClose" aria-label="关闭" autofocus>×</button></header>
 <div class="row" id="gsBody"></div><div class="row" id="gsActions"></div>

@@ -20,3 +20,31 @@ for(let n=0;n<update.length;n++){
  assert.throws(()=>decode(bad,'1.1'));
 }
 console.log('PASS cross-version rejection and upgrade bundle');
+const {gzipSync,gunzipSync}=require('node:zlib');
+const {decodeDeviceArchive:device,decodePanelArchive:panel,encodePanelArchive:pack}=vm.runInNewContext(
+ fs.readFileSync('src/bundle.js','utf8')+'\n({decodeDeviceArchive,decodePanelArchive,encodePanelArchive})',
+ {Uint8Array,TextEncoder,CompressionStream,DecompressionStream,Blob});
+(async()=>{
+ for(const v of ['1.0','1.1']){
+  const bytes=fs.readFileSync('docs/plugins/memcheck-'+v+'.tar.gz');
+  assert.equal(await device(bytes,v),v==='1.0'?script:JSON.parse(update).script);
+  await assert.rejects(device(bytes,v==='1.0'?'1.1':'1.0'));
+  for(const i of [0,100,156,512,1024,1536,10239]){
+   const tar=gunzipSync(bytes);tar[i]^=1;
+   await assert.rejects(device(gzipSync(tar),v));
+  }
+  await assert.rejects(device(bytes.subarray(0,-1),v));
+  await assert.rejects(panel(bytes));
+ }
+ for(const {id} of require('../docs/catalog.json').plugins){
+  const data=fs.readFileSync('docs/panels/'+id+'.json');
+  const archive=fs.readFileSync('docs/panels/'+id+'.tar.gz');
+  assert.deepEqual(Buffer.from(await panel(archive)),data);
+  assert.deepEqual(gunzipSync(await pack(data)),gunzipSync(archive));
+  const tar=gunzipSync(archive);tar[2048]=1;
+  await assert.rejects(panel(gzipSync(tar)));
+ }
+ await assert.rejects(panel(gzipSync(Buffer.alloc(2000000))));
+ await assert.rejects(pack(Buffer.alloc(4097)));
+ console.log('PASS USTAR packages, panel round trips, metadata, corruption and expansion limits');
+})().catch(e=>{console.error(e);process.exitCode=1});

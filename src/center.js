@@ -58,8 +58,8 @@ function subnet(el){
 }
 let device=null,updating=false;
 const memcheck={id:'memcheck',name:'内存诊断',version:'1.0'};
-const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh';
-const upgradeURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.gs7.json';
+const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.0.tar.gz';
+const upgradeURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.tar.gz';
 const memoryVersion=()=>device?.memcheckVersion==='1.1'?'1.1':'1.0';
 /*BUNDLE*/
 let retryPackage=null;
@@ -74,19 +74,21 @@ async function packageText(file,signal,progress,upgrade){
  let bytes;
  if(file){
   progress('正在读取本地文件…');
-  if(upgrade&&!/\.gs7\.json$/i.test(file.name))throw Error();
-  if(!/\.(sh|gs7\.json)$/i.test(file.name)||!file.size||file.size>4096)throw Error();
+  if(!file.size||file.size>4096)throw Error();
   bytes=new Uint8Array(await file.arrayBuffer());
   if(/\.gs7\.json$/i.test(file.name))return decodeDeviceBundle(bytes,upgrade?'1.1':'1.0');
+  if(!upgrade&&/\.sh$/i.test(file.name)){
+   if(bytes.some(x=>x>127||x===0))throw Error();
+   return String.fromCharCode(...bytes);
+  }
+  if(!/\.tar\.gz$/i.test(file.name))throw Error();
  }else{
   progress('正在从 GitHub Pages 下载…');
   const response=await fetch(upgrade?upgradeURL:packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
   if(!response.ok)throw Error();
   bytes=await readBytes(response,4096,count=>progress('已下载 '+count+' 字节…'));
  }
- if(upgrade)return decodeDeviceBundle(bytes,'1.1');
- if(!bytes.length||bytes.some(x=>x>127||x===0))throw Error();
- return String.fromCharCode(...bytes);
+ return decodeDeviceArchive(bytes,upgrade?'1.1':'1.0');
 }
 async function postDevice(body,signal){
  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal,body});
@@ -166,7 +168,7 @@ async function refreshDevice(operation='status',file){
    if(submitted&&device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
    retryPackage=submitted?null:file?'local':op;
    const reason=submitted?'未确认设备写入结果，请先刷新状态，再决定是否重试。':
-    file?'未提交到设备。请重新选择有效的 .sh 或 .gs7.json 文件，最大 4 KiB。':
+    file?'未提交到设备。请重新选择有效的 .tar.gz 文件，最大 4 KiB。':
     '未提交到设备。请检查网络和下载内容后重试。';
    msg=action+(submitted?'结果待确认。':'失败。')+(abort.signal.aborted?'请求超时。':'')+reason;
    transferStatus('failed',msg);
@@ -350,7 +352,7 @@ function showPlugin(p){
 }
 function showImport(){
  resetDialog();
- $('gsTitle').textContent='导入面板';$('gsMeta').textContent='JSON · 最大 4 KiB';
+ $('gsTitle').textContent='导入面板';$('gsMeta').textContent='.tar.gz · 最大 4 KiB';
  add($('gsBody'),'p','可组合 CPU 负载、内存占用与空闲内存。面板仅保存在当前浏览器，不会安装后台程序。');
  button($('gsActions'),'下载示例',downloadExample);
  button($('gsActions'),'选择文件',()=>$('importgs').click()).className='primaryGS';
@@ -395,7 +397,7 @@ function render(){
  }
  if(active===null&&!query){
   const tile=button(list,'',showImport);tile.className='tileGS importGS';tile.setAttribute('aria-haspopup','dialog');
-  icon(tile,null);add(tile,'span','导入面板','titleGS');add(tile,'small','JSON');
+  icon(tile,null);add(tile,'span','导入面板','titleGS');add(tile,'small','.tar.gz');
  }
  $('disksGS').replaceChildren();
  if(device&&device.enabled.storage)drawDevice({id:'storage'},$('disksGS'));
@@ -451,7 +453,18 @@ function download(name,content,type){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type}));
  a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
-function downloadExample(){download('memory.json',JSON.stringify(example,null,2),'application/json')}
+async function downloadPanel(p){
+ try{
+  const bytes=await encodePanelArchive(new TextEncoder().encode(JSON.stringify(p,null,2)+'\n'));
+  download(p.id+'.tar.gz',bytes,'application/gzip');
+  record('已导出面板 · '+p.name);
+ }catch(e){
+  const message='导出失败，请使用支持 gzip 压缩的新版浏览器。';
+  if(modal.open)$('gsMeta').textContent=message;
+  else $('msgGS').textContent=message;
+ }
+}
+function downloadExample(){return downloadPanel(example)}
 function renderDevicePlugin(){
  const mode=device&&device.memcheck;
  const installed=mode==='installed',invalid=mode==='invalid',absent=mode==='absent';
@@ -460,20 +473,20 @@ function renderDevicePlugin(){
  $('pluginVersionGS').textContent=installed?'v'+memoryVersion():invalid?'无法确认':'—';
  $('pluginCheckGS').textContent=installed?'SHA-256 通过':invalid?'未通过':absent?'无文件':'未确认';
  $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
-  invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .sh、.gs7.json 文件，最大 4 KiB。':
-  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 的 .sh 或 .gs7.json 文件，最大 4 KiB。':
+  invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .tar.gz 文件，最大 4 KiB。':
+  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 的 .tar.gz 文件，最大 4 KiB。':
   device?'写入结果待确认，请点击「刷新校验」查看当前版本。':'请检查登录状态并刷新校验。';
  $('onlineRepairGS').textContent=retryPackage==='repair'?'重试在线修复':'在线修复';
  $('onlineRepairGS').hidden=!invalid;
  $('onlineRepairGS').disabled=updating||!invalid;
  const upgrade=installed&&device.memcheckVersion==='1.0';
  const rollback=installed&&device.memcheckVersion==='1.1'&&device.memcheckRollback===1;
- if(upgrade)$('pluginHintGS').textContent='v1.1 可兼容缺少交换空间统计的系统。支持在线升级或选择 .gs7.json 升级包，可离线回退。';
+ if(upgrade)$('pluginHintGS').textContent='v1.1 可兼容缺少交换空间统计的系统。支持在线升级或选择 .tar.gz 升级包，可离线回退。';
  $('upgradeGS').hidden=!upgrade;$('upgradeGS').disabled=updating||!upgrade;
  $('rollbackGS').hidden=!rollback;$('rollbackGS').disabled=updating||!rollback;
  $('chooseGS').hidden=!absent&&!invalid&&!upgrade;
  $('chooseGS').disabled=updating||$('chooseGS').hidden;
- $('packageGS').accept=upgrade?'.gs7.json':'.sh,.gs7.json';
+ $('packageGS').accept=upgrade?'.tar.gz,.gs7.json':'.tar.gz,.sh,.gs7.json';
  $('chooseGS').textContent=retryPackage==='local'?'重新选择文件':invalid?'本地修复':upgrade?'离线升级':'离线安装';
  $('runGS').hidden=!installed;
  $('runGS').disabled=updating||!installed;
@@ -482,6 +495,63 @@ function renderDevicePlugin(){
  $('removeGS').disabled=updating||(!installed&&!invalid);
  $('verifyGS').disabled=updating;
 }
+// Read only a user-selected local file. No upload, execution or persistence.
+function showDdnsCheck(){
+ resetDialog();
+ $('gsTitle').textContent='DDNS-Go · 安装前检查';
+ $('gsMeta').textContent='v6.18.2 · Linux ARM64';
+ const box=add($('gsBody'),'div');box.id='ddnsCheckGS';
+ const snapshot=device?.ddnsGo;
+ const row=(name,value)=>{
+  const line=add(box,'div','','row');add(line,'small',name);add(line,'span',value);
+ };
+ const states={absent:'未发现暂存文件',present:'已暂存，设备文件尚未校验',invalid:'暂存文件异常',unknown:'状态未知'};
+ const state=snapshot?.state;
+ row('路由器',typeof state==='string'&&Object.prototype.hasOwnProperty.call(states,state)?states[state]:'当前固件未提供状态');
+ const free=snapshot?.freeKiB,required=snapshot?.requiredKiB;
+ const kib=n=>n.toLocaleString('zh-CN')+' KiB';
+ const known=Number.isSafeInteger(free)&&free>=0,valid=Number.isSafeInteger(required)&&required>0;
+ row('JFFS 可用 / 所需',(known?kib(free):'未知')+' / '+(valid?kib(required):'未知'));
+ add(box,'p',known&&valid?(free>=required?'当前可用空间满足要求。':'空间不足，还差 '+kib(required-free)+'。'):'无法判断空间是否足够。');
+ add(box,'h3','校验电脑或手机上的文件');
+ add(box,'p','解压官方 Linux ARM64 压缩包，选择其中的 ddns-go。文件仅在本地校验，不会上传或运行。');
+ const links=add(box,'div','','linksGS');
+ for(const [label,url] of [
+  ['官方发布页','https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2'],
+  ['离线部署手册','https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go']
+ ]){
+  const a=add(links,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+ }
+ const input=add(box,'input');input.type='file';input.hidden=true;input.id='ddnsFileGS';
+ const choose=button(box,'选择文件校验',()=>input.click());
+ const result=add(box,'output');result.id='ddnsResultGS';result.setAttribute('role','status');
+ const report=(message,warning=true)=>{
+  result.textContent=message;result.classList.toggle('note',warning);
+ };
+ const digest='0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b';
+ if(!window.crypto?.subtle){
+  choose.disabled=true;
+  report('当前页面无法使用 Web Crypto。请通过可信 HTTPS 打开后台，或按手册离线校验。');
+ }
+ input.onchange=async()=>{
+  const file=input.files[0];input.value='';
+  if(!file||choose.disabled)return;
+  if(file.size!==10879138)return report('文件大小不符。请选择解压后的程序（10,879,138 字节）。');
+  choose.disabled=true;report('正在校验 SHA-256…');
+  try{
+   const bytes=await file.arrayBuffer();
+   const hash=new Uint8Array(await window.crypto.subtle.digest('SHA-256',bytes));
+   const actual=Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('');
+   if(actual===digest)report('本地文件大小与 SHA-256 校验通过。仅验证所选文件。',false);
+   else report('SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
+  }catch(e){report('无法完成校验，请重新选择文件。')}
+  finally{choose.disabled=false}
+ };
+ add($('gsActions'),'small','服务未启用，不会开机自启或更新 DNS 记录。');
+ button($('gsActions'),'关闭',()=>modal.close());
+ modal.showModal();
+}
+$('ddnsOpenGS').onclick=showDdnsCheck;
 /*SPACE*/
 function renderTools(){
  drawSpaceBudget($('spaceGS'),device&&device.enabled.storage?device.jffs:null);
@@ -535,6 +605,36 @@ function newer(next,current){
  }
  return false;
 }
+async function readPanel(bytes,legacy=false){
+ try{
+  const raw=legacy?bytes:await decodePanelArchive(bytes);
+  return validate(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw)));
+ }catch(e){throw Error('面板包无效，请按示例检查内容，或使用支持 gzip 解压的新版浏览器。')}
+}
+const pendingPanels=new Set();
+async function installPanel(p,old){
+ if(pendingPanels.has(p.id))return;
+ pendingPanels.add(p.id);renderOffers();
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),7000);
+ $('msgGS').textContent='正在下载面板 · '+p.name;
+ try{
+  const response=await fetch(new URL('panels/'+p.id+'.tar.gz',marketURL),{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal:abort.signal});
+  if(!response.ok)throw Error();
+  const panel=await readPanel(await readBytes(response,4096));
+  if(abort.signal.aborted||panel.id!==p.id||panel.name!==p.name||panel.version!==p.version||
+     panel.metrics.join()!==p.metrics.join()||!offers?.some(x=>x.panel===p)||
+     state.plugins.find(x=>x.id===p.id)!==old||(!old&&state.plugins.length>=20))throw Error();
+  const plugins=old?state.plugins.map(x=>x===old?panel:x):[...state.plugins,panel];
+  active=null;$('querygs').value='';
+  const previous=state.previous.filter(item=>item.id!==p.id);
+  if(old)previous.push(old);
+  save({...state,plugins,previous},(old?'已更新':'已安装')+'浏览器面板 · '+p.name+' v'+p.version);
+ }catch(e){
+  $('msgGS').textContent='面板下载或校验失败，请刷新市场后重试。';
+ }finally{
+  clearTimeout(timer);pendingPanels.delete(p.id);renderOffers();
+ }
+}
 function renderOffers(){
  const list=$('offersGS'),query=$('findGS').value.trim().toLowerCase();
  list.replaceChildren();
@@ -553,13 +653,10 @@ function renderOffers(){
    if(old&&!canUpdate)return;
    if(old&&!confirm('将浏览器面板「'+old.name+'」从 v'+old.version+' 更新到 v'+p.version+'？保留启用状态，仅备份当前版本，可在「我的插件」中回退。'))return;
    if(!old&&state.plugins.length>=20){$('msgGS').textContent='最多安装 20 个浏览器面板，请先卸载不用的面板。';return}
-   const plugins=old?state.plugins.map(x=>x===old?p:x):[...state.plugins,p];
-   active=null;$('querygs').value='';
-   const previous=state.previous.filter(item=>item.id!==p.id);
-   if(old)previous.push(old);
-   save({...state,plugins,previous},(old?'已更新':'已安装')+'浏览器面板 · '+p.name+' v'+p.version);
+   return installPanel(p,old);
   });
-  action.disabled=!!old&&!canUpdate;
+  if(pendingPanels.has(p.id))action.textContent='下载中';
+  action.disabled=pendingPanels.has(p.id)||!!old&&!canUpdate;
   if(!action.disabled)action.className='primaryGS';
  }
  if(!list.children.length)add(list,'p',query?'没有匹配的面板':'暂无面板');
@@ -594,7 +691,7 @@ $('loadGS').onclick=()=>$('importgs').click();
 $('exampleGS').onclick=downloadExample;
 $('exportGS').onclick=()=>{
  const p=state.plugins.find(p=>p.id===$('pickGS').value);
- if(p){download(p.id+'.json',JSON.stringify(p,null,2),'application/json');record('已导出面板 · '+p.name)}
+ if(p)downloadPanel(p);
 };
 $('downloadGS').onclick=()=>download('gs7-center.log',logs.map(row=>row.join(' ')).join('\n'),'text/plain');
 $('clearGS').onclick=()=>{logs.length=0;renderLogs()};
@@ -602,11 +699,12 @@ $('importgs').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;e.target.value='';modal.close();
  try{
   if(file.size>4096)throw Error('文件超过 4 KiB');
-  const p=validate(JSON.parse(await file.text()));
+  if(!/\.(tar\.gz|json)$/i.test(file.name))throw Error('请选择 .tar.gz 面板包');
+  const p=await readPanel(new Uint8Array(await file.arrayBuffer()),/\.json$/i.test(file.name));
   if(state.plugins.some(x=>x.id===p.id))throw Error('ID 已存在，请先卸载同名面板');
   if(state.plugins.length>=20)throw Error('最多导入 20 个面板');
   active=null;$('querygs').value='';save({...state,plugins:[...state.plugins,p]},'已导入 '+p.name);
- }catch(err){record('面板导入失败');$('msgGS').textContent=err instanceof SyntaxError?'JSON 格式错误':err.message;}
+ }catch(err){record('面板导入失败');$('msgGS').textContent=err.message;}
 };
 $('querygs').oninput=render;
 $('refreshgs').onclick=()=>refreshDevice();

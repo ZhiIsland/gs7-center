@@ -59,3 +59,8 @@
 !/docs/plugins/memcheck-1.1.gs7.json
 !/tools/volume_probe.c
 !/tools/memory_job.h
+!/tools/ddns_install.c
+!/tools/ddns_prepare.py
+
+!/docs/plugins/memcheck-*.tar.gz
+!/docs/panels/*.tar.gz

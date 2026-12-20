@@ -1,97 +1,50 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>插件市场 · GS7 软件中心</title>
-  <link rel="icon" href="logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="market.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>插件市场 · GS7 Center</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=archive1">
+<script defer src="market.js?v=archive1"></script>
 </head>
 <body>
-  <header>
-    <div class="wrap">
-      <a class="brand" href="https://github.com/ZhiIsland/gs7-center"><img src="logo.svg" width="40" height="40" alt="">GS7 Center</a>
-      <a href="#guide">使用指南 ↓</a>
-    </div>
-  </header>
-  <main class="wrap">
-    <section class="intro">
-      <h1>插件市场</h1>
-      <p>为 GS7 软件中心选择设备插件和监控面板。安装需要已集成软件中心的测试固件。</p>
-    </section>
-    <section id="device">
-      <h2>设备插件</h2>
-      <article>
-        <div class="top">
-          <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6h26v20H3z M7 16h4l3-6 4 12 3-6h4"/></svg>
-        </div>
-        <div>
-          <h3>内存诊断 <small>v1.0</small></h3>
-          <p>读取内存总量、可用内存和交换空间用量。只读检查，不会启用交换空间。</p>
-          <span>GS7 插件包 938 字节 · 原始脚本 634 字节</span>
-        </div>
-        <div class="downloads">
-        <a href="plugins/memcheck.gs7.json" download="memcheck.gs7.json">下载 GS7 插件包</a>
-        <a href="plugins/memcheck.sh" download="memcheck.sh">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
-          下载原始脚本
-        </a>
-        </div>
-      </article>
-      <article class="device">
-        <div>
-          <h3>内存诊断 <small>v1.1 · 仅升级</small></h3>
-          <p>兼容不提供交换空间统计的系统。先安装 1.0，再到「中心工具」升级。旧版中心不支持升级。</p>
-          <span>升级包 1170 字节</span>
-        </div>
-        <div class="downloads"><a href="plugins/memcheck-1.1.gs7.json" download="memcheck-1.1.gs7.json">下载 1.1 升级包</a></div>
-      </article>
-      <details id="verify">
-        <summary>校验已下载的内存诊断文件</summary>
-        <p>选择 GS7 插件包或原始脚本，在当前浏览器比对文件大小和 SHA-256。文件不会上传或执行，安装时路由器仍会独立校验。</p>
-        <small>GS7 插件包 SHA-256</small><code id="bundleDigest">c6091d5c409772f384417390818254f18ad1176acc79b46b88b3c4fb48b66833</code>
-        <small>1.1 升级包 SHA-256</small><code id="upgradeDigest">4d41c1020bb32ce818c411336bb8a77998c7e746009968a5c08b793ac1cbd0f9</code>
-        <small>原始脚本 SHA-256</small><code id="digest">d3a771363778d761c7aa42314a3009420bc851a63c51c214c8b9e3bd0b82b100</code>
-        <input type="file" id="localPackage" accept=".sh,.json" aria-label="选择内存诊断文件">
-        <output id="verdict" role="status"></output>
-      </details>
-    </section>
-    <div class="bar">
-      <h2>浏览器面板 <span id="count" aria-live="polite"></span></h2>
-      <label>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
-        <input id="search" type="search" placeholder="搜索面板或指标" aria-label="搜索面板或指标" disabled>
-      </label>
-    </div>
-    <p id="notice" role="status">正在加载目录…</p>
-    <div id="cards"></div>
-    <section id="guide">
-      <h2>如何离线安装设备插件</h2>
-      <ol>
-        <li>下载 <code>memcheck.gs7.json</code>，旧版中心可选择原始脚本。设备包请勿导入浏览器面板。</li>
-        <li>在「软件中心 → 中心工具 → 设备插件管理」选择离线安装。已安装的文件损坏时，选择本地修复并确认。</li>
-      </ol>
-      <h2>如何导入浏览器面板</h2>
-      <ol>
-        <li>下载所选面板的 JSON 文件。</li>
-        <li>在路由器后台打开「软件中心」→「中心工具」→「导入面板」，选择下载的文件。</li>
-        <li>返回「我的插件」，点击面板查看实时数据。</li>
-      </ol>
-    </section>
-    <footer><a href="https://github.com/ZhiIsland/gs7-center/blob/main/LICENSE">自研部分限非商业免费使用，发布修改版须同许可公开源码</a><br>JSON 面板仅保存在当前浏览器。设备插件在路由器上运行。本站不会连接你的路由器。 <a href="https://github.com/ZhiIsland/gs7-center/blob/main/PLUGIN_POLICY.md">上架规则</a> · <a href="https://github.com/ZhiIsland/gs7-center/blob/main/NOTICE.md">授权说明</a> · <a href="https://github.com/ZhiIsland/gs7-center/security/advisories/new">安全反馈</a></footer>
-  </main>
-  <template id="card">
-    <article>
-      <div class="top">
-        <svg viewBox="0 0 32 32" aria-hidden="true"><path/></svg>
-        <small></small>
-      </div>
-      <h3></h3>
-      <p></p>
-      <a download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>下载 JSON</a>
-    </article>
-  </template>
-</body>
-</html>
+<header><nav class="wrap"><a class="brand" href="./"><img src="logo.svg" width="35" height="35" alt="">GS7 Center</a>
+<a href="https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md">安装指南</a>
+<a href="https://github.com/ZhiIsland/gs7-center">GitHub ↗</a></nav></header>
+<main class="wrap">
+<section class="hero">
+<div><small>GS7 &nbsp; / &nbsp; ASUSWRT 58624</small><h1>插件市场</h1>
+<p>适用于已集成 GS7 软件中心的测试固件</p></div>
+<svg viewBox="0 0 440 180" fill="none" aria-hidden="true">
+<defs><pattern id="grid" width="36" height="18" patternUnits="userSpaceOnUse"><path d="M0 9 18 0 36 9 18 18Z" stroke="#8b98cc" stroke-opacity=".2"/></pattern>
+<linearGradient id="lid" x2=".8" y2="1"><stop stop-color="#626c91"/><stop offset="1" stop-color="#292f4b"/></linearGradient></defs>
+<path fill="url(#grid)" d="M0 0h440v180H0z"/>
+<g stroke="#8995c3" stroke-linejoin="round">
+<path fill="#15192d" d="M127 96 245 41 372 96V110L252 168 127 111Z"/>
+<path fill="url(#lid)" d="M127 96 245 41 372 96 252 154Z"/>
+<path d="M127 102 252 160 372 102" stroke="#fc486b" stroke-width="3"/>
+<path d="M155 90 249 133 342 91M168 84 249 121 330 86M183 78 249 110 315 80"/>
+<path fill="#252b46" d="M149 88 136 26 143 29 160 84ZM188 71 180 10 186 13 199 66ZM304 70 318 13 325 10 315 75ZM344 88 359 29 366 26 355 93Z"/>
+<path d="m224 80 24-11 23 10-24 11z" stroke="#ff567a" stroke-width="3"/></g></svg>
+</section>
+<div class="bar"><div class="tabs"><button id="devices" aria-pressed="true">设备插件</button><button id="panels" aria-pressed="false">个人面板</button></div>
+<label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="search" type="search" placeholder="搜索当前分类" aria-label="搜索当前分类"></label></div>
+<section id="cards" aria-live="polite"></section>
+<p id="notice" role="status"></p>
+<footer><button id="verify">校验本地压缩包</button><a href="https://github.com/ZhiIsland/gs7-center/issues">反馈问题 ↗</a></footer>
+</main>
+<dialog id="details" aria-labelledby="title">
+<form method="dialog"><button aria-label="关闭">×</button></form>
+<h2 id="title"></h2><p id="intro"></p>
+<div id="package">
+<label id="versions">选择用途<select id="version"><option value="0">首次安装或修复 · v1.0</option><option value="1">从 v1.0 升级 · v1.1</option></select></label>
+<p id="guide"></p>
+<a class="primary" id="download" download></a>
+<details><summary>文件信息与 SHA-256</summary><code id="hash"></code></details>
+</div>
+<a id="upstream" href="https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go">查看离线准备指南 ↗</a>
+<div id="check"><input type="file" id="localPackage" accept=".gz,.tar.gz" aria-label="选择压缩包"><p id="verdict" role="status"></p></div>
+</dialog>
+</body></html>

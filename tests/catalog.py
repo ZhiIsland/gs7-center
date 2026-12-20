@@ -1,6 +1,10 @@
-import json, re
+import gzip, json, re, sys, zlib
 from pathlib import Path
 root = Path(__file__).resolve().parents[1] / 'docs'
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(root.parent/'tools'))
+import plugin_sdk as sdk
+assert not (root/'panels').is_symlink()
 catalog = (root/'catalog.json').read_bytes()
 assert len(catalog) <= 65536
 data = json.loads(catalog)
@@ -21,7 +25,15 @@ for item in items:
     assert isinstance(metrics,list) and 0<len(metrics)==len(set(metrics)) and set(metrics)<={'cpu','ram','free'}
     path = root/'panels'/(key+'.json')
     files.add(path)
-    assert path.stat().st_size<=4096
+    assert path.is_file() and not path.is_symlink() and path.stat().st_size<=4096
     assert json.loads(path.read_bytes())=={k:v for k,v in item.items() if k!='description'}
-assert files==set((root/'panels').glob('*.json'))
-print('PASS catalog and',len(files),'offline panels')
+    archive = path.with_suffix('.tar.gz')
+    assert archive.is_file() and not archive.is_symlink() and archive.stat().st_size<=4096
+    raw = archive.read_bytes()
+    assert raw[:8] == bytes.fromhex('1f8b080000000000')
+    decoder = zlib.decompressobj(31)
+    tar = decoder.decompress(raw, 10241)
+    assert decoder.eof and not decoder.unused_data and len(tar)==10240
+    assert tar == gzip.decompress(sdk.pack_panel(path.read_bytes()))
+assert files | {p.with_suffix('.tar.gz') for p in files} == set((root/'panels').iterdir())
+print('PASS catalog and',len(files),'offline panels in JSON and USTAR')

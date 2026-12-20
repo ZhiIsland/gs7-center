@@ -1,14 +1,20 @@
 """Build and verify GS7 diagnostic envelopes offline. Never execute a payload."""
 import argparse
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import re
 import stat
+import tarfile
+import zlib
 
 
 SCRIPT_LIMIT = 4096
 PACKAGE_LIMIT = 4096
+TAR_BYTES = 10240
 
 # Local release policy. Never extend it from a manifest or the market.
 # Field order is part of the wire format shared with the browser.
@@ -38,6 +44,10 @@ def approved(plugin_id, version):
     return REVIEWED.get(plugin_id) if version == '1.0' else None
 
 
+def wire(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(',', ':')).encode('utf-8') + b'\n'
+
+
 def pack(script, plugin_id='memcheck', version='1.0'):
     """Produce the one canonical UTF-8 representation for a reviewed script."""
     manifest = approved(plugin_id, version)
@@ -48,16 +58,94 @@ def pack(script, plugin_id='memcheck', version='1.0'):
     if hashlib.sha256(script).hexdigest() != manifest['sha256']:
         raise ValueError('脚本与已审核版本不一致')
     data = {'manifest': manifest, 'script': script.decode('utf-8')}
-    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8') + b'\n'
+    raw = wire(data)
     if len(raw) > PACKAGE_LIMIT:
         raise ValueError('离线包过大')
     return raw
+
+
+def ustar(entries):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as archive:
+        for name, data in entries:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            entry.mode = 0o644
+            entry.uid = entry.gid = entry.mtime = 0
+            archive.addfile(entry, io.BytesIO(data))
+    if out.tell() != TAR_BYTES:
+        raise ValueError('归档长度不符合规范')
+    return out.getvalue()
+
+
+def compress(data):
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode='wb', mtime=0, compresslevel=9) as stream:
+        stream.write(data)
+    if out.tell() > PACKAGE_LIMIT:
+        raise ValueError('压缩包超过 4096 字节')
+    return out.getvalue()
+
+
+def device_tar(script, plugin_id, version):
+    pack(script, plugin_id, version)  # Enforce the same local release policy.
+    return ustar([('manifest.json', wire(approved(plugin_id, version))), ('memcheck.sh', script)])
+
+
+def pack_tar(script, plugin_id='memcheck', version='1.0'):
+    return compress(device_tar(script, plugin_id, version))
+
+
+def pack_panel(data):
+    if not 0 < len(data) <= PACKAGE_LIMIT:
+        raise ValueError('面板长度不符合规范')
+    try:
+        panel = json.loads(data.decode('utf-8'))
+    except RecursionError as exc:
+        raise ValueError('面板嵌套过深') from exc
+    if not isinstance(panel, dict) or set(panel) != {'id', 'name', 'version', 'metrics'}:
+        raise ValueError('面板字段错误')
+    metrics = panel['metrics']
+    if (not all(isinstance(panel[k], str) for k in ('id', 'version', 'name'))
+            or not re.fullmatch('[a-z][a-z0-9-]{1,30}', panel['id'])
+            or panel['id'] in ('monitor', 'subnet', 'storage', 'accel', 'tools', 'memcheck')
+            or not re.fullmatch(r'[0-9]{1,4}(\.[0-9]{1,4}){1,2}', panel['version'])
+            or not panel['name'].strip() or len(panel['name'].encode('utf-16-le')) > 64
+            or not isinstance(metrics, list) or not 1 <= len(metrics) <= 3
+            or not all(m in ('ram', 'cpu', 'free') for m in metrics)
+            or len(set(metrics)) != len(metrics)):
+        raise ValueError('面板格式无效')
+    return compress(ustar([('panel.json', data)]))
+
+
+def verify_tar(raw):
+    # Bound decompression, reject extra streams, and never interpret or
+    # extract paths supplied by a package. Match the entire reviewed USTAR.
+    if raw[:8] != b'\x1f\x8b\x08\x00\x00\x00\x00\x00':
+        raise ValueError('gzip 头不符合规范')
+    stream = zlib.decompressobj(31)
+    try:
+        data = stream.decompress(raw, TAR_BYTES + 1)
+    except zlib.error as exc:
+        raise ValueError('gzip 数据损坏') from exc
+    if len(data) != TAR_BYTES or not stream.eof or stream.unused_data:
+        raise ValueError('gzip 长度或结尾不符合规范')
+    # Two 512-byte headers and one padded manifest block precede the script.
+    for manifest in (REVIEWED['memcheck'], UPGRADE):
+        if data[512:1024] != wire(manifest).ljust(512, b'\0'):
+            continue
+        script = data[1536:1536 + manifest['size']]
+        if data == device_tar(script, manifest['id'], manifest['version']):
+            return manifest.copy()
+    raise ValueError('设备归档与已审核版本不匹配')
 
 
 def verify(raw):
     """Validate untrusted bytes, returning only a copy of the local metadata."""
     if not 0 < len(raw) <= PACKAGE_LIMIT:
         raise ValueError('离线包为空或超过 4096 字节')
+    if raw.startswith(b'\x1f\x8b'):
+        return verify_tar(raw)
     try:
         obj = json.loads(raw.decode('utf-8'))
     except (RecursionError, ValueError) as exc:
@@ -93,22 +181,31 @@ def read_file(path, limit):
 def main():
     cli = argparse.ArgumentParser(description='GS7 设备插件离线打包和校验')
     commands = cli.add_subparsers(dest='command', required=True)
-    build = commands.add_parser('pack', help='封装已审核的原始脚本')
+    build = commands.add_parser('pack', help='封装已审核的脚本，输出 .tar.gz 或旧版 .gs7.json')
     build.add_argument('script', type=Path)
     build.add_argument('output', type=Path)
     build.add_argument('--id', choices=sorted(REVIEWED), default='memcheck')
     build.add_argument('--version', choices=['1.0', '1.1'], default='1.0')
+    panel = commands.add_parser('pack-panel', help='封装浏览器面板到 .tar.gz')
+    panel.add_argument('panel', type=Path)
+    panel.add_argument('output', type=Path)
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
     args = cli.parse_args()
     try:
-        if args.command == 'pack':
-            raw = pack(read_file(args.script, SCRIPT_LIMIT), args.id, args.version)
+        if args.command == 'pack-panel':
+            data = read_file(args.panel, PACKAGE_LIMIT)
+            raw = pack_panel(data)
+            meta = json.loads(data)
+        elif args.command == 'pack':
+            encode = pack if args.output.name.endswith('.gs7.json') else pack_tar
+            raw = encode(read_file(args.script, SCRIPT_LIMIT), args.id, args.version)
             meta = verify(raw)
-            with args.output.open('xb') as out:
-                out.write(raw)
         else:
             meta = verify(read_file(args.package, PACKAGE_LIMIT))
+        if args.command != 'verify':
+            with args.output.open('xb') as out:
+                out.write(raw)
     except (OSError, ValueError) as exc:
         cli.error(str(exc))
     print(json.dumps(meta, ensure_ascii=False))

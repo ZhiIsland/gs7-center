@@ -10,8 +10,10 @@
 #include <stdlib.h>
 #ifndef GS_HOME
 #define GS_HOME "/jffs/.gs7-center"
+#define GS_DDNS_JFFS 1
 #endif
 #include "package.h"
+#include "ddns_status.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -76,6 +78,7 @@ static void gs_reply(FILE *stream,const char *op){
  if(job.state)fprintf(stream,",\"jobId\":\"%s\",\"jobState\":\"%s\"",job.id,job.state);
 #endif
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
+ gs_ddns_status(stream);
  if(bits[3]=='1'){
   struct statvfs space;
   long long avail=-1,total=-1;
