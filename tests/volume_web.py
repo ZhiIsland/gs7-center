@@ -57,6 +57,10 @@ int main(int argc,char **argv){
         return close(fd);
     }
     https=argc==1;
+    if(https&&!access("/tmp/hold-home",F_OK)){
+        int dir=open(GS_HOME,O_RDONLY|O_DIRECTORY);
+        if(dir<0||flock(dir,LOCK_EX|LOCK_NB))return 9;
+    }
     char body[8192];
     size_t n=fread(body,1,sizeof(body),stdin);
     FILE *f=fmemopen(body,n,"r");
@@ -227,7 +231,10 @@ def exercise(cid):
 
     run('touch', 'hold')
     first = start('prepare')
+    run('touch', 'hold-home')
     assert api(first)['state'] == 'running'
+    reject(request('diag-export'))
+    run('rm','hold-home')
     reject(first, False)
     reject(request('swap-on'))
     reject(request('diag-restore'))

@@ -15,7 +15,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   '</main></html>';
 
 (async () => {
-  const browser = await chromium.launch({channel:'chrome', headless:true});
+  const browser = await chromium.launch(process.env.GS7_HEADLESS_SHELL?{executablePath:process.env.GS7_HEADLESS_SHELL,headless:true}:{channel:'chrome', headless:true});
   let ctx;
   try {
     ctx = await browser.newContext({serviceWorkers:'block'});

@@ -86,3 +86,6 @@
 
 !/docs/plugins/uptime-1.0.tar.gz
 !/docs/plugins/uptime-1.1.tar.gz
+
+!/tools/smart_install.c
+!/tools/smart_service.c

@@ -22,7 +22,7 @@
 #endif
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
-static int gs_update(const char *op, char *bits){
+static int gs_update_state(const char *op, char *bits,int polling){
  int pos=-1,lockfd=-1,fd=-1,result=-1;
  unsigned i;
  struct stat st;
@@ -43,8 +43,11 @@ static int gs_update(const char *op, char *bits){
  if(!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&0077))return -1;
  lockfd=open(GS_HOME,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
  if(lockfd<0)return -1;
- if(flock(lockfd,LOCK_EX|LOCK_NB))goto done;
- fd=open(GS_HOME "/state",O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+ /* A volume worker can own this directory lock while exporting or
+  * restoring. A poll reads only the atomically renamed switch snapshot.
+  * Keep the lock mandatory for every mutation and new operation. */
+ if((next||!polling)&&flock(lockfd,LOCK_EX|LOCK_NB))goto done;
+ fd=openat(lockfd,"state",O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
  if(fd>=0){
   if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size!=GS_COUNT||read(fd,bits,GS_COUNT)!=GS_COUNT||strspn(bits,"01")!=GS_COUNT)goto done;
   close(fd);fd=-1;
@@ -61,6 +64,9 @@ done:
  if(fd>=0)close(fd);
  close(lockfd);
  return result;
+}
+static int gs_update(const char *op,char *bits){
+ return gs_update_state(op,bits,0);
 }
 #include "ddns_upload.h"
 #if defined(__linux__) && defined(GS_DDNS_WEB)
@@ -203,8 +209,12 @@ static void gs_reply(FILE *stream,const char *op){
   restored=1;op="status";
  }
  if(!strncmp(op,"volume:",7)){
-  if(!GS_DDNS_WEB||gs_update("status",bits)||bits[3]!='1'||gs_volume_command(stream,op+7))
+  if(!GS_DDNS_WEB||gs_update_state("status",bits,!strncmp(op+7,"poll ",5))||bits[3]!='1'||gs_volume_command(stream,op+7))
    fputs("{\"ok\":false,\"error\":\"volume_rejected\"}",stream);
+  return;
+ }
+ if(!strncmp(op,"sdns:",5)){
+  if(gs_package_transfer(stream,op+5,NULL,0,1))fputs("{\"ok\":false,\"error\":\"smart_rejected\"}",stream);
   return;
  }
  if(!strncmp(op,"ddns:",5)){
@@ -212,7 +222,7 @@ static void gs_reply(FILE *stream,const char *op){
   int transfer=!strncmp(cmd,"begin-usb ",10)||!strncmp(cmd,"commit-usb ",11)||
                !strcmp(cmd,"remove")||!strcmp(cmd,"begin")||!strcmp(cmd,"download")||!strncmp(cmd,"abort ",6)||
                !strncmp(cmd,"commit ",7)||!strncmp(cmd,"poll ",5);
-  if(transfer?gs_ddns_transfer(stream,cmd,NULL,0):gs_ddns_command(stream,cmd))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
+  if(transfer?gs_package_transfer(stream,cmd,NULL,0,0):gs_ddns_command(stream,cmd))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
   return;
  }
 #endif
@@ -252,6 +262,7 @@ static void gs_reply(FILE *stream,const char *op){
   gs_settings_status(stream,&space);
   fputs(",\"dailyCheck\":true,\"pluginPreferences\":true,\"ddnsAuto\":true",stream);
  }
+ if(GS_DDNS_WEB&&!access(GS_SMART_CTL,X_OK))fputs(",\"smartInstall\":true",stream);
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true,\"volumeDiagnostics\":true",stream);
 #endif
  if(bits[0]=='1')fputs(",\"trafficAvailable\":true",stream);
@@ -263,8 +274,9 @@ static char gs_op[4114];
 #if defined(__linux__) && defined(GS_DDNS_WEB)
 static unsigned char *gs_block;
 static size_t gs_block_size;
+static int gs_block_smart;
 static void gs_drop_block(void){
- free(gs_block);gs_block=NULL;gs_block_size=0;
+ free(gs_block);gs_block=NULL;gs_block_size=0;gs_block_smart=0;
 }
 #endif
 static void gs_input(char *path,FILE *stream,int len,char *boundary){
@@ -273,7 +285,8 @@ static void gs_input(char *path,FILE *stream,int len,char *boundary){
  gs_drop_block();
  if(GS_DDNS_WEB&&len>11&&len<=(int)GS_DDNS_MAX_BODY){
   if(fread(gs_op,1,11,stream)!=11){gs_op[0]=0;return;}
-  if(!memcmp(gs_op,"ddns:chunk ",11)){
+  if(!memcmp(gs_op,"ddns:chunk ",11)||!memcmp(gs_op,"sdns:chunk ",11)){
+   gs_block_smart=gs_op[0]=='s';
    gs_op[0]=0;
    gs_block_size=(size_t)len-11;
    gs_block=malloc(gs_block_size);
@@ -295,9 +308,9 @@ static void gs_output(char *path,FILE *stream){
   if(line&&line-gs_block<56&&!memchr(gs_block,0,line-gs_block)){
    char header[64]="chunk ";
    memcpy(header+6,gs_block,line-gs_block);
-   rc=gs_ddns_transfer(stream,header,line+1,gs_block_size-(line+1-gs_block));
+   rc=gs_package_transfer(stream,header,line+1,gs_block_size-(line+1-gs_block),gs_block_smart);
   }
-  if(rc)fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
+  if(rc)fputs(gs_block_smart?"{\"ok\":false,\"error\":\"smart_rejected\"}":"{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
   gs_drop_block();
  }else
 #endif

@@ -28,6 +28,7 @@ def main():
     tasks['bundle'] = ['node', 'tests/bundle.cjs']
     tasks['traffic_rates'] = ['node', 'tests/traffic.cjs']
     tasks['device_ui'] = ['node', 'tests/device_ui.cjs']
+    tasks['smart_ui'] = ['node', 'tests/smart_ui.cjs']
     tasks['speed'] = ['node', 'tests/speed.cjs']
     tasks['space'] = ['node', 'tests/space.cjs']
     tasks['responsive'] = ['node', 'tests/responsive.cjs']

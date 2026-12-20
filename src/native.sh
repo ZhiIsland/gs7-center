@@ -45,3 +45,12 @@ install -m 0644 gs7-ddns-install /build/gs7-ddns-install
 "$bin-readelf" -d gs7-volume | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/volume-deps
 printf '%s\n' libc.so libcrypto.so.1.1 libgcc_s.so.1 | diff - /tmp/volume-deps
 install -m 0644 gs7-volume /build/gs7-volume
+
+# Only the fixed local archive installer is bundled. No resolver or autostart.
+"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -I/src -I"$openssl/include" -I"$SRCBASE/router/zlib" \
+ -L"$SRCBASE/router/zlib" -L"$openssl" -fPIE -pie -Wl,-z,relro,-z,now -o gs7-smart-install /smart_install.c -lcrypto -lz
+"$bin-strip" gs7-smart-install
+"$bin-readelf" -h gs7-smart-install | grep AArch64
+"$bin-readelf" -d gs7-smart-install | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/smart-deps
+diff /tmp/installer-deps /tmp/smart-deps
+install -m 0644 gs7-smart-install /build/gs7-smart-install

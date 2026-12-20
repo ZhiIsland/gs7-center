@@ -13,7 +13,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     read('src/center.js').toString().replace('/*BUNDLE*/', () => read('src/bundle.js').toString()).replace('/*BACKUP*/',()=>read('src/backup.js').toString()).replace('/*SPACE*/', () => read('src/space.js').toString()).replace('/*TRAFFIC*/',()=>read('src/traffic.js').toString()).replace('/*SPEED*/',()=>read('src/speed.js').toString()).replace('/*CHART*/', () => read('src/plot.js').toString())) +
   '</main></html>';
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch(process.env.GS7_HEADLESS_SHELL?{executablePath:process.env.GS7_HEADLESS_SHELL,headless:true}:{channel:'chrome',headless:true});
  let ctx;
  try{
   ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:320,height:680}});

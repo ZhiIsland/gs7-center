@@ -1835,8 +1835,12 @@ function showDdnsCheck(notice=''){
  modal.showModal();
 }
 $('ddnsMarketGS').onclick=$('ddnsOpenGS').onclick=()=>showDdnsCheck();
+/*SMART*/
+$('smartOpenGS').onclick=()=>showSmart();
 /*SPACE*/
 function renderTools(){
+ $('smartGS').hidden=typeof canInstallSmart!=='function'||!canInstallSmart();
+ $('smartOpenGS').disabled=updating;
  $('makeBackupGS').disabled=$('openBackupGS').disabled=updating;
  $('ddnsMarketGS').textContent=!canManageDdns()?'安装前检查':
   device.ddnsGo.state==='absent'&&device.ddnsGo.upload===true?'查看安装方式':'管理服务';
