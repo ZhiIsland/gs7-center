@@ -26,6 +26,7 @@ static int same_tree(const struct sample *a,const struct sample *b) {
         a->marker==b->marker && a->plugins==b->plugins && a->plugin==b->plugin;
 }
 
+#include "volume_devices.h"
 #include "volume_swap.h"
 #include "volume_ddns.h"
 
@@ -75,6 +76,10 @@ static int failure(int rc) {
 int main(int argc,char **argv) {
     if (getuid()!=0 || geteuid()!=0) return failure(DENIED);
     if (argc==2 && !strcmp(argv[1],"status")) return volume_status();
+    if (argc==2 && !strcmp(argv[1],"devices")) {
+        int rc=devices_command();
+        return rc?failure(rc):0;
+    }
     struct request r={0};
     if (argc==6 && !strcmp(argv[1],"remove-empty")) r.action=REMOVE_EMPTY;
     else if (argc==8 && (!strcmp(argv[1],"check") || !strcmp(argv[1],"prepare"))) {

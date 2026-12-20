@@ -14,8 +14,8 @@ function drawSpaceBudget(panel,jffs){
   return input;
  }
  if(!panel.querySelector('output')){
-  add(panel,'h2','JFFS 空间估算');
-  add(panel,'p','可用空间已扣除现有文件。如果压缩包也会留在 JFFS，请把它的大小加到新包用量中。');
+  add(panel,'h2','路由器内置空间');
+  add(panel,'p','输入插件解压后的大小，看看路由器能否装下。');
   const row=add(panel,'div','','row');
   field(row,'新包解压后用量（MiB）');
   field(row,'希望保留的空间（MiB）');

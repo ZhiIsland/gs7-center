@@ -70,6 +70,11 @@ set -eu
 printf '%s\n' "$@" >> /tmp/args
 while test -f /tmp/hold; do sleep .05; done
 read -r code < /tmp/code
+if test "$1" = devices; then
+    test "$#" = 1
+    cat /tmp/listing
+    exit "$code"
+fi
 # Deliberately contradict the exit status. No helper output may reach the UI.
 if test "$code" = 0; then
     echo '{"ok":false,"error":"mock_failed"}'
@@ -141,7 +146,7 @@ def exercise(cid):
 
     run('sh', '-s', data=SETUP.encode())
     secure, plain = api('status'), api('status', False)
-    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall'):
+    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker'):
         assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
@@ -236,6 +241,31 @@ def exercise(cid):
     for code in (4, 124):
         run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
         finish(start('ddns-start'), 'ddns-start', code)
+    reject('volume:devices', False)
+    reject('volume:devices ' + ' '.join([LABEL, DEVICE, MARKER, 'ddns-go']))
+    assert api('off:storage')['enabled']['storage'] == 0
+    reject('volume:devices')
+    assert api('on:storage')['enabled']['storage'] == 1
+    disk = dict(label='Backup', device='8:1', marker='sample-token-123456', freeKiB=210345)
+    for devices, valid in [([], True), ([disk], True), ([dict(disk, label=f'USB{i}') for i in range(8)],True),
+                            ([disk]*9,False), ([dict(disk, label='../unsafe')],False),
+                            ([dict(disk, marker='short')],False), ([dict(disk, device='0:01')],False),
+                            ([dict(disk, freeKiB=2**53)],False), ([dict(disk, extra='mock')],False)]:
+        data = json.dumps(dict(ok=True,state='ready',devices=devices),separators=(',',':'))
+        run('sh','-ec','echo 0 >code; cat >listing', data=(data+chr(10)).encode())
+        job=api('volume:devices')['jobId']
+        query='volume:poll '+job
+        for _ in range(60):
+            result=api(query)
+            if result.get('state')!='running':break
+            time.sleep(.05)
+        if valid:
+            assert result==json.loads(data), result
+            reject(query)
+            assert run('cat','jobs/volume')==b''
+        else:
+            assert result['state']=='failed',result
+    print('PASS explicit HTTPS disk picker, bounded and single-use, malformed replies refused')
     assert run('sh', '-ec', 'test ! -e /tmp/mnt') == b''
     print('PASS volume exit code errors and ignored contradictory helper output')
 

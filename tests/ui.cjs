@@ -244,8 +244,8 @@ const session='gs7-center-shell-'+process.pid;
   assert.match(await loc(marketStatus).innerText(),/下载/);
   assert.ok(await loc('#installGS').isDisabled());
   releaseDownload();
-  await page.waitForSelector(marketStatus+':has-text("等待设备校验")');
-  assert.ok((await loc(marketStatus).innerText()).includes(payload.length+' 字节'));
+  await page.waitForSelector(marketStatus+':has-text("正在将插件保存到路由器")');
+  assert.doesNotMatch(await loc(marketStatus).innerText(),/字节|脚本/);
   await shot('device-progress');
   releaseInstall();
   await page.waitForSelector('#memStateGS:text("已安装")');
@@ -274,7 +274,7 @@ const session='gs7-center-shell-'+process.pid;
    return message;
   };
   assert.equal(await loc('#pluginStateGS').innerText(),'未安装');
-  assert.equal(await loc('#pluginCheckGS').innerText(),'无文件');
+  assert.equal(await loc('#pluginCheckGS').textContent(),'无文件');
   assert.ok(await loc('#runGS').isHidden());
   const localPackage=(body,name='memcheck.sh')=>loc('#packageGS').setInputFiles({name,mimeType:name.endsWith('.tar.gz')?'application/gzip':'text/plain',buffer:Buffer.from(body)});
   const localBundle=body=>localPackage(body,'memcheck.gs7.json');
@@ -300,8 +300,11 @@ const session='gs7-center-shell-'+process.pid;
   await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
   assert.equal(packages.length,1);assert.equal(memcheck,'installed');
   assert.equal(await loc('#pluginVersionGS').innerText(),'v1.0');
+  assert.doesNotMatch(await loc('#devicePluginGS').innerText(),/SHA-256|\/jffs|脚本/);
+  await click('#memTechnicalGS summary');
   assert.match(await loc('#devicePluginGS').innerText(),/SHA-256 通过/);
   assert.ok((await loc('#devicePluginGS').innerText()).includes('/jffs/.gs7-center/memcheck.sh'));
+  await click('#memTechnicalGS summary');
   await shot('device-installed');
   assert.match(await confirmAction('#upgradeGS',false),/v1.1/);
   assert.equal(updates,0);
@@ -336,12 +339,12 @@ const session='gs7-center-shell-'+process.pid;
    memcheck='invalid';await click('#verifyGS');
    await page.waitForSelector('#pluginStateGS:text("文件异常")');
    assert.equal(await loc('#pluginVersionGS').innerText(),'无法确认');
-   assert.equal(await loc('#pluginCheckGS').innerText(),'未通过');
+   assert.equal(await loc('#pluginCheckGS').textContent(),'未通过');
    assert.ok(await loc('#runGS').isHidden());
    assert.ok(await loc('#runGS').isDisabled());
   };
   await damage();await shot('device-invalid');
-  assert.match(await confirmAction('#onlineRepairGS',false),/GitHub Pages/);
+  assert.match(await confirmAction('#onlineRepairGS',false),/在线安装包/);
   assert.equal(packages.length,1);assert.equal(repairs,0);
   page.once('dialog',d=>d.dismiss());await localPackage(payload);assert.equal(repairs,0);
   page.once('dialog',d=>d.accept());await localPackage(payload+'x');
@@ -518,8 +521,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    assert.ok(await fits());await click('#gsClose');
    await click('#toolsGS');assert.ok(await fits());
    await click('#ddnsOpenGS');
-   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/空间不足，还差 1,024 KiB/:/满足要求/);
-   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/暂存文件异常/:/未发现暂存文件/);
+   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/空间不足，还差 1.0 MB/:/足够安装/);
+   assert.match(await loc('#ddnsCheckGS').innerText(),width===320?/程序文件异常/:/未安装到路由器/);
    assert.ok(await fits());
    assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    assert.equal(await loc('#ddnsControlGS').count(),0);
@@ -545,8 +548,15 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   await click('#refreshgs');await page.waitForSelector('#verifyGS:enabled');
   await click('#ddnsOpenGS');
   const checkText=await loc('#ddnsCheckGS').innerText();
-  assert.match(checkText,/已暂存，设备文件尚未校验/);
-  assert.match(checkText,/26,588 KiB \/ 14,721 KiB/);
+  assert.match(checkText,/已找到程序，启动时会校验/);
+  assert.doesNotMatch(checkText,/SHA-256|JFFS/);
+  await click('#ddnsDetailsGS summary');
+  const details=await loc('#ddnsDetailsGS').innerText();
+  assert.match(details,/26,588 KiB \/ 14,721 KiB/);
+  assert.match(details,/4,319,464 字节/);
+  assert.equal(details.match(/[a-f0-9]{64}/g)?.length,2);
+  assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await click('#ddnsDetailsGS summary');
   assert.deepEqual(await loc('#ddnsCheckGS a').evaluateAll(a=>a.map(x=>x.href)),[
    'https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2',
    'https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go'
@@ -556,13 +566,13 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   const checkFile=(buffer,name='ddns-go')=>loc('#ddnsFileGS').setInputFiles({name,mimeType:'application/octet-stream',buffer});
   const archiveName='ddns-go_6.18.2_linux_arm64.tar.gz';
   await checkFile(Buffer.alloc(4319463),archiveName);
-  await page.waitForSelector('#ddnsResultGS:has-text("4,319,464 字节")');
+  await page.waitForSelector('#ddnsResultGS:has-text("文件大小不符")');
   await checkFile(Buffer.alloc(4319464),archiveName);
-  await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包 SHA-256 不符")');
+  await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包校验失败")');
   await checkFile(Buffer.alloc(100));
   await page.waitForSelector('#ddnsResultGS:has-text("大小不符")');
   await checkFile(Buffer.alloc(10879138));
-  await page.waitForSelector('#ddnsResultGS:has-text("SHA-256 不符")');
+  await page.waitForSelector('#ddnsResultGS:has-text("校验失败")');
   // Optional local release fixture. Never fetch or run the upstream program.
   const archive='out/ddns-eval/'+archiveName;
   if(fs.existsSync(archive)){
@@ -575,7 +585,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    await shot('ddns-archive',false);
    const tampered=Buffer.from(packed);tampered[tampered.length-1]^=1;
    await checkFile(tampered,archiveName);
-   await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包 SHA-256 不符")');
+   await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包校验失败")');
    const binary=require('node:child_process').execFileSync('tar',['-xOf',archive,'ddns-go'],{maxBuffer:11000000});
    await checkFile(binary);
    await page.waitForSelector('#ddnsResultGS:has-text("校验通过")');
@@ -601,7 +611,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   const configureBody=dns=>'configure\n'+JSON.stringify({dnsconf:[{ipv4:{enable:true,gettype:'url',url:'https://api.ipify.org',domains:[domain]},
     ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n';
   ddnsReplies.push(ddnsState('stopped'));
-  await click('#ddnsOpenGS');await ddnsWait('进程已停止');expectDdns('status');
+  await click('#ddnsOpenGS');await ddnsWait('服务已停止');expectDdns('status');
   assert.equal(await secret.getAttribute('type'),'password');
   assert.ok(await tokenId.isHidden());
   await host.fill('bad.invalid?cmd=x');await secret.fill(fakeToken);await click(saveDdns);
@@ -624,7 +634,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   expectDdns(podBody);assert.equal(await secret.inputValue(),'');assert.equal(await tokenId.inputValue(),'');
   assert.ok(!(await loc('#ddnsControlGS').innerText()).includes(fakePod));
   ddnsReplies.push(ddnsState('stopped'),ddnsState('configured'));
-  await click(control+':text("检查状态")');await ddnsWait('进程已停止');
+  await click(control+':text("检查状态")');await ddnsWait('服务已停止');
   await tokenId.fill(fakeId);await secret.fill(fakePod);
   await confirmAction(saveDdns,true);await ddnsWait('已保存配置');
   expectDdns('status',podBody);
@@ -632,12 +642,12 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   await shot('ddns-control',false);
   ddnsReplies.push(ddnsState('queued'),{ok:false},ddnsState('stopped'),{...ddnsState('running'),activity:5,lastSuccess:1700000000});
   await confirmAction(control+':text("启动")',true);await ddnsWait('排队');
-  assert.ok(await loc(saveDdns).isDisabled());await ddnsWait('进程运行中');
+  assert.ok(await loc(saveDdns).isDisabled());await ddnsWait('服务运行中');
   expectDdns('start','status','status','status');
-  assert.match(await loc('#ddnsControlGS').innerText(),/客户端报告更新成功.*上次提交成功.*DNS 解析尚未验证/);
+  assert.match(await loc('#ddnsControlGS').innerText(),/DDNS-Go 报告更新成功.*上次提交成功.*请到服务商确认域名是否生效/);
   assert.ok(await loc(saveDdns).isDisabled());
   ddnsReplies.push(ddnsState('queued'),ddnsState('stopped'));
-  await click(control+':text("停止")');await ddnsWait('排队');await ddnsWait('进程已停止');
+  await click(control+':text("停止")');await ddnsWait('排队');await ddnsWait('服务已停止');
   expectDdns('stop','status');
   await confirmAction(control+':text("清除配置")',false);expectDdns();
   ddnsReplies.push(ddnsState('cleared'));
@@ -654,7 +664,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    assert.ok(!await page.evaluate(v=>JSON.stringify([localStorage,sessionStorage]).includes(v)||document.body.textContent.includes(v),value));
   }
   ddnsReplies.push(ddnsState('stopped'),ddnsState('queued'));
-  await click('#ddnsOpenGS');await ddnsWait('进程已停止');
+  await click('#ddnsOpenGS');await ddnsWait('服务已停止');
   assert.equal(await secret.inputValue(),'');
   await confirmAction(control+':text("启动")',true);await ddnsWait('排队');
   await click('#gsClose');await page.waitForTimeout(900);

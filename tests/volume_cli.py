@@ -59,7 +59,19 @@ static int mock_stat(int fd,struct statvfs *s){
     static int samples;
     if (flag("slow")) sleep(5);
     if (++samples==2 && flag("drop")) unlink("mountinfo");
-    return fstatvfs(fd,s);
+    if (samples==2 && flag("relabel")) {
+        FILE *f=fopen("/tmp/mnt/fixture/.gs7-volume-id","w");
+        if (!f || fputs("synthetic-changed-223344\n",f)<0 || fclose(f)) abort();
+    }
+    if (fstatvfs(fd,s)) return -1;
+    if (flag("fixed")) {
+        s->f_frsize=4096;
+        s->f_blocks=40000;
+        s->f_bavail=30864;
+    }
+    if (flag("readonly")) s->f_flag|=ST_RDONLY;
+    if (flag("overflow")) s->f_bavail=s->f_blocks=(unsigned long long)-1;
+    return 0;
 }
 #define fstatvfs mock_stat
 #define fopen mock_fopen
@@ -87,6 +99,7 @@ run() {
 }
 if [ "$(id -u)" != 0 ]; then
     expect 1 status
+    expect 1 devices
     run 1 swap-prepare 16
     run 1 prepare demo 1 1
     echo 'PASS unprivileged operations refused'
@@ -211,6 +224,106 @@ test "$(cat "$marker")" = "$token"
 echo 'PASS mock-only swap, reserve, bounded file, holes, links, active removal refusal, low memory and syscall failure'
 """
 
+DEVICES = r"""
+# Explicitly list only already marked, rw USB filesystem roots.
+expect 2 devices ignored
+empty='{"ok":true,"state":"ready","devices":[]}'
+none() {
+    expect 0 devices
+    test "$result" = "$empty"
+}
+single() {
+    expected=$(printf '{"ok":true,"state":"ready","devices":[{"label":"fixture","device":"%s","marker":"%s","freeKiB":%s}]}\n' "$dev" "$token" "$1")
+    ./fixture devices >actual
+    printf '%s\n' "$expected" >expected
+    cmp expected actual
+}
+rm mountinfo
+expect 3 devices
+: >mountinfo
+none
+cp ext4 mountinfo
+rmdir "$base"
+touch fixed
+single 123456
+test ! -e "$base"
+for fault in internal readonly overflow; do
+    touch "$fault"
+    none
+    rm "$fault"
+done
+(
+    exec 9<"$mnt"; flock -n 9
+    none
+)
+for mode in 0755 0777; do
+    chmod "$mode" "$mnt"
+    none
+done
+chmod 0700 "$mnt"
+for malformed in short 'bad marker-with-space' 'invalid-string-"json' 'bad/markerpath-223344'; do
+    printf '%s\n' "$malformed" >"$marker"
+    none
+done
+printf '%s\0extra\n' "$token" >"$marker"; none
+printf '%s\nextra\n' "$token" >"$marker"; none
+printf '%s' "$token" >"$marker"; none
+printf '%s\n' "$token" >"$marker"
+chmod 0644 "$marker"; none
+chmod 0600 "$marker"
+ln "$marker" "$mnt/second"; none; rm "$mnt/second"
+mv "$marker" "$mnt/other"; none
+ln -s other "$marker"; none; rm "$marker"
+mv "$mnt/other" "$marker"
+for variant in 's| - ext4 | - tmpfs |' 's| rw,| ro,|g' 's| / /tmp| /other /tmp|' 's|/mnt/|/mnt/../|' 's|/mnt/fixture|/mnt/fixture/child|'; do
+    sed "$variant" ext4 > mountinfo
+    none
+done
+cat ext4 ext4 > mountinfo
+none
+cp ext4 mountinfo
+sed 's|/mnt/fixture |/mnt/fixture/gs7-plugins/demo |' ext4 >>mountinfo
+none
+cp ext4 mountinfo
+touch drop
+none
+rm drop
+cp ext4 mountinfo
+touch relabel
+none
+rm relabel
+printf '%s\n' "$token" >"$marker"
+touch slow
+expect 124 devices
+test "$result" = '{"ok":false,"error":"timeout"}'
+rm slow
+single 123456
+# Include a ninth marked volume and confirm the stream is capped at eight.
+printf '{"ok":true,"state":"ready","devices":[{"label":"fixture","device":"%s","marker":"%s","freeKiB":123456}' "$dev" "$token" >expected
+for i in 1 2 3 4 5 6 7 8; do
+    disk=/tmp/mnt/disk$i
+    printf '%s\n' "$token-$i" >"$disk/.gs7-volume-id"
+    diskdev=$(awk -v disk="$disk" '$5==disk{print $3}' /proc/self/mountinfo)
+    awk -v disk="$disk" '$5==disk' /proc/self/mountinfo | sed 's/ - tmpfs / - ext4 /' >>mountinfo
+    if [ "$i" -lt 8 ]; then
+        printf ',{"label":"disk%s","device":"%s","marker":"%s-%s","freeKiB":123456}' "$i" "$diskdev" "$token" "$i" >>expected
+    fi
+done
+printf ']}\n' >>expected
+./fixture devices >actual
+cmp expected actual
+# Malformed late input must not emit partial results.
+printf 'bad-line-without-newline' >>mountinfo
+expect 3 devices
+test "$result" = '{"ok":false,"error":"unavailable"}'
+cp ext4 mountinfo
+rm fixed
+test ! -e "$base"
+test "$(cat "$marker")" = "$token"
+echo 'PASS devices explicit discovery, exact JSON, trust boundaries, capacity, recheck, timeout and eight-volume limit'
+"""
+
+
 def run(uid):
     args = ['docker', 'create', '-i', '--pull=never', '--network=none', '--platform=linux/arm64',
             '--user', f'{uid}:{uid}', '--read-only', '--cap-drop=ALL', '--init',
@@ -218,12 +331,15 @@ def run(uid):
             '--tmpfs', f'/work:rw,exec,nosuid,nodev,size=32m,uid={uid},mode=0700',
             '--tmpfs', f'/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,uid={uid},mode=0700',
             '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
-    for header in ('volume_cli.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h'):
+    if uid==0:
+        for i in range(1,9):
+            args.extend(['--tmpfs', f'/tmp/mnt/disk{i}:rw,noexec,nosuid,nodev,size=1m,mode=0700'])
+    for header in ('volume_cli.h', 'volume_devices.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h'):
         args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
     args.extend(['gs7-dev:arm64', 'sh', '-s'])
     cid = subprocess.check_output(args, text=True, timeout=180).strip()
     try:
-        subprocess.run(['docker', 'start', '-ai', cid], input=SCRIPT, text=True, check=True, timeout=60)
+        subprocess.run(['docker', 'start', '-ai', cid], input=SCRIPT.replace('dir=$base/gs7-swap',DEVICES+'dir=$base/gs7-swap'), text=True, check=True, timeout=60)
     finally:
         subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=180, stdout=subprocess.DEVNULL)
 

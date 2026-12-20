@@ -142,7 +142,7 @@ async function refreshDevice(operation='status',file){
   }else if(action){
    const script=await packageText(file,abort.signal,stage=>transferStatus('busy',action+' · '+stage),op==='upgrade');
    if(abort.signal.aborted)throw Error();
-   transferStatus('busy',action+' · 正在提交 '+script.length+' 字节脚本，等待设备校验和写入…');
+   transferStatus('busy',action+' · 正在将插件保存到路由器…');
    body+='\n'+script;
    submitted=true;
   }
@@ -235,14 +235,14 @@ $('removeGS').onclick=()=>{
 };
 function repairMemory(file){
  if(updating||!device||device.memcheck!=='invalid')return;
- const source=file?'选择的本地文件':'GitHub Pages 上的原始包';
+ const source=file?'选择的本地文件':'在线安装包';
  if(confirm('使用'+source+'修复路由器上的内存诊断 v'+memcheck.version+'？设备校验通过后将替换异常文件，不会自动运行。')){
   refreshDevice('repair:memcheck',file);
  }
 }
 function upgradeMemory(file){
  if(updating||device?.memcheck!=='installed'||device.memcheckVersion!=='1.0')return;
- if(confirm('内存诊断 v1.0 → v1.1，兼容未提供交换空间统计的系统。使用'+(file?'选中的本地升级包':'在线升级包')+'替换当前脚本？可离线回退，不自动运行。'))
+ if(confirm('内存诊断 v1.0 → v1.1，兼容未提供交换空间统计的系统。使用'+(file?'选中的本地升级包':'在线升级包')+'替换当前版本？可离线回退，不自动运行。'))
   refreshDevice('upgrade:memcheck',file);
 }
 $('upgradeGS').onclick=()=>upgradeMemory();
@@ -263,25 +263,25 @@ $('packageGS').onchange=e=>{
 function drawDevice(p,panel){
  if(p.id==='storage'){
   const slot=add(panel,'div','','metricDisk'),v=device.jffs;
-  add(slot,'small','内置 JFFS 可用空间');
+  add(slot,'small','路由器剩余存储空间');
   add(slot,'b',!v||v[0]<0?'无法读取':(v[0]/1024).toFixed(1)+' MiB');
   if(v&&v[1]>0){const bar=add(slot,'progress');bar.max=v[1];bar.value=v[0]}
   const ext=add(panel,'div','','metricDisk');
-  add(ext,'small','软件中心运行位置');
-  add(ext,'b','内置固件');
+  add(ext,'small','软件中心位置');
+  add(ext,'b','路由器内置');
   add(ext,'small','无需连接 U 盘');
   if(panel.id==='gsBody'&&v&&v[1]>0&&v[0]>=0&&v[0]<=v[1]){
-   const summary=add(panel,'p','内置 JFFS 总容量 '+(v[1]/1024).toFixed(1)+' MiB，可用 '+(100*v[0]/v[1]).toFixed(1)+'%。');
+   const summary=add(panel,'p','内置存储共 '+(v[1]/1024).toFixed(1)+' MiB，可用 '+(100*v[0]/v[1]).toFixed(1)+'%。');
    summary.id='gsCapacity';
-   add(panel,'p','插件开关和内存诊断脚本保存在 JFFS。个人面板和上一版备份保存在当前浏览器。');
+   add(panel,'p','插件设置保存在路由器上。个人面板和备份只保存在当前浏览器。');
   }
  }
  if(p.id==='accel'){
   for(const key of ['hnat','wed']){
-   const slot=add(panel,'div','','metricDisk');add(slot,'small',key.toUpperCase());
+   const slot=add(panel,'div','','metricDisk');add(slot,'small',key==='hnat'?'上网转发加速':'无线传输加速');
    add(slot,'b',device[key]?'已加载':'未检测到');
   }
-  add(panel,'p','模块已加载并不代表每条连接都能使用硬件加速。');
+  add(panel,'p','这里只检查加速功能是否就绪，实际网速还取决于网络和设备。');
  }
 }
 
@@ -362,150 +362,228 @@ function showPlugin(p,usbAction){
 function volumeControls(panel,toggle,usbAction){
  const disk=Array.from(panel.children),tabs=add(panel,'div','','tabsGS');
  tabs.id='volumeTabsGS';panel.prepend(tabs);
- const internal=button(tabs,'内置空间',()=>show(false)),external=button(tabs,'USB 与交换空间',()=>show(true));
+ const internal=button(tabs,'内置空间',()=>show(false)),external=button(tabs,'U 盘与虚拟内存',()=>show(true));
  const box=add(panel,'div');box.id='volumeGS';
- const header=add(box,'div','','row');
- add(header,'span','全系统状态');
- const refresh=button(header,'读取状态',()=>submit(true));
- const stats=add(box,'div');stats.id='volumeStatsGS';
- function snapshot(info){
-  const kib=n=>Number.isSafeInteger(n)&&n>=0?(n/1024).toFixed(1)+' MiB':'未知';
-  const count=info.activeSwaps;
-  const rows=[
-   ['可用内存',kib(info.memAvailableKiB)],
-   ['ext4',info.ext4Registered===1?'已登记':info.ext4Registered===0?'未登记':'未知'],
-   ['交换可用 / 总量',kib(info.swapFreeKiB)+' / '+kib(info.swapTotalKiB)],
-   ['活动交换项',Number.isSafeInteger(count)&&count>=0?String(count):'未知']
-  ];
-  stats.replaceChildren();
-  for(const [name,value] of rows){
-   const pair=add(stats,'div');add(pair,'small',name);add(pair,'span',value);
-  }
- }
- add(stats,'small','手动读取内存与交换总量，不扫描 U 盘。');
+ const picker=device.volumePicker===true;
+ const valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+ const validDevice=value=>/^(0|[1-9]\d{0,9}):(0|[1-9]\d{0,9})$/.test(value)&&value.split(':').every(x=>Number(x)<=4294967295);
  const title=add(box,'div','','row');
- add(title,'span','手动操作');
- const help=add(title,'a','专用盘准备指南 ↗');
+ add(title,'span','1　选择 U 盘');
+ const help=add(title,'a','首次使用指南 ↗');
  help.href='https://github.com/ZhiIsland/gs7-center/blob/main/handbook/reference/usb.md';
  help.target='_blank';help.rel='noopener noreferrer';
+ const search=add(box,'div','','row');search.hidden=!picker;
+ const found=add(search,'small');found.id='volumeFoundGS';found.setAttribute('role','status');
+ const discover=button(search,'查找 U 盘',()=>submit('devices'));discover.id='volumeFindGS';
+ const drives=add(box,'div');drives.id='volumeDrivesGS';
+ const manual=button(box,'高级 · 手动填写',()=>setManual(!manualMode));
+ manual.id='volumeManualGS';manual.hidden=!picker;
  const fields=add(box,'div');fields.id='volumeFieldsGS';
- function field(name,id,example){
-  const wrap=add(fields,'label',name),input=add(wrap,example?'input':'select');
+ function field(parent,name,id,example){
+  const wrap=add(parent,'label',name),input=add(wrap,example?'input':'select');
   input.id='volume'+id+'GS';input.autocomplete='off';
   if(example){input.placeholder=example;input.spellcheck=false;input.autocapitalize='none'}
   return input;
  }
- const label=field('卷名','Label','仅填卷名'),number=field('设备号','Device','如 8:1');
- const marker=field('卷标识','Marker','离线记录中的 16–64 位标识');
+ const label=field(fields,'卷名','Label','仅填卷名'),number=field(fields,'设备号','Device','如 8:1');
+ const marker=field(fields,'卷标识','Marker','离线记录中的 16–64 位标识');
  marker.type='password';marker.autocomplete='new-password';marker.parentElement.className='wideGS';
- const action=field('操作','Action'),plugin=field('插件 ID','Plugin','如 example');
- const size=field('交换文件大小','Size');
+ const result=add(box,'output');result.id='volumeFindResultGS';result.setAttribute('role','status');
+ const section=add(box,'div','','row');
+ const step=add(section,'span');
+ const refresh=button(section,'读取状态',()=>submit('status'));
+ const stats=add(box,'div');stats.id='volumeStatsGS';stats.hidden=true;
+ const tasks=add(box,'div');tasks.id='volumeTasksGS';
+ function snapshot(info){
+  const kib=n=>Number.isSafeInteger(n)&&n>=0?(n/1024).toFixed(1)+' MiB':'未知';
+  const rows=[
+   ['路由器可用内存',kib(info.memAvailableKiB)],
+   ['使用中的文件数',Number.isSafeInteger(info.activeSwaps)&&info.activeSwaps>=0?String(info.activeSwaps):'未知'],
+   ['全机虚拟内存 · 可用 / 总量',kib(info.swapFreeKiB)+' / '+kib(info.swapTotalKiB)]
+  ];
+  stats.hidden=false;stats.replaceChildren();
+  for(const [name,value] of rows){
+   const pair=add(stats,'div');add(pair,'small',name);add(pair,'span',value);
+  }
+  stats.lastChild.className='wideGS';
+  const more=add(stats,'details');more.className='wideGS';
+  add(more,'summary','技术信息');
+  add(more,'small','ext4 支持 · '+(info.ext4Registered===1?'已登记':info.ext4Registered===0?'未登记':'未知'));
+ }
+ const groups=add(tasks,'div');groups.id='volumeGroupsGS';
+ const actions=add(tasks,'div');actions.id='volumeActionGS';
+ const choices=add(tasks,'div');choices.id='volumeChoicesGS';
+ const plugin=field(choices,'插件 ID','Plugin','如 example');
+ const size=field(choices,'虚拟内存大小','Size');
  for(const n of [16,32,64,128])add(size,'option',n+' MiB').value=n;
  const options={
-  check:['检查插件目录','ready','核对目录和可用空间，不写入。','目录检查通过，未预分配空间。'],
-  prepare:['创建插件目录','ready','只创建缺少的目录，不会迁移现有插件。','插件目录已就绪。'],
-  'remove-empty':['移除空目录','absent','请先停止相关插件并备份。只移除空目录。','插件目录已不存在。'],
-  'swap-prepare':['创建交换文件','ready','写入专用文件，另留 64 MiB。创建后仍需手动启用。','交换文件已就绪，尚未启用。'],
-  'swap-on':['启用交换空间','active','请先确认专用盘能持续供电，启用后严禁拔盘。','已启用。请核对活动项，切勿拔盘。'],
-  'swap-off':['停用交换空间','inactive','可用内存必须大于文件大小再加 64 MiB。','已停用指定文件。拔盘前仍需核对所有活动项和写入。'],
-  'swap-remove':['删除交换文件','absent','须先确认全系统没有活动交换项。删除无法安全擦除残留。','专用交换文件已不存在。']
+  check:['检查文件夹','ready','只检查文件夹和可用空间。','目录检查通过，未预分配空间。'],
+  prepare:['创建文件夹','ready','仅创建缺少的文件夹，不移动已有文件。','插件目录已就绪。'],
+  'remove-empty':['删除空文件夹','absent','仅删除空文件夹。请先停止相关插件并备份。','插件目录已不存在。'],
+  'swap-prepare':['创建虚拟内存','ready','先在 U 盘上创建文件，另留 64 MiB 空间。创建后还需手动开启。','文件已创建，尚未启用。'],
+  'swap-on':['开启虚拟内存','active','可在内存不足时临时使用 U 盘。请选择创建时的大小，开启后严禁拔盘。','已启用。请核对活动项，切勿拔盘。'],
+  'swap-off':['关闭虚拟内存','inactive','请选择创建时的大小。路由器剩余内存应超过文件大小加 64 MiB。','已停用指定文件。拔盘前仍需核对所有活动项和写入。'],
+  'swap-remove':['删除文件','absent','请先关闭全部虚拟内存。删除无法安全擦除残留。','专用交换文件已不存在。']
  };
- for(const [key,[name]] of Object.entries(options))add(action,'option',name).value=key;
- let guide;
  if(device.volumeDdns===true){
-  const pool=add(action,'optgroup');pool.label='DDNS-Go · USB 程序';
-  const operations={
-   ...(canInstallDdnsUsb()?{
-    'ddns-install':['在线安装 DDNS-Go 到 USB','ready','请先停止服务并创建 ddns-go 目录。USB 至少需 75 MiB 可用空间。路由器将从 GitHub 下载官方 v6.18.2 压缩包，校验后直接写入 USB，不覆盖已有程序，不自动启动。','已安装到 USB，尚未启动。请在 DDNS-Go 服务页保存配置，再从 USB 手动启动。']
-   }:{}),
-   'ddns-export':['导出 DDNS-Go 到 USB','ready','请先安装内置程序并停止服务。首次使用请用插件 ID ddns-go 创建插件目录。导出不覆盖已有程序。','已导出，内置程序已保留。校验 USB 副本后，可在服务页单独卸载内置程序。'],
-   'ddns-check':['校验 USB 上的 DDNS-Go','verified','检查 USB 上的程序，不启动服务。','USB 上的 DDNS-Go 校验通过。'],
-   'ddns-start':['从 USB 启动 DDNS-Go','running_usb','请先停止服务。启动会更新 DNS 中已配置域名的 A 记录。运行时请勿拔盘。','DDNS-Go 已从 USB 启动，DNS 解析尚未验证。请在 DDNS-Go 服务页停止，运行时请勿拔盘。'],
-   'ddns-restore':['回迁 DDNS-Go 到内置空间','restored','请先停止服务。仅在内置程序不存在时回迁，不覆盖异常文件。','已回迁。请刷新软件中心，再打开 DDNS-Go 服务页。'],
-   'ddns-remove':['删除 USB 上的 DDNS-Go','absent','请先停止服务。仅删除 USB 上校验通过的程序，若已卸载内置程序，需重新安装才能启动。','USB 上的 DDNS-Go 程序已不存在。']
-  };
-  for(const [key,[name]] of Object.entries(operations))add(pool,'option',name).value=key;
-  Object.assign(options,operations);
-  guide=add(box,'p','USB 仅保存 DDNS-Go 程序，配置和凭据留在路由器。在 DDNS-Go 服务页配置和停止服务。');
-  guide.id='volumeDdnsGS';
+  if(canInstallDdnsUsb())options['ddns-install']=['安装到 U 盘','ready','请先停止服务，U 盘至少留出 75 MiB。路由器将从 GitHub 下载官方 v6.18.2 压缩包，校验后直接写入 USB，不覆盖已有程序，不自动启动。','已安装到 USB，尚未启动。请在 DDNS-Go 服务页保存配置，再从 U 盘手动启动。'];
+  Object.assign(options,{
+   'ddns-export':['复制到 U 盘','ready','请先在路由器上安装并停止服务。复制时不覆盖 U 盘上已有的程序。','已复制，内置程序已保留。检查 U 盘副本后，可在服务页单独卸载内置程序。'],
+   'ddns-check':['检查程序','verified','检查 U 盘上的程序，不启动服务。','U 盘上的 DDNS-Go 校验通过。'],
+   'ddns-start':['从 U 盘启动','running_usb','请先保存配置并停止服务。启动会更新 DNS 中已配置域名的 A 记录。运行时请勿拔盘。','DDNS-Go 已从 U 盘启动，DNS 解析尚未验证。请在 DDNS-Go 服务页停止，运行时请勿拔盘。'],
+   'ddns-restore':['复制回路由器','restored','请先停止服务。仅在内置程序不存在时复制，不覆盖异常文件。','已回迁。请刷新软件中心，再打开 DDNS-Go 服务页。'],
+   'ddns-remove':['删除 U 盘副本','absent','请先停止服务。仅删除 U 盘上的程序。若已卸载内置程序，需重新安装才能启动。','U 盘上的 DDNS-Go 程序已不存在。']
+  });
  }
- const prepare=button(box,'创建 ddns-go 目录…',()=>{
-  action.value='prepare';plugin.value='ddns-go';action.onchange();
- });
+ const groupNames={ddns:'DDNS-Go',swap:'虚拟内存',folder:'插件文件夹'};
+ const groupOf=op=>op.startsWith('ddns-')?'ddns':op.startsWith('swap-')?'swap':'folder';
+ const groupButtons={},buttons={};
+ for(const [key,name] of Object.entries(groupNames)){
+  const first=Object.keys(options).find(op=>groupOf(op)===key);
+  if(!first)continue;
+  const group=button(groups,name,()=>choose(first));
+  group.dataset.group=key;groupButtons[key]=group;
+ }
+ for(const [op,[name]] of Object.entries(options)){
+  const choice=button(actions,name,()=>choose(op));
+  choice.dataset.op=op;buttons[op]=choice;
+ }
+ const guide=add(tasks,'p','U 盘只保存程序，配置和凭据留在路由器。');
+ guide.id='volumeDdnsGS';
+ const prepare=button(tasks,'首次使用？准备安装文件夹',()=>submit('prepare'));
  prepare.id='volumeDdnsPrepareGS';
- const hint=add(box,'p'),risk=add(box,'p','','note');
- const message=add(box,'output');message.id='volumeResultGS';message.setAttribute('role','status');
- const execute=button(box,'',()=>submit(false));execute.id='volumeSubmitGS';
- const manage=button(box,'前往 DDNS-Go 服务页',()=>showDdnsCheck());
+ const hint=add(tasks,'p'),risk=add(tasks,'p','','note');
+ const message=add(tasks,'output');message.id='volumeResultGS';message.setAttribute('role','status');
+ const execute=button(tasks,'',()=>submit(action));execute.id='volumeSubmitGS';
+ const manage=button(tasks,'前往 DDNS-Go 服务页',()=>showDdnsCheck());
  manage.hidden=true;
  const inputs=[label,number,marker,plugin];
  const wipe=()=>{for(const input of inputs)input.value=''};
- let pending,closed=false;
- closeVolume=()=>{closed=true;pending?.abort();wipe()};
+ const initial='请只使用自己准备并登记的专用 U 盘。';
+ const free=item=>item.freeKiB>=1048576?(item.freeKiB/1048576).toFixed(1)+' GiB':Math.floor(item.freeKiB/1024)+' MiB';
+ const identity=item=>'可用 '+free(item)+' · 核对码 '+item.marker.slice(-4);
+ let selected,manualMode=!picker,action,pending,closed=false;
+ function forget(){
+  selected=null;tasks.hidden=!manualMode;drives.replaceChildren();found.textContent=initial;
+  title.hidden=false;manual.hidden=!picker;step.textContent=manualMode?'2　选择操作':'路由器内存';
+  result.textContent='';wipe();
+ }
+ function setManual(value){
+  if(pending)return;
+  manualMode=value;
+  forget();search.hidden=value;fields.hidden=!value;
+  manual.textContent=value?'返回选择 U 盘':'高级 · 手动填写';
+  manual.setAttribute('aria-expanded',String(value));
+  report('');manage.hidden=true;
+ }
+ function listDrives(items){
+  if(!Array.isArray(items)||items.length>8)throw Error();
+  for(const item of items){
+   if(!item||typeof item.label!=='string'||!valid.test(item.label)||
+      typeof item.device!=='string'||!validDevice(item.device)||
+      typeof item.marker!=='string'||item.marker.length<16||!valid.test(item.marker)||
+      !Number.isSafeInteger(item.freeKiB)||item.freeKiB<0)throw Error();
+  }
+  for(const key of ['device','label','marker'])if(new Set(items.map(item=>item[key])).size!==items.length)throw Error();
+  found.textContent=items.length?'只选自己准备的专用盘。请核对登记时记录的标识末四位。':'未找到已登记的 U 盘。';
+  result.textContent=items.length?'':'请检查连接，按首次使用指南准备专用盘，或展开高级选项手动填写。';
+  for(const item of items){
+   const drive=button(drives,'',()=>{
+    selected=item;tasks.hidden=false;step.textContent='2　选择操作';
+    title.hidden=true;manual.hidden=true;drives.replaceChildren();
+    found.replaceChildren();
+    add(found,'b','✓ '+item.label);
+    add(found,'span',identity(item));
+    discover.focus();
+    report('');manage.hidden=true;
+   });
+   add(drive,'b',item.label);
+   add(drive,'small','可用 '+free(item));
+   add(drive,'small','核对码 '+item.marker.slice(-4));
+  }
+ }
+ closeVolume=()=>{closed=true;pending?.abort();forget()};
  function show(usb){
   for(const el of [...disk,toggle,toggle.previousElementSibling])el.hidden=usb;
   internal.setAttribute('aria-pressed',String(!usb));external.setAttribute('aria-pressed',String(usb));
   box.hidden=!usb;
-  if(!usb)wipe();
+  if(!usb){setManual(!picker);stats.hidden=true}
  }
  function report(text,warn=true){
   message.classList.toggle('note',warn);message.textContent=text;
  }
- action.onchange=()=>{
-  const op=action.value,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
-  if(guide)guide.hidden=!ddns;
-  prepare.hidden=op!=='ddns-install';
+ function choose(op){
+  action=op;
+  const key=groupOf(op),swap=key==='swap',ddns=key==='ddns';
+  actions.dataset.group=key;
+  for(const [k,el] of Object.entries(groupButtons))el.setAttribute('aria-pressed',String(k===key));
+  for(const [k,el] of Object.entries(buttons)){
+   el.hidden=groupOf(k)!==key;el.setAttribute('aria-pressed',String(k===op));
+  }
+  guide.hidden=!ddns;
+  prepare.hidden=!['ddns-install','ddns-export'].includes(op);
   manage.hidden=true;
-  action.parentElement.classList.toggle('wideGS',ddns);
   plugin.parentElement.hidden=swap||ddns;size.parentElement.hidden=!swap;
   hint.textContent=options[op][2]+(['check','prepare'].includes(op)?' 需 8 MiB，另留 64 MiB。':'');
-  risk.textContent=swap?'交换内容可能包含明文凭据。掉盘或断电可能导致系统卡死、数据损坏。':'仅限已登记、已备份的专用 ext4 卷。插拔后须重新核对设备号。';
-  execute.textContent=options[op][0];execute.className=['check','ddns-check'].includes(op)?'primaryGS':'dangerGS';
+  risk.textContent=swap?'虚拟内存可能保存明文密码。使用中严禁拔盘，断电可能导致系统卡死、数据损坏。':'请先备份。更换 U 盘后请重新确认。';
+  execute.textContent='确认'+options[op][0];execute.className=['remove-empty','swap-remove','ddns-remove'].includes(op)?'dangerGS':'primaryGS';
   report('');
- };
+ }
  const shortcut=['ddns-install','ddns-start'].includes(usbAction)&&Object.hasOwn(options,usbAction);
- if(shortcut)action.value=usbAction;
- action.onchange();show(shortcut);
- const unknown='结果未确认。请先核对卷、文件、服务状态和活动交换项，勿重试或拔盘。';
+ choose(shortcut?usbAction:buttons['ddns-install']?'ddns-install':buttons['ddns-check']?'ddns-check':'swap-prepare');
+ setManual(!picker);show(shortcut);
+ const unknown='结果未确认。请先检查 U 盘、服务和虚拟内存状态，勿重试或拔盘。';
  const failures={
-  busy:'已有操作正在执行，请等待并核对结果。',not_empty:'目录非空，已保留内容。',
-  denied:'检查未通过，请核对挂载、标识、权限和余量。',usage:'参数不符合要求，请重新核对。',
-  unavailable:'系统接口不可用，请核对内核支持。',active:'存在活动交换项，请勿拔盘。',
-  low_memory:'可用内存不足，请先减轻负载，保持设备连接。',swap_failed:'内核交换操作失败，请核对实际状态，勿拔盘。',
+  busy:'已有操作正在执行，请等待并核对结果。',not_empty:'文件夹非空，已保留内容。',
+  denied:'检查未通过，请确认选对 U 盘、空间充足且可以写入。',usage:'参数不符合要求，请重新核对。',
+  unavailable:'系统接口不可用，请核对内核支持。',active:'正在使用虚拟内存，请勿拔盘。',
+  low_memory:'可用内存不足，请先减轻负载，保持设备连接。',swap_failed:'虚拟内存操作失败，请核对实际状态，勿拔盘。',
   download:'官方压缩包下载或校验失败，请检查设备联网和系统时间。',
   timeout:'设备操作超时。'+unknown,uncertain:unknown
  };
- async function submit(statusOnly){
+ async function submit(op){
   if(pending||closed||!modal.open||box.hidden||location.protocol!=='https:'||device?.volumeControl!==true)return;
-  const op=action.value,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-'),valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-  let parameter;
-  if(!statusOnly){
-   if(!Object.hasOwn(options,op)||(ddns&&device.volumeDdns!==true)||(op==='ddns-install'&&!canInstallDdnsUsb()))return;
-   if(!valid.test(label.value))return report('请填卷名，不含路径。首位为字母或数字，只用英文、数字、下划线和连字符，最多 64 位。');
-   if(!/^(0|[1-9]\d{0,9}):(0|[1-9]\d{0,9})$/.test(number.value)||number.value.split(':').some(x=>Number(x)>4294967295))return report('请核对设备号，例如 8:1，数字不可带前导零。');
-   if(!valid.test(marker.value)||marker.value.length<16)return report('卷标识应为 16–64 位，字符规则与卷名相同。');
-   parameter=ddns?'ddns-go':swap?size.value:plugin.value;
-   if(!swap&&!ddns&&(!valid.test(parameter)||parameter==='gs7-swap'))return report('请填写有效插件 ID，不能使用保留名 gs7-swap。');
-   const target='卷名 '+label.value+' · 设备号 '+number.value+' · '+(swap?parameter+' MiB':'插件 ID '+parameter);
-   if(!confirm(options[op][0]+'？\n'+target+'\n'+hint.textContent+'\n'+risk.textContent+'\n关闭弹窗只会停止查询，已提交的操作仍可能继续。'))return;
+  const statusOnly=op==='status',searching=op==='devices',swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
+  const preparing=op==='prepare'&&['ddns-install','ddns-export'].includes(action);
+  let parameter,body='volume:'+op;
+  if(searching){
+   if(manualMode||device.volumePicker!==true)return;
+   forget();
+  }else if(!statusOnly){
+   if(!Object.hasOwn(options,op)||((ddns||preparing)&&device.volumeDdns!==true)||(op==='ddns-install'&&!canInstallDdnsUsb()))return;
+   if(!manualMode&&(!selected||device.volumePicker!==true)){
+    discover.focus();return report('请先查找并选择 U 盘。');
+   }
+   const disk=manualMode?{label:label.value,device:number.value,marker:marker.value}:selected;
+   if(!valid.test(disk.label))return report('请填卷名，不含路径。首位为字母或数字，只用英文、数字、下划线和连字符，最多 64 位。');
+   if(!validDevice(disk.device))return report('请核对设备号，例如 8:1，数字不可带前导零。');
+   if(!valid.test(disk.marker)||disk.marker.length<16)return report('卷标识应为 16–64 位，字符规则与卷名相同。');
+   parameter=ddns||preparing?'ddns-go':swap?size.value:plugin.value;
+   if(!swap&&(!valid.test(parameter)||parameter==='gs7-swap'))return report('请填写有效插件 ID，不能使用保留名 gs7-swap。');
+   const target='U 盘 '+disk.label+(manualMode?' · 设备号 '+disk.device:' · '+identity(disk))+' · '+(swap?parameter+' MiB':ddns||preparing?'DDNS-Go':'插件 ID '+parameter);
+   const description=preparing?'只创建 DDNS-Go 文件夹，不安装或运行程序。':hint.textContent;
+   if(!confirm(options[op][0]+'？\n'+target+'\n'+description+'\n'+risk.textContent+'\n关闭弹窗只会停止查询，已提交的操作仍可能继续。'))return;
+   body+=' '+disk.label+' '+disk.device+' '+disk.marker+' '+parameter;
   }
   const controller=new AbortController(),signal=controller.signal;
   pending=controller;
-  const installing=!statusOnly&&op==='ddns-install';
+  const installing=op==='ddns-install';
   const timer=setTimeout(()=>controller.abort(),installing?105000:40000);
-  const controls=[...inputs,action,size,internal,refresh,execute,toggle,prepare,manage];
+  const controls=[...inputs,...Object.values(buttons),...Object.values(groupButtons),...drives.children,manual,discover,size,internal,refresh,execute,toggle,prepare,manage];
   if(!statusOnly)manage.hidden=true;
   controls.forEach(el=>el.disabled=true);
-  report(statusOnly?'正在读取全系统状态…':'已提交，正在查询。关窗不会取消操作。',false);
+  if(searching){found.textContent='正在查找 U 盘…';report('')}
+  else if(statusOnly){stats.hidden=false;stats.replaceChildren();add(stats,'small','正在读取全系统状态…')}
+  else report('已提交，正在查询。关窗不会取消操作。',false);
   try{
    if(statusOnly){
-    const info=await postCenter('volume:status',signal);
-    if(!closed){snapshot(info);report('',false)}
+    const info=await postCenter(body,signal);
+    if(!closed)snapshot(info);
     return;
    }
-   const start=postCenter('volume:'+op+' '+label.value+' '+number.value+' '+marker.value+' '+parameter,signal);
-   wipe();
-   if(!ddns&&op!=='check')stats.replaceChildren();
+   const start=postCenter(body,signal);
+   body='';wipe();
+   if(swap)stats.hidden=true;
    const {jobId,state}=await start;
    if(state!=='running'||typeof jobId!=='string'||!/^[a-f0-9]{32}$/.test(jobId))throw Error();
    while(!closed&&modal.open&&!signal.aborted){
@@ -516,19 +594,26 @@ function volumeControls(panel,toggle,usbAction){
     });
     if(closed||!modal.open)return;
     if(signal.aborted)throw Error();
-    const result=await postCenter('volume:poll '+jobId,signal);
-    if(result.state==='running')continue;
-    if(result.state==='failed')return report(Object.hasOwn(failures,result.error)?failures[result.error]:unknown);
-    if(result.state!==options[op][1])throw Error();
+    const answer=await postCenter('volume:poll '+jobId,signal);
+    if(answer.state==='running')continue;
+    if(searching){
+     if(answer.state!=='ready')throw Error();
+     return listDrives(answer.devices);
+    }
+    if(answer.state==='failed')return report(Object.hasOwn(failures,answer.error)?failures[answer.error]:unknown);
+    if(answer.state!==options[op][1])throw Error();
     if(installing&&canManageDdns())manage.hidden=false;
-    if(op==='prepare'&&parameter==='ddns-go'&&Object.hasOwn(options,'ddns-install')){
-     action.value='ddns-install';action.onchange();
-     return report('ddns-go 目录已就绪。请重新填写卷信息，确认安装。',false);
+    if(preparing){
+     return report('文件夹已就绪。'+(manualMode?'请重新填写卷信息，再':'请')+'点击「'+execute.textContent+'」。',false);
     }
     return report(options[op][3],false);
    }
   }catch(e){
-   if(!closed)report(statusOnly?'无法读取全系统状态。':(signal.aborted?'查询超时。':'')+unknown);
+   if(!closed){
+    if(searching){forget();found.textContent='未能读取 U 盘，请检查连接后重试。'}
+    else if(statusOnly){stats.replaceChildren();add(stats,'small','无法读取全系统状态。')}
+    else report((signal.aborted?'查询超时。':'')+unknown);
+   }
   }finally{
    clearTimeout(timer);pending=null;
    controls.forEach(el=>el.disabled=false);
@@ -657,16 +742,16 @@ function renderDevicePlugin(){
  $('pluginStateGS').textContent=installed?'已安装':invalid?'文件异常':absent?'未安装':'状态未知';
  $('pluginVersionGS').textContent=installed?'v'+memoryVersion():invalid?'无法确认':'—';
  $('pluginCheckGS').textContent=installed?'SHA-256 通过':invalid?'未通过':absent?'无文件':'未确认';
- $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
-  invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .tar.gz 文件，最大 4 KiB。':
-  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 的 .tar.gz 文件，最大 4 KiB。':
+ $('pluginHintGS').textContent=installed?'检查可用内存，完成后自动退出。卸载后，其他人也无法使用这个插件。':
+  invalid?'插件暂时无法运行。请点「在线修复」，或选择已下载的修复包。':
+  absent?'要离线安装，请选择内存诊断 v'+memcheck.version+' 的安装包，无需解压。':
   device?'写入结果待确认，请点击「刷新校验」查看当前版本。':'请检查登录状态并刷新校验。';
  $('onlineRepairGS').textContent=retryPackage==='repair'?'重试在线修复':'在线修复';
  $('onlineRepairGS').hidden=!invalid;
  $('onlineRepairGS').disabled=updating||!invalid;
  const upgrade=installed&&device.memcheckVersion==='1.0';
  const rollback=installed&&device.memcheckVersion==='1.1'&&device.memcheckRollback===1;
- if(upgrade)$('pluginHintGS').textContent='v1.1 可兼容缺少交换空间统计的系统。支持在线升级或选择 .tar.gz 升级包，可离线回退。';
+ if(upgrade)$('pluginHintGS').textContent='新版修复了部分路由器无法显示内存信息的问题。更新后仍可换回旧版。';
  $('upgradeGS').hidden=!upgrade;$('upgradeGS').disabled=updating||!upgrade;
  $('rollbackGS').hidden=!rollback;$('rollbackGS').disabled=updating||!rollback;
  $('chooseGS').hidden=!absent&&!invalid&&!upgrade;
@@ -692,23 +777,24 @@ function openDdnsUsb(action){
 function ddnsControls(box,onWritable){
  const section=add(box,'section');section.id='ddnsControlGS';
  const status=add(section,'output');status.id='ddnsStatusGS';status.setAttribute('role','status');
- const activity=add(section,'p','进程状态仅供参考，DNS 解析尚未验证。');
- const activities=['等待首次更新','等待网络连接','获取公网 IPv4 失败','服务商请求失败','记录无变化','客户端报告更新成功'];
+ const activity=add(section,'p','正在检查服务状态…');
+ const activities=['等待首次更新','正在等待联网','无法获取公网地址，请检查网络','更新失败，请检查域名和令牌权限','公网地址没有变化','DDNS-Go 报告更新成功'];
  const staged=device?.ddnsGo?.state==='present';
  const external=canInstallDdnsUsb()&&device.ddnsGo.state==='absent';
- if(external)add(section,'p','无需内置程序即可保存配置。请在 JFFS 保留 4 MiB 余量。要从 USB 启动，请打开存储空间里的「USB 与交换空间」。');
- else if(!staged&&device?.volumeDdns===true)add(section,'p','保存配置前需安装内置程序。通过 USB 启动的服务可在此检查状态和停止。','note');
- else if(!staged)add(section,'p',onWritable?'请先安装官方程序，再保存配置。':'请先按离线部署手册暂存官方程序，再保存配置。','note');
+ if(external&&!device.enabled.storage)add(section,'p','使用 U 盘时请先启用「存储空间」。配置可单独保存到路由器。');
+ else if(!staged&&!external&&device?.volumeDdns===true)add(section,'p','当前版本需要先装到路由器才能保存配置。U 盘上启动的服务也可在此停止。','note');
+ else if(!staged&&!external)add(section,'p',onWritable?'请先安装，再填写域名。':'请先按使用指南完成离线安装。','note');
  const actions=add(section,'div','','row');
  const refresh=button(actions,'检查状态',()=>operate('status'));
  const start=button(actions,'启动',()=>operate('start'));
- const usbStart=external&&device.enabled.storage&&button(actions,'从 USB 启动…',()=>openDdnsUsb('ddns-start'));
+ start.hidden=external&&device.enabled.storage;
+ const usbStart=external&&device.enabled.storage&&button(actions,'从 U 盘启动…',()=>openDdnsUsb('ddns-start'));
  if(usbStart)usbStart.id='ddnsUsbStartGS';
  const stop=button(actions,'停止',()=>operate('stop'));
- const clear=button(actions,'清除配置',()=>operate('clear'));clear.className='dangerGS';
- add(section,'h3','IPv4 动态解析');
- add(section,'p','启动后通过 api.ipify.org 获取公网 IPv4，并更新一条 A 记录。保存会覆盖设备上的配置和令牌。');
- const fields=add(section,'div','','ddnsFields');
+ const form=add(section,'div');form.hidden=!staged&&!external;
+ add(form,'h3','设置域名');
+ add(form,'p','保存后手动启动，域名就会随公网地址变化而更新。已有配置不会显示，修改时请重新填写令牌。');
+ const fields=add(form,'div','','ddnsFields');
  function field(label,id,type='text'){
   const wrap=add(fields,'label',label);
   const el=add(wrap,type==='select'?'select':'input');el.id=id;
@@ -729,7 +815,9 @@ function ddnsControls(box,onWritable){
   secret.placeholder=pod?'32 位 DNSPod Token':'40 位 Cloudflare API Token';
  };
  provider.onchange();
- const save=button(section,'保存配置',configure);save.className='primaryGS';
+ const settings=add(section,'div','','row');
+ const save=button(settings,'保存配置',configure);save.className='primaryGS';save.hidden=form.hidden;
+ const clear=button(settings,'清除配置',()=>operate('clear'));clear.className='dangerGS';
  const message=add(section,'output','','note');message.id='ddnsMessageGS';message.setAttribute('role','status');
  let busy=false,current,closed=false;
  const abort=new AbortController();
@@ -762,11 +850,11 @@ function ddnsControls(box,onWritable){
   const ipv4={enable:true,gettype:'url',url:'https://api.ipify.org',domains:[host]};
   operate('configure','\n'+JSON.stringify({dnsconf:[{ipv4,ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n');
  }
- const names={running:'进程运行中',stopped:'进程已停止',configured:'已保存配置，尚未启动',cleared:'已清除配置',queued:'请求已排队，正在检查状态…'};
+ const names={running:'服务运行中',stopped:'服务已停止',configured:'已保存配置，尚未启动',cleared:'已清除配置',queued:'请求已排队，正在检查状态…'};
  async function operate(op,body=''){
   if(busy||closed||!canManageDdns())return;
   if(op==='clear'&&!confirm('清除设备上的 DDNS-Go 配置和令牌？已有 DNS 记录会保留。'))return;
-  if(op==='start'&&!confirm('启动 DDNS-Go 并允许它更新已配置域名的 A 记录？'))return;
+  if(op==='start'&&!confirm('启动后会查询路由器的公网 IPv4 地址，并更新已保存域名的解析记录。确定启动？'))return;
   busy=true;controls();message.textContent='';status.textContent='正在处理…';
   const request=async payload=>{
    const pending=new AbortController(),cancel=()=>pending.abort(),timer=setTimeout(cancel,8000);
@@ -776,7 +864,10 @@ function ddnsControls(box,onWritable){
     if(info.dnsVerified!==false||typeof info.state!=='string'||!Object.prototype.hasOwnProperty.call(names,info.state))throw Error();
     const detail=info.state==='running'&&Number.isInteger(info.activity)?activities[info.activity]:null;
     const when=Number.isSafeInteger(info.lastSuccess)&&info.lastSuccess>0?'上次提交成功 '+new Date(info.lastSuccess*1000).toLocaleString('zh-CN')+'。':'';
-    activity.textContent=(detail?detail+'。':'')+when+'DNS 解析尚未验证。';
+    if(info.state==='running')activity.textContent=(detail?detail+'。':'')+when+'请到服务商确认域名是否生效。停止后保留设置和解析记录。';
+    else if(info.state==='configured')activity.textContent=staged?'点击「启动」开始更新域名。':usbStart?'装好 U 盘程序后，点击「从 U 盘启动」。':'请先安装程序。';
+    else if(info.state==='cleared')activity.textContent='服务商处的解析记录仍然保留。';
+    else activity.textContent=op==='stop'?'已停止更新，设置和已有解析记录都会保留。':staged?'首次使用请先保存配置。已有配置可直接启动。':external&&usbStart?'已装到 U 盘？保存配置后可从 U 盘启动。':'';
     return info.state;
    }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
   };
@@ -795,7 +886,7 @@ function ddnsControls(box,onWritable){
    status.textContent=current==='queued'?'请求尚未完成，请稍后检查状态。':names[current];
    if(op==='clear'&&current==='cleared'){wipe();domain.value=''}
   }catch(e){
-   current=null;status.textContent='状态待确认';
+   current=null;status.textContent='状态待确认';activity.textContent='';
    message.textContent='未能确认操作结果，请检查设备和登录状态，再检查服务状态。';
   }finally{busy=false;controls()}
  }
@@ -806,44 +897,38 @@ function showDdnsCheck(notice=''){
  resetDialog();
  const manage=canManageDdns();
  $('gsTitle').textContent=manage?'DDNS-Go · 服务管理':'DDNS-Go · 安装前检查';
- $('gsMeta').textContent='v6.18.2 · Linux ARM64';
+ $('gsMeta').textContent='v6.18.2 · 自动更新域名的公网地址';
  const box=add($('gsBody'),'div');box.id='ddnsCheckGS';
  const snapshot=device?.ddnsGo;
- const row=(name,value)=>{
-  const line=add(box,'div','','row');add(line,'small',name);add(line,'span',value);
- };
- const states={absent:'未发现暂存文件',present:'已暂存，设备文件尚未校验',invalid:'暂存文件异常',unknown:'状态未知'};
+ const states={absent:'未安装到路由器',present:'已找到程序，启动时会校验',invalid:'程序文件异常',unknown:'状态未知'};
  const state=snapshot?.state;
- row('路由器',typeof state==='string'&&Object.prototype.hasOwnProperty.call(states,state)?states[state]:'当前固件未提供状态');
  const free=snapshot?.freeKiB,required=snapshot?.requiredKiB;
  const kib=n=>n.toLocaleString('zh-CN')+' KiB';
+ const mb=n=>n>0&&n<98?'不足 0.1 MB':(n*1024/1e6).toFixed(1)+' MB';
  const known=Number.isSafeInteger(free)&&free>=0,valid=Number.isSafeInteger(required)&&required>0;
- row('JFFS 可用 / 所需',(known?kib(free):'未知')+' / '+(valid?kib(required):'未知'));
- add(box,'p',known&&valid?(free>=required?'当前可用空间满足要求。':'空间不足，还差 '+kib(required-free)+'。'):'无法判断空间是否足够。');
  const upload=manage&&snapshot.upload===true;
  const usb=canInstallDdnsUsb()&&device.enabled.storage&&upload;
- if(usb)add(box,'p','以上空间仅用于内置安装。已登记的专用 ext4 盘可直接在线安装程序。');
+ const installed=state==='present'&&upload;
+ const line=add(box,'div','','row');add(line,'small','路由器内置存储');
+ add(line,'span',typeof state==='string'&&Object.hasOwn(states,state)?states[state]:'当前固件未提供状态');
+ if(!installed)add(box,'p',known&&valid?(free>=required?'剩余 '+mb(free)+'，足够安装。':'内置空间不足，还差 '+mb(required-free)+'。'+(usb?'可以改装到 U 盘。':'')):'无法判断剩余空间，请刷新设备状态。');
  if(manage&&!upload)ddnsControls(box);
- const installBox=add(box,'div');installBox.id='ddnsInstallBoxGS';
- add(installBox,'h3',upload?'安装 DDNS-Go':'校验电脑或手机上的文件');
- add(installBox,'p',upload?'选择官方 .tar.gz 或解压后的 ddns-go。本地校验后需确认才会上传，安装后不会自动启动。':'可直接选择官方原版 .tar.gz 压缩包，或选择解压后的 ddns-go 程序。仅在浏览器本地校验，不上传、安装或运行。');
- const links=add(box,'div','','linksGS');
- for(const [label,url] of [
-  ['官方发布页','https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2'],
-  ['离线部署手册','https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go']
- ]){
-  const a=add(links,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
- }
- const input=add(box,'input');input.type='file';input.hidden=true;input.id='ddnsFileGS';
- const actions=add(box,'div','','linksGS');
- const choose=button(actions,'选择文件校验',()=>input.click());
- const online=upload&&snapshot.download===true&&button(actions,'在线安装',()=>installFile(true));
- const toUsb=usb&&button(actions,'USB 在线安装…',()=>openDdnsUsb('ddns-install'));
+ const installBox=add(box,installed?'details':'div');installBox.id='ddnsInstallBoxGS';
+ if(installed)add(installBox,'summary','重新安装或卸载');
+ if(upload){
+  if(installed)add(installBox,'p',known&&valid?(free>=required?'内置空间足够重新安装。':'重新安装还需腾出 '+mb(required-free)+'。'):'无法判断内置空间，请刷新设备状态。');
+  add(installBox,'p',usb?'程序可安装到路由器或专用 U 盘。配置和令牌保存在路由器上。':'程序将安装到路由器。安装后请保存配置，手动启动。');
+ }else add(installBox,'p','选择官方压缩包或解压后的程序，只在当前浏览器检查文件，不会上传或安装。');
+ const input=add(installBox,'input');input.type='file';input.hidden=true;input.id='ddnsFileGS';
+ const actions=add(installBox,'div','','linksGS');
+ const online=upload&&snapshot.download===true&&button(actions,installed?'重新下载到路由器':'在线安装到路由器',()=>installFile(true));
+ const toUsb=usb&&button(actions,'安装到 U 盘…',()=>openDdnsUsb('ddns-install'));
  if(toUsb)toUsb.id='ddnsUsbGS';
- const install=upload&&button(box,'安装本地程序',()=>installFile(false));
- const remove=upload&&snapshot.remove===true&&state==='present'&&button(box,'卸载程序',removeFile);
+ const choose=button(actions,upload?'选择本地安装包':'选择文件检查',()=>input.click());
+ const install=upload&&button(installBox,'上传并安装到路由器',()=>installFile(false));
+ const remove=upload&&snapshot.remove===true&&installed&&button(installBox,'卸载内置程序',removeFile);
  if(remove){remove.id='ddnsRemoveGS';remove.className='dangerGS';remove.hidden=true}
- if(online)online.id='ddnsDownloadGS';
+ if(online){online.id='ddnsDownloadGS';if(!installed)online.className='primaryGS'}
  if(upload){install.id='ddnsInstallGS';install.className='primaryGS'}
  const progress=upload&&add(box,'progress');
  if(upload){progress.hidden=true;progress.setAttribute('aria-label','DDNS-Go 上传进度')}
@@ -863,6 +948,7 @@ function showDdnsCheck(notice=''){
   if(upload){
    if(toUsb)toUsb.disabled=!!pending||!writable;
    if(online)online.disabled=!!pending||!writable||!room;
+   install.hidden=!binary;
    install.disabled=!!pending||!binary||!writable||!room;
    if(remove){
     remove.hidden=!writable&&!removing;
@@ -871,11 +957,28 @@ function showDdnsCheck(notice=''){
   }
  };
  const lock=upload&&ddnsControls(box,value=>{writable=value;controls()});
+ const details=add(box,'details');details.id='ddnsDetailsGS';
+ add(details,'summary','安装包与技术详情');
+ add(details,'p','内置存储（JFFS）可用 / 所需：'+(known?kib(free):'未知')+' / '+(valid?kib(required):'未知')+'。');
+ if(canInstallDdnsUsb())add(details,'p','使用 U 盘也需在路由器保留 4 MiB 供保存配置。U 盘须为已登记的 ext4 专用盘。');
+ add(details,'p','DDNS-Go 通过 api.ipify.org 查询公网 IPv4，更新一条 A 记录。重启路由器后需要手动启动。');
+ add(details,'p','适用文件：ddns-go_6.18.2_linux_arm64.tar.gz 或解压后的 ddns-go。');
+ for(const file of files){
+  add(details,'p',file.name+' · '+file.size.toLocaleString('zh-CN')+' 字节 · SHA-256');
+  add(details,'code',file.digest);
+ }
+ const links=add(box,'div','','linksGS');
+ for(const [label,url] of [
+  ['官方下载','https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2'],
+  ['使用指南','https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go']
+ ]){
+  const a=add(links,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+ }
  const closeService=closeDdns;
  closeDdns=()=>{closed=true;pending?.abort();binary=null;closeService?.()};
  controls();
  if(notice)report(notice,false);
- if(!window.crypto?.subtle)report('当前页面无法使用 Web Crypto。请通过可信 HTTPS 打开后台，或按手册离线校验。');
+ if(!window.crypto?.subtle)report('此页面无法检查本地安装包。请通过可信的 HTTPS 地址打开后台。');
  input.onchange=async()=>{
   const file=input.files[0];input.value='';
   if(file)await verifyFile(file);
@@ -889,14 +992,14 @@ function showDdnsCheck(notice=''){
   if(closed||choose.disabled)return;
   binary=null;controls();
   const expected=files.find(x=>x.size===file.size);
-  if(!expected)return report('文件大小不符。'+files.map(x=>x.name+'应为 '+x.size.toLocaleString('zh-CN')+' 字节').join('，')+'。');
+  if(!expected)return report('文件大小不符，请从「官方下载」重新获取安装包。');
   pending=new AbortController();controls();
   const timer=setTimeout(()=>pending.abort(),45000);
   try{
    let bytes=new Uint8Array(await file.arrayBuffer());
-   report('正在校验'+expected.name+'的 SHA-256…',false);
-   if(!await matches(bytes,expected))return report(expected.name+' SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
-   if(!upload)return report(expected.name+'大小与 SHA-256 校验通过。'+
+   report('正在检查'+expected.name+'…',false);
+   if(!await matches(bytes,expected))return report(expected.name+'校验失败，请从「官方下载」重新获取。');
+   if(!upload)return report(expected.name+'校验通过。'+
      (expected===files[0]?'仅校验整包，未解压。':'仅校验所选程序。')+'未上传，未安装。',false);
    if(expected===files[0]){
     // The pinned v6.18.2 tar has ddns-go at byte 23552. Never follow archive paths.
@@ -905,19 +1008,19 @@ function showDdnsCheck(notice=''){
     const tar=await readBytes({body:stream},10904064);
     if(tar.length!==10904064)throw Error();
     bytes=tar.slice(23552,23552+files[1].size);
-    if(!await matches(bytes,files[1]))return report('解压后的程序 SHA-256 不符，已拒绝安装。');
+    if(!await matches(bytes,files[1]))return report('解压后的程序与官方版本不符，已拒绝安装。');
    }
    if(!live())return;
    if(pending.signal.aborted)return report('校验超时，请重新选择文件。');
    binary=bytes;
-   report('程序校验通过，未上传。'+(!room?'请先确认 JFFS 空间足够。':!writable?'请确认服务已停止。':'确认安装后才会写入路由器。'),!room||!writable);
+   report('程序校验通过，未上传。'+(!room?'请先确认路由器内置空间足够。':!writable?'请确认服务已停止。':'点击「上传并安装到路由器」继续。'),!room||!writable);
   }catch(e){
    report('无法完成校验，请重新选择文件。');
   }finally{clearTimeout(timer);pending=null;controls()}
  }
  async function removeFile(){
   if(!remove||!live()||pending||!writable||device.ddnsGo.remove!==true||device.ddnsGo.state!=='present')return;
-  if(!confirm('仅卸载 DDNS-Go 程序？配置、令牌和已有 DNS 记录都会保留。若不再使用，建议取消并先清除配置。'))return;
+  if(!confirm('仅卸载路由器内置的 DDNS-Go 程序？配置、令牌和已有 DNS 记录都会保留，U 盘上的程序不受影响。若不再使用，请取消并先清除配置。'))return;
   binary=null;removing=true;pending=new AbortController();lock(true);
   const timer=setTimeout(()=>pending.abort(),10000);
   report('正在卸载程序并核对设备状态…',false);
@@ -928,7 +1031,7 @@ function showDdnsCheck(notice=''){
    const refreshed=await refreshDevice();
    if(closed)return;
    if(!live()||refreshed?.ddnsGo?.state!=='absent')throw Error();
-   showDdnsCheck('DDNS-Go 程序已卸载。配置、令牌和已有 DNS 记录未删除。');
+   showDdnsCheck('内置程序已卸载。配置、令牌和已有解析记录未删除。');
    modal.scrollTop=0;
   }catch(e){
    if(device?.ddnsGo===snapshot)snapshot.state='unknown';
@@ -943,7 +1046,7 @@ function showDdnsCheck(notice=''){
   if(!live()||pending||!writable||!room)return;
   if(remote?(!online||device.ddnsGo.download!==true):!binary)return;
   const source=remote?'由路由器从 GitHub 官方发布页下载、校验并安装':'上传已校验的本地程序并安装';
-  if(!confirm(source+' DDNS-Go v6.18.2？将写入内置 JFFS，替换已有程序。不会自动启动或更新 DNS。'))return;
+  if(!confirm(source+' DDNS-Go v6.18.2？将安装到路由器内置存储，替换已有程序。不会自动启动或更新域名。'))return;
   const bytes=binary;binary=null;
   pending=new AbortController();lock(true);
   const signal=pending.signal;
@@ -983,11 +1086,11 @@ function showDdnsCheck(notice=''){
     if(!live()||signal.aborted)throw Error();
     const status=await postCenter('ddns:poll '+job,signal);
     if(status.state==='running')continue;
-    if(status.state==='failed')return report(remote?'在线安装失败。请在官方发布页下载 Linux ARM64 压缩包，再选择文件校验。':'设备安装失败，请检查存储空间及服务状态。');
+    if(status.state==='failed')return report(remote?'在线安装失败。请点「官方下载」获取安装包，再点「选择本地安装包」。':'设备安装失败，请检查存储空间及服务状态。');
     if(status.state!=='installed')throw Error();
     const refreshed=await refreshDevice();
     if(live()&&refreshed?.ddnsGo?.state==='present'){
-     showDdnsCheck('DDNS-Go 已安装，尚未启动。请先保存配置。');
+     showDdnsCheck('DDNS-Go 已安装，尚未启动。首次使用请填写域名并保存配置。');
      modal.scrollTop=0;
     }else report('安装已完成，设备状态尚未确认，请关闭后刷新。');
     return;
@@ -1011,7 +1114,7 @@ function renderTools(){
  $('ddnsOpenGS').textContent=canManageDdns()?'管理服务':'安装前检查';
  drawSpaceBudget($('spaceGS'),device&&device.enabled.storage?device.jffs:null);
  renderDevicePlugin();
- $('healthGS').textContent=updating?'检查中':device?'管理接口已连接':'管理接口不可用';
+ $('healthGS').textContent=updating?'检查中':device?'已连接路由器':'未连接路由器';
  const env=$('envGS');env.replaceChildren();
  if(device){
   if(device.enabled.storage)drawDevice({id:'storage'},env);

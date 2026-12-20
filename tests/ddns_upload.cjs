@@ -82,7 +82,8 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    await page.waitForSelector('#disksGS b');
    await click('#toolsGS');await click('#ddnsOpenGS');
    if(protocol==='https'&&info.control)
-    await page.waitForSelector('#ddnsStatusGS:has-text("'+(mode==='active'?'进程运行中':'进程已停止')+'")');
+    await page.waitForSelector('#ddnsStatusGS:has-text("'+(mode==='active'?'服务运行中':'服务已停止')+'")');
+   if(await loc('details#ddnsInstallBoxGS').count())await click('#ddnsInstallBoxGS summary');
    requests.length=0;
   };
   const wait=text=>page.waitForSelector('#ddnsResultGS:has-text("'+text+'")');
@@ -99,18 +100,20 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   await select(packed);await wait('程序校验通过');
   await confirm(install,false);assert.deepEqual(requests,[]);
   const bad=Buffer.from(packed);bad[100]^=1;
-  await select(bad);await wait('SHA-256 不符');assert.ok(await loc(install).isDisabled());
+  await select(bad);await wait('校验失败');assert.ok(await loc(install).isDisabled());
   await select(binary);await wait('程序校验通过');
   await select(binary.subarray(1));await wait('文件大小不符');assert.ok(await loc(install).isDisabled());
   assert.deepEqual(requests,[]);
   await select(packed);await wait('程序校验通过');
   await page.screenshot({path:path.join(root,'out/ddns-upload-mobile.png')});
-  await confirm(install);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  await confirm(install);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("服务已停止")');
   assert.deepEqual(requests,['ddns:begin',...Array(Math.ceil(binary.length/131072)).fill('chunk'),
    'ddns:commit '+jobId,'ddns:poll '+jobId,'ddns:poll '+jobId,'status','ddns:status']);
   assert.equal(received,binary.length);
   assert.ok(await loc('#ddnsDomainGS').isEnabled());
   assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.ok(await loc(install).isHidden());
+  await click('#ddnsInstallBoxGS summary');
   for(const scenario of ['badId','badAck','lost','stall']){
    mode=scenario;requests.length=0;
    await select(binary);await wait('程序校验通过');
@@ -134,7 +137,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   await confirm(download);await wait('在线安装失败');
   assert.deepEqual(requests,['ddns:download','ddns:poll '+jobId]);
   mode='success';requests.length=0;
-  await confirm(download);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  await confirm(download);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("服务已停止")');
   assert.deepEqual(requests,['ddns:download','ddns:poll '+jobId,'ddns:poll '+jobId,'status','ddns:status']);
   const remove='#ddnsRemoveGS';
   assert.equal(await loc(remove).count(),0);
@@ -155,7 +158,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    assert.ok(await loc(selector).isDisabled(),selector);
   }
   info.state='absent';await held.fulfill({json:{ok:true,state:'absent'}});
-  await wait('程序已卸载');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  await wait('程序已卸载');await page.waitForSelector('#ddnsStatusGS:has-text("服务已停止")');
   assert.deepEqual(requests,['ddns:remove','status','ddns:status']);
   assert.equal(await loc(remove).count(),0);
   assert.ok(await loc('#ddnsDomainGS').isDisabled());

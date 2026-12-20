@@ -1,5 +1,6 @@
 /* Linux-only P6 probe. GS_VOLUME_CLI adds explicit manual operations.
- * No discovery, automatic registration, fallback or boot hooks.
+ * No automatic registration, fallback or boot hooks. Only the explicit
+ * devices command lists already mounted, marked USB volumes.
  * Inputs are an explicit trusted registration and a capacity budget in bytes.
  * A volume marker distinguishes mistakes; it is not authentication. */
 #define _GNU_SOURCE
@@ -19,16 +20,21 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
     enum action action;
+#ifdef GS_VOLUME_CLI
+    char *devices;
+#endif
 };
 struct sample {
     unsigned int mount_id;
     ino_t root, marker, plugins, plugin;
     int held[4];
+    char marker_text[65];
+    uint64_t free_kib;
 };
 
 static int component(const char *s) {
@@ -96,6 +102,7 @@ static int covers_target(const char *path, const struct request *r) {
     path+=len+1;
     if (!strcmp(path,".gs7-volume-id") || !strcmp(path,"gs7-plugins")) return 1;
     if (strncmp(path,"gs7-plugins/",12)) return 0;
+    if (r->action==DEVICES) return 1; /* Disallow any overlaid plugin subtree. */
     path+=12;
     len=strlen(r->plugin);
     return !strncmp(path,r->plugin,len) && (!path[len] || path[len]=='/');
@@ -196,8 +203,7 @@ static int inspect_fd(int fd, const struct request *r, unsigned int id,
 static int sample_volume(const struct request *r, struct sample *s, int check_space) {
     int root=-1, marker=-1, content=-1, plugins=-1, plugin=-1, ok=0;
     struct statvfs space;
-    char value[66], descriptor[64];
-    size_t length=strlen(r->marker);
+    char value[66], descriptor[64], extra;
     unsigned int id=mount_id(r);
     if (!id) goto done;
     s->mount_id=id;
@@ -208,22 +214,34 @@ static int sample_volume(const struct request *r, struct sample *s, int check_sp
     if (!inspect_fd(marker,r,id,1,&s->marker)) goto done;
     snprintf(descriptor,sizeof(descriptor),"/proc/self/fd/%d",marker);
     content=open(descriptor,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOATIME);
-    if (content<0 || read(content,value,sizeof(value))!=(ssize_t)(length+1) ||
-        memcmp(value,r->marker,length) || value[length]!='\n') goto done;
+    if (content<0) goto done;
+    ssize_t length=read(content,value,sizeof(value));
+    if (length<17 || length>65 || value[length-1]!='\n' || memchr(value,0,length) ||
+        read(content,&extra,1)!=0) goto done;
+    value[length-1]=0;
+    if (!component(value) || (r->action!=DEVICES && strcmp(value,r->marker))) goto done;
+    memcpy(s->marker_text,value,length);
     plugins=openat(root,"gs7-plugins",DIRECTORY);
     s->plugins=s->plugin=0;
     if (plugins>=0) {
         if (!inspect_fd(plugins,r,id,0,&s->plugins)) goto done;
-        plugin=openat(plugins,r->plugin,DIRECTORY);
-        if (plugin>=0) {
-            if (!inspect_fd(plugin,r,id,0,&s->plugin)) goto done;
-        } else if (errno!=ENOENT || r->action==CHECK) goto done;
+        if (r->action!=DEVICES) {
+            plugin=openat(plugins,r->plugin,DIRECTORY);
+            if (plugin>=0) {
+                if (!inspect_fd(plugin,r,id,0,&s->plugin)) goto done;
+            } else if (errno!=ENOENT || r->action==CHECK) goto done;
+        }
     } else if (errno!=ENOENT || r->action==CHECK) goto done;
     if (check_space) {
         if (fstatvfs(plugin>=0?plugin:root,&space) || (space.f_flag&ST_RDONLY) || !space.f_frsize ||
             space.f_bavail>space.f_blocks) goto done;
         uint64_t blocks=r->budget/space.f_frsize + (r->budget%space.f_frsize!=0);
         if (space.f_bavail<blocks) goto done;
+        if (r->action==DEVICES) {
+            if (!space.f_blocks || space.f_bavail>UINT64_MAX/space.f_frsize) goto done;
+            s->free_kib=(uint64_t)space.f_bavail*space.f_frsize/1024;
+            if (s->free_kib>9007199254740991ULL) goto done;
+        }
     }
     ok=mount_id(r)==id;
 done:
@@ -279,12 +297,13 @@ static int isolated(const struct request *r) {
         if(nullfd<0)_exit(UNAVAILABLE);
         for(int i=0;i<3;i++)if(dup2(nullfd,i)<0)_exit(UNAVAILABLE);
         if(nullfd>2)close(nullfd);
+        if (r->action==DEVICES) _exit(list_devices(r->devices));
         _exit(manage(r));
 #else
         _exit(inspect(r)?ELIGIBLE:DENIED);
 #endif
     }
-    int limit=r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
+    int limit=r->action==DEVICES ? 3000 : r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
     while ((now=now_ms())>=0 && now-start<limit) {
         pid_t result=waitpid(pid,&status,WNOHANG);
         if (result==pid)

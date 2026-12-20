@@ -9,7 +9,7 @@
 - [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。设备包目前只支持经过审核的内存诊断版本。
 - 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
 - [DDNS-Go](handbook/guide.md#ddns-go) 已有官方包校验、HTTPS 在线和本地安装、配置、启停及卸载。Cloudflare、DNSPod 中国的单条 IPv4 更新在隔离回环环境测试过。内置和外置程序均通过 DNSPod 300 秒轮询测试，覆盖失败重试、地址不变跳过和变化后更新。真实域名更新、整机安装和重启仍待测。
-- [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/ebbf945/docs/validation.md)。DDNS-Go 可在线直装 USB，在内置空间仅保存配置。也可从内置导出。导出并校验后可单独卸载内置程序，模拟 UBIFS 可用空间增加约 4.85 MiB。支持直装的版本无需回迁即可修改配置。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
+- [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/ebbf945/docs/validation.md)。可点击「查找 U 盘」选择已准备的专用盘。DDNS-Go 可在线直装 USB，在内置空间仅保存配置。也可从内置导出。导出并校验后可单独卸载内置程序，模拟 UBIFS 可用空间增加约 4.85 MiB。支持直装的版本无需回迁即可修改配置。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
 - 复用基线可批量构建标准、紧凑布局及各自关闭 UU 的版本。四个样本通过离线回读和虚拟机分项检查。紧凑关闭 UU 版比标准保留版小 168,540 字节，设备启动、校时和性能仍待测。
 
 ## 接下来的优先级
