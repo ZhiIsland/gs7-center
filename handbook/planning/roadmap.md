@@ -26,7 +26,7 @@
 |---|---|---|
 | P1-01 复用基线打包 | 已完成离线检查 | 固件提交 4baa11c 与此前样本对比，文件内容、路径、属主和权限无差异，7 条路径仅修改时间变化 |
 | P1-02 独立构建 | 本地与云端均已集成，差异待复核 | 本地新卷复用工具，云端重新构建工具。[工作流](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042)通过。两份本地基线内核和 17 个文件有差异，不能认定字节一致 |
-| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝。[浏览器离线核对](https://github.com/ZhiIsland/gs7-firmware/blob/29aa56d/docs/recovery.html)可识别四份 458d87d 样本，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
+| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝。[浏览器离线核对](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/recovery.html)可识别 458d87d 和 1e5805c 两批样本，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
 | P1-04 授权边界 | [链接关系已核对](https://github.com/ZhiIsland/gs7-firmware/blob/d3de6ac/docs/distribution-review.md)，组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
 | P1-05 多版本批量构建 | 本地四版回读通过，复用基线实测 1 分 41 秒 | 同一次构建只交叉编译一次中心程序。各布局独立打包，逐份回读，任何一个版本失败均拒绝整批通过 |
 
@@ -58,7 +58,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P8-01 Koolshare 兼容清单 | 待逐包评估，待 M10 | 基于[现有调查](../../COMPATIBILITY.md)逐版记录 mtksoft、ABI、动态库、内核和配置接口依赖，区分可独立适配、需兼容接口和不支持 |
 | P8-02 兼容样例 | 待选型，待 M10 | 按 Q07 选择许可和依赖明确的样例，验证安装、配置、启停、升级与卸载。不直接执行未经审核的第三方安装脚本 |
 | P9-04 MTK 网络性能对照 | 已增加[中文性能简报](https://github.com/ZhiIsland/gs7-firmware/blob/2351d1e/docs/benchmark.md)。原厂 BusyBox 合成采样与离线 CPU、温度、接口增量分析通过，待 M11 | 先核对 HNAT、WED 和无线驱动实际状态，再分有线、无线与并发负载对照吞吐、延迟、丢包、CPU 和温度。候选改动逐项可撤销 |
-| P9-05 内存与长期稳定性 | 交换区容量、占用和换页采样通过合成测试。四版共 16 次断网启动，启动一秒后读取的 DDNS-Go 客户端常驻内存峰值为 8,280 至 8,752 KiB，见[测试记录](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)，待 M08、M11 | 比较无插件、常驻服务、并发任务和可选交换区。记录可用内存、进程峰值、换页、OOM、JFFS 写入、断线和后台响应。未经测量不改变默认参数 |
+| P9-05 内存与长期稳定性 | 交换区容量、占用和换页采样通过合成测试。四版共 16 次断网启动，启动一秒后读取的 DDNS-Go 客户端常驻内存峰值为 8,284 至 8,920 KiB，见[测试记录](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/validation.md#p9-07-ddns-go-空闲等待)，待 M08、M11 | 比较无插件、常驻服务、并发任务和可选交换区。记录可用内存、进程峰值、换页、OOM、JFFS 写入、断线和后台响应。未经测量不改变默认参数 |
 
 ### 已有离线证据
 
@@ -92,7 +92,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P7-09 停止时释放目录锁 | 断网测试通过，待 M09 | 监管进程先回收客户端并解锁，再确认停止。断网测试覆盖立即清除和重新配置 |
 | P7-10 默认轮询间隔 | 断网 ARM64 回环通过，待 M09 | tests/ddns_provider.py --sustained 分别使用内置程序和 --usb 模拟外置卷（启动时已移除内置程序），验证同一客户端在约 300 秒后重试 DNSPod 503、地址不变不重复提交和地址变更更新。未验证公网解析 |
 | P9-01 紧凑布局与性能采样 | 离线测试，待 M11 | 固件仓可选 compact、回读核验与 router_benchmark.py 对比。未证明设备提速 |
-| P9-07 DDNS-Go 空闲等待 | ARM64 容器对照通过，待 M09、M11 | 关闭管理窗口后无需每 250 毫秒检查一次。比较空闲期间监管进程的主动上下文切换与 CPU 时钟计数，复查日志提前关闭、客户端退出、重启和手动停止 |
+| P9-07 DDNS-Go 空闲等待 | ARM64 容器和[四版有盘与无盘对照](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/validation.md#p9-07-ddns-go-空闲等待)通过，待 M09、M11 | 关闭管理窗口后无需每 250 毫秒检查一次。比较空闲期间监管进程的主动上下文切换与 CPU 时钟计数，复查日志提前关闭、客户端退出、重启和手动停止 |
 | P9-06 DDNS-Go 运行状态查询 | ARM64 断网对照和[四版共 512 次查询](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)通过，待 M09、M11 | 对照每次启动辅助程序与直接读取监管进程。检查响应相同、无额外监听、重复查询不增加打开文件数。停用时沿用原配置检查，异常对端不回退。比较相同负载下的进程创建次数、CPU 与耗时 |
 | P9-02 子进程启动 | Linux ARM64 隔离测试通过，待 M11 | tests/child_fds.c 对照已打开项和按上限关闭的 CPU 时间，验证保留任务锁及流。待实机测量 |
 

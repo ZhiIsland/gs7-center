@@ -11,8 +11,8 @@
 - [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。设备包目前只支持经过审核的内存诊断版本。
 - 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
 - [DDNS-Go](handbook/guide.md#ddns-go) 已有官方包校验、HTTPS 在线和本地安装、配置、启停及卸载。Cloudflare、DNSPod 中国的单条 IPv4 更新在隔离回环环境测试过。内置和外置程序均通过 DNSPod 300 秒轮询测试，覆盖失败重试、地址不变跳过和变化后更新。真实域名更新、整机安装和重启仍待测。
-- [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)。可在后台登记符合要求的空白专用盘，之后点击「查找 U 盘」选择。DDNS-Go 可查看设置是否已保存，运行时自动刷新更新状态，查询直接复用现有服务，减少后台进程启动次数。四版断网虚拟机合计通过 512 次运行状态查询。DDNS-Go 空闲时改为等待通知，域名检查周期不变。可在线或用本地压缩包直接安装到 U 盘，在内置空间仅保存配置。也可从内置导出。导出并校验后可单独卸载内置程序，模拟 UBIFS 可用空间增加约 4.85 MiB。支持直装的版本无需回迁即可修改配置。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
-- 复用基线可批量构建标准、紧凑布局及各自关闭 UU 的版本。四个样本通过离线回读和虚拟机分项检查。中心 458d87d 的紧凑关闭 UU 版比同批标准保留版小 165,224 字节，设备启动、校时和性能仍待测。
+- [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)。可在后台登记符合要求的空白专用盘，之后点击「查找 U 盘」选择。DDNS-Go 可查看设置是否已保存，运行时自动刷新更新状态，查询直接复用现有服务，减少后台进程启动次数。四版断网虚拟机在有盘和无盘环境合计通过 [768 次运行状态查询](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/validation.md#p9-07-ddns-go-空闲等待)。DDNS-Go 空闲时改为等待通知，域名检查周期不变。可在线或用本地压缩包直接安装到 U 盘，在内置空间仅保存配置。也可从内置导出。导出并校验后可单独卸载内置程序，模拟 UBIFS 可用空间增加约 4.85 MiB。支持直装的版本无需回迁即可修改配置。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
+- 复用基线可批量构建标准、紧凑布局及各自关闭 UU 的版本。四个样本通过离线回读和虚拟机分项检查。中心 1e5805c 的紧凑关闭 UU 版比同批标准保留版小 165,204 字节，设备启动、校时和性能仍待测。
 
 ## 接下来的优先级
 
@@ -35,7 +35,7 @@
 
 ## 实机与发布
 
-1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。可下载[离线核对页面](https://github.com/ZhiIsland/gs7-firmware/blob/29aa56d/docs/recovery.html)用浏览器排除误选的改版文件。先在独立测试机验证原厂恢复与升级条件。
+1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。可下载[离线核对页面](https://github.com/ZhiIsland/gs7-firmware/blob/19d08b9/docs/recovery.html)用浏览器排除误选的改版文件。先在独立测试机验证原厂恢复与升级条件。
 2. **P2–P9 按功能复测。** 验证原厂登录与退出、手机和桌面操作、插件故障、无盘冷启动、真实 DNS 结果与性能。模拟结果和离线镜像不能代替实机记录。
 3. **P10 复验发布候选。** 对应两仓提交、镜像摘要、恢复说明和许可审查均齐备后再决定是否发布。暂无发布日期。
 
