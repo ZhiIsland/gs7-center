@@ -150,8 +150,8 @@ int main(int argc,char **argv){
     }
     /* Only the two expected offline event codes are accepted. */
     assert(argc==2&&(!strcmp(argv[1],"0")||!strcmp(argv[1],"1")));
-    char expected[128];
-    snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%s,\"lastSuccess\":0}",argv[1]);
+    char expected[160];
+    snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"startSource\":\"manual\",\"retries\":1,\"activity\":%s,\"lastSuccess\":0}",argv[1]);
     request(legacy,expected);request(current,expected);
     probe *paths[]={legacy,current};
     struct metrics total[2]={{0}};
@@ -277,7 +277,7 @@ reject busy clear
 reject busy remove
 printf ddns:remove | ./web | grep -q ddns_rejected
 check(){
-    ./ctl status | grep -q '^{"ok":true,"state":"running","dnsVerified":false,"activity":[01],"lastSuccess":0}$'
+    ./ctl status | grep -q '^{"ok":true,"state":"running","dnsVerified":false,"startSource":"manual","retries":[012],"activity":[01],"lastSuccess":0}$'
     awk '$4=="0A"{exit 1}' /proc/net/tcp /proc/net/tcp6
     pid=$(awk '$1=="Uid:"&&$2==48731 {split(FILENAME,p,"/");print p[3]}' /proc/[0-9]*/status)
     test -n "$pid"
@@ -286,6 +286,7 @@ check(){
     ! grep -a -q 'AAAAA' "/proc/$pid/cmdline"
 }
 check
+./ctl status | grep -q '"retries":0,'
 first=$pid
 kill -TERM "$first"
 sleep 1.5
@@ -305,9 +306,30 @@ check
 test "$running" = "$pid"
 test "$(supervisor_fds)" = "$before"
 echo "PASS same client and supervisor, supervisor FDs stable at $before"
+kill -KILL "$pid"
+sleep 1
+check
+printf ddns:status | ./web | grep -q '"retries":2,'
+kill -KILL "$pid"
+sleep 1
+failure='{"ok":true,"state":"stopped","dnsVerified":false,"settings":"ready","startSource":"manual","retries":2,"exitReason":"exhausted"}'
+test "$(./ctl status)" = "$failure"
+test "$(printf ddns:status | ./web)" = "$failure"
+record=/tmp/.gs7-ddns-boot/exhausted
+cp "$record" saved
+test "$(stat -c '%u:%a' "$record")" = 0:600
+! grep -q 'AAAAA\|example.invalid' "$record"
+echo invalid > "$record"
+settings ready
+cp saved "$record"
 expect stopped stop
+settings ready
+cp saved "$record"
+expect configured configure <good
+settings ready
 expect cleared clear
 expect configured configure <good
+echo 'PASS retry exhaustion, malformed marker ignored, manual stop and configuration replacement clear old status'
 test ! -e "/proc/$pid"
 settings ready
 expect stopped stop

@@ -41,6 +41,7 @@ jobs:
           python3 tests/package_repair.py
           python3 -B tests/package_interrupt.py
           python3 tests/package_upgrade.py
+          python3 -B tests/service_rollback.py
           python3 tests/runner.py
           python3 tests/async_memory.py
           cc -std=c11 -Os -Wall -Wextra -Werror tests/child_fds.c -o "$RUNNER_TEMP/gs7-fds"

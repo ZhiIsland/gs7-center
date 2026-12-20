@@ -312,7 +312,7 @@ await_file(){
 await_success(){
     for attempt in $(seq 1 40); do
         result=$(./ctl status)
-        if echo "$result" | grep -Eq '^\{"ok":true,"state":"running","dnsVerified":false,"activity":5,"lastSuccess":[1-9][0-9]*\}$'; then
+        if echo "$result" | grep -Eq '^\{"ok":true,"state":"running","dnsVerified":false,"startSource":"manual","retries":[012],"activity":5,"lastSuccess":[1-9][0-9]*\}$'; then
             return 0
         fi
         sleep .1
@@ -348,6 +348,7 @@ if test -n "$SCENARIO"; then
             await_file "write-$n"
             sleep .6
             await_success "$n"
+            echo "$result" | grep -q '"retries":'"$((n-1))"','
             latest=$(echo "$result" | sed -n 's/.*"lastSuccess":\([0-9]*\)}$/\1/p')
             test "$latest" -gt "$prior"
             prior=$latest
@@ -369,7 +370,11 @@ if test -n "$SCENARIO"; then
         test ! -e "/proc/$owner"
         test ! -e poll-4
         test -z "$(client_pid)"
-        ./ctl status | grep -q '"state":"stopped"'
+        if test -n "${mnt:-}"; then
+            test "$(./ctl status)" = '{"ok":true,"state":"stopped","dnsVerified":false,"settings":"ready"}'
+        else
+            ./ctl status | grep -q '"startSource":"manual","retries":2,"exitReason":"exhausted"'
+        fi
         test "$(sha256sum "$settings")" = "$digest"
         ./ctl configure < pod | grep -q '"state":"configured"'
         if test -n "${mnt:-}"; then

@@ -117,6 +117,23 @@ static int gs_ddns_command(FILE *out,const char *request){
   /* Only a stopped status query can disclose the settings category.
    * Match the whole fixed response, never a prefix or an arbitrary field. */
   if(!strcmp(action,"status")){
+   const char *sources[]={"manual","auto"};
+   for(i=0;i<2;i++){
+    char expected[160];
+    snprintf(expected,sizeof(expected),GS_EXHAUSTED "\n",sources[i],2U);
+    if(!strcmp(reply,expected)){fputs(expected,out);return 0;}
+    /* The service may start after the socket probe but before the helper
+     * runs. Accept only canonical, bounded values even in that race. */
+    for(unsigned retry=0;retry<=2;retry++){
+     int len=snprintf(expected,sizeof(expected),GS_RUNNING GS_ORIGIN,sources[i],retry);
+     if(len<=0||len>=n||memcmp(reply,expected,len))continue;
+     if(sscanf(reply+len,"\"activity\":%1u,\"lastSuccess\":%12lld}%n",&code,&last,&end)==2&&
+        end==n-len-1&&code<=5&&last>=0&&last<=253402300799LL){
+      snprintf(expected+len,sizeof(expected)-len,GS_ACTIVITY "\n",code,last);
+      if(!strcmp(reply,expected)){expected[n-1]=0;fputs(expected,out);return 0;}
+     }
+    }
+   }
    const char *settings[]={"missing","ready","invalid"};
    for(i=0;i<3;i++){
     char expected[112];

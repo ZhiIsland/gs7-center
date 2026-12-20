@@ -12,7 +12,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
  read('src/center.html').toString().replace('/*SCRIPT*/',()=>read('src/center.js').toString()
    .replace('/*BUNDLE*/',()=>read('src/bundle.js')).replace('/*BACKUP*/',()=>read('src/backup.js').toString()).replace('/*SPACE*/',()=>read('src/space.js')).replace('/*SPEED*/',()=>read('src/speed.js').toString()).replace('/*CHART*/',()=>read('src/plot.js')));
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await chromium.launch(process.env.GS7_HEADLESS_SHELL?{executablePath:process.env.GS7_HEADLESS_SHELL,headless:true}:{channel:'chrome',headless:true});
  let ctx;
  try{
   ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
@@ -23,7 +23,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   const info={control:true,upload:true,download:false,state:'absent',freeKiB:26588,requiredKiB:14721};
   const disk={label:'ROUTER',marker:'synthetic-marker-01',device:'8:1',freeKiB:1048576};
   const beginUsb='ddns:begin-usb '+disk.label+' '+disk.device+' '+disk.marker;
-  let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply,settings,activity;
+  let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply,settings,activity,supervision;
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.hostname!==session+'.invalid'){errors.push('unexpected external request');return route.abort()}
@@ -58,7 +58,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    if(cmd==='ddns:status'){
     if(mode==='holdRefresh'){held=route;return}
     if(mode==='refreshLost')return route.abort('connectionreset');
-    return reply(mode==='active'?{state:'running',activity,dnsVerified:false}:{state:'stopped',settings,dnsVerified:false});
+    return reply(mode==='active'?{state:'running',activity,dnsVerified:false,...supervision}:{state:'stopped',settings,dnsVerified:false,...supervision});
    }
    if(cmd==='ddns:stop')return reply({state:'stopped',settings:'ready',dnsVerified:false});
    if(cmd==='ddns:remove'){
@@ -225,6 +225,9 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   assert.deepEqual(requests.splice(0),[beginUsb,...Array(Math.ceil(binary.length/131072)).fill('chunk'),
    'ddns:commit-usb '+jobId,'ddns:poll '+jobId,'ddns:poll '+jobId]);
   assert.equal(received,binary.length);assert.equal(info.state,'absent');
+  const card=loc('#listGS [data-device="ddns-go"]');
+  assert.match(await card.textContent(),/U 盘.*待确认/);
+  assert.deepEqual(requests,[]);
   assert.ok(await loc(submit).isDisabled());
   assert.ok(await loc('#volumeGS button:text("前往 DDNS-Go 服务页")').isVisible());
   for(const scenario of ['badId','badAck','lost','failed','stall']){
@@ -248,7 +251,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   }
   mode='success';
   for(const value of ['missing','invalid','ready']){
-   settings=value;await open();
+   settings=value;await open();assert.equal(await card.count(),0);
    assert.equal(await loc('#ddnsUsbStartGS').isEnabled(),value==='ready');
    assert.equal(await loc('#ddnsControlGS button:text-is("清除配置")').isEnabled(),value!=='missing');
    assert.ok(await loc('#ddnsControlGS button:text-is("保存配置")').isEnabled());
@@ -259,11 +262,17 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     await page.screenshot({path:path.join(root,'out/ddns-settings-mobile.png')});
    }
   }
+  settings='ready';supervision={startSource:'manual',retries:2,exitReason:'exhausted'};
+  await open();await page.waitForSelector('#ddnsActivityGS:has-text("已停止自动重试")');
+  assert.match(await loc('#ddnsActivityGS').textContent(),/手动启动.*已重试 2 次/);
+  supervision={startSource:'auto',retries:1};
   await page.clock.install();
   mode='active';activity=0;await open();
   const activityText=text=>page.waitForSelector('#ddnsActivityGS:has-text("'+text+'")');
   const serviceText=text=>page.waitForSelector('#ddnsStatusGS:has-text("'+text+'")');
   await activityText('等待首次更新');
+  await activityText('开机自动启动。已重试 1 次。');
+  supervision=undefined;
   assert.ok(await loc('#ddnsInstallBoxGS').isHidden());
   assert.ok(await loc('#ddnsDomainGS').isHidden());
   await page.evaluate(()=>Object.defineProperty(document,'hidden',{value:true,configurable:true}));

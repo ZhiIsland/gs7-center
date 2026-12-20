@@ -157,7 +157,8 @@ static int service_error(const char *error){
 }
 /* A stopped service may have settings even without an internal client.
  * Never wait for an installer or open a FIFO/device as configuration. */
-static const char *settings_state(void){
+static int gs_last_failure(int dir,int action);
+static const char *settings_snapshot(int *failure){
     int dir=open_plugin(0);
     if(dir<0)return errno==ENOENT?"missing":"invalid";
     const char *state="invalid";
@@ -182,19 +183,28 @@ static const char *settings_state(void){
        !fstatat(dir,CONFIG_FILE,&after,AT_SYMLINK_NOFOLLOW)&&
        before.st_dev==after.st_dev&&before.st_ino==after.st_ino&&
        before.st_ctim.tv_sec==after.st_ctim.tv_sec&&before.st_ctim.tv_nsec==after.st_ctim.tv_nsec)
+    {
         state="ready";
+        if(failure)*failure=gs_last_failure(dir,0);
+    }
 done:
     if(fd>=0)close(fd);
     if(pin>=0)close(pin);
     close(dir);
     return state;
 }
+static const char *settings_state(void){return settings_snapshot(NULL);}
 static int request_service(int stop){
     int fd=gs_ddns_socket(0);
     if(fd<0){
         if(errno!=ECONNREFUSED)return service_error("control");
-        if(stop)return service_reply("stopped");
-        const char *settings=settings_state();
+        if(stop){gs_last_failure(-1,-1);return service_reply("stopped");}
+        int failure=0;
+        const char *settings=settings_snapshot(&failure);
+        if(failure){
+            printf(GS_EXHAUSTED "\n",failure==2?"auto":"manual",2U);
+            return 0;
+        }
         if(!settings)return service_error("busy");
         printf("{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"%s\"}\n",settings);
         return 0;
@@ -269,17 +279,18 @@ static int await_service(pid_t child,struct pollfd fds[2],const sigset_t *mask){
         if(result>0)return 1;
     }
 }
-static void supervise(int dir,int sock,int app,int config,int ready){
+static void supervise(int dir,int sock,int app,int config,int ready,int origin){
     if(setsid()<0||chdir("/"))_exit(1);
     int null=open("/dev/null",O_RDWR);
     for(int i=0;i<3;i++)if(dup2(null,i)<0)_exit(1);
     if(null>2)close(null);
-    struct gs_event event={0};
+    struct gs_run_event run={.automatic=origin==2};
     for(int attempt=0;attempt<3;attempt++){
         struct gs_reader reader={0};
         int logs[2];
         if(pipe2(logs,O_CLOEXEC))_exit(1);
-        event.kind=0;
+        run.event.kind=0;
+        run.retries=attempt;
         pid_t child=launch_service(app,config,logs[1]);
         close(logs[1]);
         if(child<0)_exit(1);
@@ -312,7 +323,7 @@ static void supervise(int dir,int sock,int app,int config,int ready){
                 terminate_child(child);
                 _exit(1);
             }
-            if(fds[1].revents&POLLIN)consume_output(logs[0],&reader,&event);
+            if(fds[1].revents&POLLIN)consume_output(logs[0],&reader,&run.event);
             else if(fds[1].revents&(POLLHUP|POLLERR|POLLNVAL))fds[1].fd=-1;
             if(!(fds[0].revents&POLLIN))continue;
             int peer=accept4(sock,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
@@ -329,7 +340,7 @@ static void supervise(int dir,int sock,int app,int config,int ready){
                     send(peer,"S",1,MSG_NOSIGNAL);
                     _exit(0);
                 }
-                if(cmd=='?')send(peer,&event,sizeof(event),MSG_NOSIGNAL);
+                if(cmd=='?')send(peer,&run,sizeof(run),MSG_NOSIGNAL);
             }
             close(peer);
         }
@@ -337,6 +348,7 @@ static void supervise(int dir,int sock,int app,int config,int ready){
         if(state<0||sigprocmask(SIG_SETMASK,&original,NULL))_exit(1);
         if(attempt<2)usleep(150000);
     }
+    if(origin)gs_last_failure(dir,origin);
     _exit(1);
 }
 static int run_service(const char *cmd){
@@ -371,13 +383,14 @@ static int run_service(const char *cmd){
     if(config<0)return service_error("invalid_config");
     int app=snapshot(external?-1:dir,1);
     if(app<0)return service_error("invalid_payload");
+    gs_last_failure(-1,-1);
     int pipefd[2];
     if(pipe2(pipefd,O_CLOEXEC))return service_error("pipe");
     pid_t pid=fork();
     if(pid<0)return service_error("fork");
     if(!pid){
         close(pipefd[0]);
-        supervise(dir,sock,app,config,pipefd[1]);
+        supervise(dir,sock,app,config,pipefd[1],external?0:!strcmp(cmd,"auto-boot")?2:1);
         _exit(1);
     }
     close(pipefd[1]);

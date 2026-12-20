@@ -152,7 +152,7 @@ web auto-status true
 echo 'PASS default off, HTTPS allowlist, no USB fallback, bad configuration, hash, lock, consent and stop latch'
 boot
 timeout 6 ./heartbeat launch
-./ctl status | grep -q '"state":"running"'
+./ctl status | grep -q '"state":"running","dnsVerified":false,"startSource":"auto","retries":0,'
 ./ctl stop >/dev/null
 timeout 6 ./heartbeat skipped retry
 ./ctl status | grep -q '"state":"stopped"'
@@ -179,14 +179,14 @@ for n in 1 2 3 4; do
 done
 wait
 test "$(grep -l '"state":"running"' launch* | wc -l)" -eq 1
-./ctl status | grep -q '"state":"running"'
+./ctl status | grep -q '"state":"running","dnsVerified":false,"startSource":"auto","retries":0,'
 test -e "$latch"
 web auto-status true
 ./ctl stop | grep -q '"state":"stopped"'
 reject auto-boot
 ./ctl start | grep -q '"state":"running"'
 web auto-disable false
-./ctl status | grep -q '"state":"running"'
+./ctl status | grep -q '"state":"running","dnsVerified":false,"startSource":"manual","retries":0,'
 ./ctl stop >/dev/null
 test ! -e "$marker"
 boot

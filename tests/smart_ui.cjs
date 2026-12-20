@@ -55,7 +55,7 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
     return reply({state:'receiving',received:mode==='badAck'?offset+1:offset});
    }
    requests.push(cmd);
-   if(cmd==='sdns:begin'){
+   if(cmd==='sdns:begin'||cmd==='sdns:begin-repair'){
     offset=0;
     return reply({state:'receiving',jobId:mode==='badId'?'invalid':jobId});
    }
@@ -141,12 +141,24 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   await click('gsClose');await click('smartOpenGS');await wait('上次操作结果未确认');
   assert.ok(await loc('smartFileGS').isDisabled());
   mode='verified';await click(check);await wait('程序校验通过');
+  mode='busy';await confirm(remove);await wait('结束广告过滤试运行');
+  assert.match(await loc('smartResultGS').innerText(),/缓存试运行.*中心工具.*检查程序/);
+  assert.ok(await loc(remove).isDisabled());
+  mode='verified';await click(check);await wait('程序校验通过');
   mode='lost';await confirm(remove);await wait('结果未确认');
   assert.ok(await loc(remove).isDisabled());
   mode='busy';await click(check);await wait('正在使用');
   mode='failed';await click(check);await wait('操作未完成');
   mode='absent';await click(check);await wait('尚未安装');
   assert.ok(await loc('smartFileGS').isEnabled());
+  mode='repairable';await click(check);await wait('发现程序文件损坏');
+  assert.equal(await loc(install).textContent(),'修复程序');
+  assert.ok(await loc(remove).isDisabled());
+  requests.length=0;await select();await wait('校验通过');
+  await confirm(install,false);assert.deepEqual(requests,[]);
+  mode='repaired';await confirm(install);await wait('程序已修复');
+  assert.deepEqual(requests.splice(0),['sdns:begin-repair',...Array(Math.ceil(packed.length/131072)).fill('chunk'),commit,poll,poll]);
+  mode='absent';await confirm(remove);await wait('已卸载');
   mode='holdPoll';requests.length=0;
   await select();await wait('校验通过');
   const committed=page.waitForRequest(r=>r.postData()===poll);

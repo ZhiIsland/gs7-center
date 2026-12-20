@@ -6,8 +6,8 @@
 #define GS_DDNS_BLOCK 131072U
 #define GS_DDNS_MAX_BODY (GS_DDNS_BLOCK+64U)
 #define GS_DDNS_TTL 180000
-enum gs_ddns_phase { GS_RECEIVING=1,GS_INSTALLING,GS_INSTALLED,GS_FAILED,GS_VERIFIED,GS_ABSENT,GS_BUSY };
-enum gs_package_target { GS_TARGET_DDNS, GS_SMART_INSTALL, GS_SMART_CHECK, GS_SMART_REMOVE };
+enum gs_ddns_phase { GS_RECEIVING=1,GS_INSTALLING,GS_INSTALLED,GS_FAILED,GS_VERIFIED,GS_ABSENT,GS_BUSY,GS_REPAIRABLE,GS_REPAIRED };
+enum gs_package_target { GS_TARGET_DDNS, GS_SMART_INSTALL, GS_SMART_CHECK, GS_SMART_REMOVE, GS_SMART_REPAIR };
 #define GS_SMART_BYTES 9216268U
 #ifndef GS_SMART_CTL
 #define GS_SMART_CTL "/usr/sbin/gs7-smart-install"
@@ -75,10 +75,10 @@ static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){
  child=fork();
  if(!child){
   char *const args[]={GS_DDNS_CTL,download?"download":"install",NULL};
-  char *const smart_args[]={GS_SMART_CTL,rec.target==GS_SMART_CHECK?"check":rec.target==GS_SMART_REMOVE?"remove":"install",NULL};
+  char *const smart_args[]={GS_SMART_CTL,rec.target==GS_SMART_CHECK?"check":rec.target==GS_SMART_REMOVE?"remove":rec.target==GS_SMART_REPAIR?"repair":"install",NULL};
   char *const usb_args[]={GS_VOLUME_CTL,"ddns-import",rec.label,rec.device,rec.marker,"ddns-go",NULL};
   char *const env[]={"PATH=/usr/bin:/bin",NULL};
-  if(!download&&rec.target<=GS_SMART_INSTALL&&(lseek(fd,sizeof(rec),SEEK_SET)!=(off_t)sizeof(rec)||dup2(fd,0)<0))_exit(126);
+  if(!download&&(rec.target<=GS_SMART_INSTALL||rec.target==GS_SMART_REPAIR)&&(lseek(fd,sizeof(rec),SEEK_SET)!=(off_t)sizeof(rec)||dup2(fd,0)<0))_exit(126);
   alarm(130);
   if(rec.target!=GS_TARGET_DDNS)execve(GS_SMART_CTL,smart_args,env);
   else if(rec.label[0])execve(GS_VOLUME_CTL,usb_args,env);
@@ -90,7 +90,8 @@ static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){
   do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
   if(got==child&&WIFEXITED(status)){
    int code=WEXITSTATUS(status);
-   if(!code)rec.phase=rec.target==GS_SMART_CHECK?GS_VERIFIED:rec.target==GS_SMART_REMOVE?GS_ABSENT:GS_INSTALLED;
+   if(!code)rec.phase=rec.target==GS_SMART_CHECK?GS_VERIFIED:rec.target==GS_SMART_REMOVE?GS_ABSENT:rec.target==GS_SMART_REPAIR?GS_REPAIRED:GS_INSTALLED;
+   else if(code==5&&rec.target==GS_SMART_CHECK)rec.phase=GS_REPAIRABLE;
    else if(code==3&&rec.target==GS_SMART_CHECK)rec.phase=GS_ABSENT;
    else if(code==4&&rec.target!=GS_TARGET_DDNS)rec.phase=GS_BUSY;
   }
@@ -124,7 +125,8 @@ static int gs_package_transfer(FILE *out,const char *op,const unsigned char *dat
  const unsigned int total=smart?GS_SMART_BYTES:GS_DDNS_BYTES;
  int check=smart&&!strcmp(op,"check");
  int usb=!strncmp(op,"begin-usb ",10),commit_usb=!strncmp(op,"commit-usb ",11);
- int start=usb||!strcmp(op,"begin"),download=!strcmp(op,"download"),rc=-1;
+ int repair=smart&&!strcmp(op,"begin-repair");
+ int start=repair||usb||!strcmp(op,"begin"),download=!strcmp(op,"download"),rc=-1;
  int poll_job=!strncmp(op,"poll ",5),abort_job=!strncmp(op,"abort ",6);
  int remove_client=!strcmp(op,"remove");
  int commit=commit_usb||!strncmp(op,"commit ",7);
@@ -162,7 +164,7 @@ static int gs_package_transfer(FILE *out,const char *op,const unsigned char *dat
   memset(&rec,0,sizeof(rec));
   if(usb&&gs_ddns_destination(&rec,op+10))goto done;
   if(gs_job_token(rec.token)||ftruncate(fd,0))goto done;
-  rec.target=smart?GS_SMART_INSTALL:GS_TARGET_DDNS;
+  rec.target=repair?GS_SMART_REPAIR:smart?GS_SMART_INSTALL:GS_TARGET_DDNS;
   rec.started=now;rec.phase=GS_RECEIVING;
   if(download){rc=gs_ddns_submit(out,fd,&rec,1);goto done;}
   if(gs_ddns_save(fd,&rec))goto done;
@@ -171,7 +173,7 @@ static int gs_package_transfer(FILE *out,const char *op,const unsigned char *dat
  }
  /* The target is fixed before accepting bytes. No cross-plugin polling,
   * abort or commit even when a caller presents a valid token. */
- if((unsigned)rec.target>GS_SMART_REMOVE||smart!=(rec.target!=GS_TARGET_DDNS))goto done;
+ if((unsigned)rec.target>GS_SMART_REPAIR||smart!=(rec.target!=GS_TARGET_DDNS))goto done;
  if(!live||rec.token[32]||strspn(rec.token,"0123456789abcdef")!=32)goto done;
  if(data){
   unsigned int left;
@@ -188,8 +190,9 @@ static int gs_package_transfer(FILE *out,const char *op,const unsigned char *dat
   rc=0;goto done;
  }
  if(strcmp(strchr(op,' ')+1,rec.token))goto done;
- if(poll_job&&rec.phase>=GS_INSTALLING&&rec.phase<=GS_BUSY){
+ if(poll_job&&rec.phase>=GS_INSTALLING&&rec.phase<=GS_REPAIRED){
   const char *result=busy?"running":rec.phase==GS_INSTALLED?"installed":
+   rec.phase==GS_REPAIRABLE?"repairable":rec.phase==GS_REPAIRED?"repaired":
    rec.phase==GS_VERIFIED?"verified":rec.phase==GS_ABSENT?"absent":rec.phase==GS_BUSY?"busy":"failed";
   fprintf(out,"{\"ok\":true,\"state\":\"%s\"}",result);rc=0;
  }else if(rec.phase==GS_RECEIVING){

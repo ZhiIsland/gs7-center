@@ -56,7 +56,7 @@ static void query(int secure,const char *expected){
     }
 }
 
-enum mode {VALID,SHORT,LONG,BAD_KIND,BAD_TIME,FUTURE,UNTRUSTED,SILENT};
+enum mode {VALID,SHORT,LONG,BAD_KIND,BAD_TIME,FUTURE,EXTENDED,BAD_ORIGIN,BAD_RETRIES,EXTRA,UNTRUSTED,SILENT};
 enum {REPEATS=128};
 /* Freeze the v1 wire layout independently of the implementation. */
 struct sample {unsigned int kind;long long success;};
@@ -83,9 +83,13 @@ static void serve(enum mode mode,int ready,int count){
             if(mode!=SILENT){
                 struct sample event={mode==BAD_KIND?6U:(unsigned)i%6,
                                      mode==BAD_TIME?-1:mode==FUTURE?253402300800LL:i?4294967297LL:0};
-                unsigned char bytes[sizeof(event)+1]={0};
-                memcpy(bytes,&event,sizeof(event));
-                size_t n=sizeof(event)+(mode==LONG)-(mode==SHORT);
+                struct {struct sample event;unsigned int automatic,retries;} packet={
+                    event,mode==BAD_ORIGIN?2U:1U,mode==BAD_RETRIES?3U:2U
+                };
+                unsigned char bytes[sizeof(packet)+1]={0};
+                memcpy(bytes,&packet,sizeof(packet));
+                size_t n=mode>=EXTENDED?sizeof(packet)+(mode==EXTRA):
+                         sizeof(event)+(mode==LONG)-(mode==SHORT);
                 assert(send(peer,bytes,n,MSG_NOSIGNAL)==(ssize_t)n);
             }
             /* Silent endpoint withholds its reply until the client times out. */
@@ -118,9 +122,10 @@ static void exercise(enum mode mode){
     for(int i=0;i<count;i++){
         char expected[160];
         snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%d,\"lastSuccess\":%lld}",i%6,i?4294967297LL:0);
+        if(mode==EXTENDED)snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"startSource\":\"auto\",\"retries\":2,\"activity\":%d,\"lastSuccess\":%lld}",i%6,i?4294967297LL:0);
         struct timespec start,end;
         assert(!clock_gettime(CLOCK_MONOTONIC,&start));
-        query(1,mode==VALID?expected:rejected);
+        query(1,mode==VALID||mode==EXTENDED?expected:rejected);
         assert(!clock_gettime(CLOCK_MONOTONIC,&end));
         if(mode==SILENT){
             long ms=(end.tv_sec-start.tv_sec)*1000+(end.tv_nsec-start.tv_nsec)/1000000;

@@ -79,7 +79,7 @@ static void trials(void){
  start("sdns:stop","running");poll_smart("failed");
 }
 static void upload(int bad,const char *expected){
- start("sdns:begin","receiving");
+ start(bad==2?"sdns:begin-repair":"sdns:begin","receiving");
  FILE *input=fopen("/bundle","r");
  assert(input);
  unsigned off=0;
@@ -90,7 +90,7 @@ static void upload(int bad,const char *expected){
   if(!off){
    memcpy(body,"ddns",4);send_request(h+n,"false");
    memcpy(body,"sdns",4);send_request(h+n-1,"false");
-   if(bad)body[h]^=1;
+   if(bad==1)body[h]^=1;
   }
   send_request(h+n,"receiving");
   if(!off)send_request(h+n,"false");
@@ -112,7 +112,16 @@ int main(void){
  start("sdns:begin","receiving");cmd("ddns:begin","false");cmd("sdns:check","false");
  job("ddns:abort","false");job("sdns:commit","false");job("sdns:abort","aborted");
  trials();
+ cmd("ddns:begin-repair","false");cmd("sdns:begin-repair extra","false");
  upload(1,"failed");upload(0,"installed");upload(0,"failed");
+ start("sdns:check","running");poll_smart("verified");
+ upload(2,"failed");
+ int target=open(GS_HOME "/smartdns/libgcc_s.so.1",O_RDONLY);
+ assert(target>=0&&!fchmod(target,0600)&&!close(target));
+ target=open(GS_HOME "/smartdns/libgcc_s.so.1",O_WRONLY);
+ assert(target>=0&&write(target,"X",1)==1&&!fchmod(target,0400)&&!close(target));
+ start("sdns:check","running");poll_smart("repairable");
+ upload(2,"repaired");
  start("sdns:check","running");poll_smart("verified");
  start("sdns:remove","running");poll_smart("absent");
  assert(access(GS_HOME "/smartdns",F_OK));

@@ -160,8 +160,10 @@ async function journey(browser,width){
   for(const id of plugins){
    assert.match(await loc(tile(id)).innerText(),/1\.1/);
    expire={command:'poll:'+id+':'+jobs[id],mode:'html'};
+   const before=calls.length;
    await click(tile(id));
-   if(id==='uptime')await press('查看运行时间');
+   assert.equal(calls.length,before);
+   await press(id==='memcheck'?'运行诊断':'查看运行时间');
    await text(id==='memcheck'?'诊断失败':'暂时无法读取');
    assert.equal(await loc('#gsBody .memoryGS').count(),0);
    assert.ok(!/01:01:01|GiB/.test(await loc('#gsBody').innerText()));
@@ -169,9 +171,9 @@ async function journey(browser,width){
    await text(id==='memcheck'?'2.000 GiB':'1 天 01:01:01');await fits();await close();
   }
   for(const id of plugins){
-   await click(tile(id));if(id==='memcheck')await press('管理插件');
+   await click(tile(id));
    accept();await press('回退到 1.0');await text('已恢复到 1.0');await close();
-   await click(tile(id));if(id==='uptime')await press('查看运行时间');
+   await click(tile(id));await press(id==='memcheck'?'运行诊断':'查看运行时间');
    await text(id==='memcheck'?'2.000 GiB':'1 天 01:01:01');
    if(id==='memcheck'){
     // Exercise both the result view and the management view losing the same receipt.

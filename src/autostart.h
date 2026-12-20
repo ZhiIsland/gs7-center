@@ -51,6 +51,34 @@ static int gs_auto_identity(int dir,char *buf,size_t size){
     return n<=0||(size_t)n>=size?-1:n;
 }
 
+/* Optional, boot-local record for internal clients only. Reuse the
+ * validated private directory and file identities, never the consent latch.
+ * action -1 forgets, 0 reads, 1/2 record manual/automatic exhaustion. */
+static int gs_last_failure(int dir,int action){
+    int runtime=open(GS_AUTO_RUNTIME,DIR_FLAGS),result=0;
+    struct stat st;
+    if(runtime<0)return 0;
+    if(fstat(runtime,&st)||st.st_uid||(st.st_mode&07777)!=0700)goto done;
+    if(action)unlinkat(runtime,"exhausted",0);
+    if(action<0)goto done;
+    char record[193],data[193];
+    int n=gs_auto_identity(dir,record+1,sizeof(record)-1);
+    if(n<0)goto done;
+    int fd=openat(runtime,"exhausted",O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK|
+                  (action?O_CREAT|O_EXCL|O_WRONLY:O_RDONLY),0600);
+    if(fd<0)goto done;
+    if(action){
+        record[0]='0'+action;
+        if(write(fd,record,n+1)!=n+1)unlinkat(runtime,"exhausted",0);
+    }else if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&!st.st_uid&&st.st_nlink==1&&
+             (st.st_mode&07777)==0600&&read(fd,data,sizeof(data))==n+1&&
+             (data[0]=='1'||data[0]=='2')&&!memcmp(data+1,record+1,n))result=data[0]-'0';
+    close(fd);
+done:
+    close(runtime);
+    return result;
+}
+
 static int gs_auto_enabled(int dir){
     int present=check_private(dir,GS_AUTO_FILE);
     if(present!=1)return present;
@@ -118,6 +146,7 @@ static int gs_auto_service(const char *cmd){
         runtime=gs_auto_runtime();
         if(runtime<0||flock(runtime,LOCK_EX|LOCK_NB)||gs_auto_hold(runtime,0))goto done;
         if(enable?gs_auto_enable(dir):gs_auto_revoke(dir))goto done;
+        gs_last_failure(-1,-1);
     }
     enabled=gs_auto_enabled(dir);
 done:

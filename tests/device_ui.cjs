@@ -22,7 +22,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   page.setDefaultTimeout(5000);
   let state='absent',seconds=90061,samples=0,lose=false,bad=false;
   let cancel=false,wait=false,plan='absent';
-  let boot=false,format='detailed',unit='MiB',prefs=false;
+  let service='stopped',boot=false,format='detailed',unit='MiB',prefs=false;
   const jobId='6'.repeat(32);
   const script=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V1)'],{cwd:root}).toString();
   const script11=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V11)'],{cwd:root}).toString();
@@ -48,7 +48,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     else assert.equal(body,'preferences:status');
     return route.fulfill({json:{ok:true,preferences:{memcheck:{unit},uptime:{format}}}});
    }
-   if(body==='ddns:status')return route.fulfill({json:{ok:true,state:'stopped',settings:'ready',dnsVerified:false}});
+   if(body==='ddns:status')return service==='lost'?route.abort():route.fulfill({json:{ok:true,state:service,settings:'ready',dnsVerified:false}});
    if(body.startsWith('ddns:auto-')){
     if(body==='ddns:auto-enable')boot=true;
     else if(body==='ddns:auto-disable')boot=false;
@@ -183,7 +183,13 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
    assert.ok(await page.locator('#volumeTasksGS').isHidden());
    assert.ok(!calls.some(c=>c.startsWith('volume:')));
   }
-  await click('#gsClose');await click('#toolsGS');await click('#ddnsOpenGS');
+  const card='#listGS [data-device="ddns-go"]';
+  await click('#gsClose');await click('#homeGS');
+  assert.match(await page.locator(card).innerText(),/待确认/);
+  for(const id of ['activegs','offgs']){
+   await click('#'+id);assert.equal(await page.locator(card).count(),0);
+  }
+  await click('#allgs');await click('#toolsGS');await click('#ddnsOpenGS');
   await page.waitForSelector('#ddnsBootGS:enabled');
   page.once('dialog',d=>d.dismiss());await click('#ddnsBootGS');assert.equal(boot,false);
   page.once('dialog',d=>d.accept());await click('#ddnsBootGS');
@@ -193,13 +199,21 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   assert.deepEqual(calls.filter(c=>c.startsWith('ddns:')),['ddns:status','ddns:auto-status','ddns:auto-enable','ddns:auto-disable']);
   await click('#gsClose');
   await click('#homeGS');
-  const card='#listGS [data-device="ddns-go"]';
-  assert.match(await page.locator(card).innerText(),/动态域名/);
+  await click('#activegs');assert.equal(await page.locator(card).count(),0);
+  await click('#offgs');assert.match(await page.locator(card).innerText(),/动态域名.*上次已停用/);
+  service='running';
   assert.doesNotMatch(await page.locator(card).innerText(),/运行中|已启用/);
   await click(card);
   await page.waitForSelector('#ddnsBootGS:enabled');
   assert.match(await page.locator('#gsTitle').innerText(),/DDNS-Go.*服务管理/);
   await click('#gsClose');
+  assert.equal(await page.locator(card).count(),0);
+  await click('#activegs');assert.match(await page.locator(card).innerText(),/上次运行中/);
+  service='lost';await click(card);await page.waitForSelector('#ddnsStatusGS:has-text("状态待确认")');
+  await click('#gsClose');assert.equal(await page.locator(card).count(),0);
+  await click('#allgs');assert.match(await page.locator(card).innerText(),/待确认/);
+  assert.equal(calls.filter(c=>c==='ddns:status').length,3);
+  assert.ok(!calls.some(c=>c.startsWith('volume:')));
   await page.waitForTimeout(4300);
   assert.equal(samples,done);assert.deepEqual(errors,[]);
   console.log(session,'PASS embedded SDK package, import, rejection, elapsed time, lost receipt, remove, traffic sampling and close');

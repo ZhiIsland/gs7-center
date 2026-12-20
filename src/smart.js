@@ -52,7 +52,7 @@ function showSmart(){
  const remove=button(actions,'卸载',()=>operate('remove'));remove.className='dangerGS';remove.id='smartRemoveGS';
  const cancel=button(actions,'取消上传',()=>pending?.abort());cancel.id='smartCancelGS';
  button(actions,'关闭',()=>modal.close());
- let bytes,pending,reading=false,uploading=false,installed=false;
+ let bytes,pending,reading=false,uploading=false,installed=false,repairable=false;
  const live=()=>box.isConnected&&modal.open&&canInstallSmart();
  modal.addEventListener('close',()=>{
   if(!modal.open||!box.isConnected){bytes=null;pending?.abort()}
@@ -93,6 +93,7 @@ function showSmart(){
   room.hidden=links.hidden=buttons.hidden=guide.hidden=trial&&installed;
   const locked=smartUnconfirmed||(trial&&smartTrialNeedsStatus);
   choose.disabled=file.disabled=busy||locked||installed||!usable;
+  install.textContent=repairable?'修复程序':'安装到路由器';
   install.disabled=choose.disabled||!bytes;
   remove.disabled=busy||locked||!installed;
   if(trial){
@@ -132,7 +133,8 @@ function showSmart(){
  async function operate(op){
   if(!live()||reading||pending||updating)return;
   controls();
-  if(op==='install'&&(install.disabled||!confirm('将 SmartDNS 48.5 安装到路由器内置空间？不会更改当前上网设置。')))return;
+  const repair=op==='install'&&repairable;
+  if(op==='install'&&(install.disabled||!confirm(repair?'用官方 48.5 版安装包修复损坏的程序？过滤名单会保留。':'将 SmartDNS 48.5 安装到路由器内置空间？不会更改当前上网设置。')))return;
   if(op==='remove'&&(remove.disabled||!confirm('卸载内置的 SmartDNS 程序？当前域名解析设置不会改变。')))return;
   const testing=['start','status','stop'].includes(op);
   if(testing){
@@ -152,7 +154,7 @@ function showSmart(){
     timeout(180000);
     uploading=true;progress.max=bytes.length;progress.value=0;controls();
     report('正在准备上传，关闭窗口会中断上传。');
-    const begin=await postCenter('sdns:begin',signal);
+    const begin=await postCenter(repair?'sdns:begin-repair':'sdns:begin',signal);
     if(begin.state!=='receiving'||!validId(begin.jobId))throw Error();
     job=begin.jobId;
     for(let offset=0;offset<bytes.length;offset+=131072){
@@ -166,7 +168,7 @@ function showSmart(){
     active();
     uploading=false;submitted=true;smartUnconfirmed=true;controls();
     timeout(60000);
-    report('路由器正在检查并安装。关闭窗口只会停止查询。');
+    report(repair?'正在检查并修复程序，关闭窗口只会停止查询。':'路由器正在检查并安装。关闭窗口只会停止查询。');
     const ack=await postCenter('sdns:commit '+job,signal);
     if(ack.state!=='running'||(ack.jobId!==undefined&&ack.jobId!==job))throw Error();
    }else{
@@ -189,15 +191,20 @@ function showSmart(){
     if(testing){trialReply(status.state);return}
     if(status.state==='busy'||status.state==='failed'){
      const busy=status.state==='busy'||status.error==='busy';
-     report(busy?'程序正在使用中，请稍后再检查程序。':'操作未完成。请检查内置空间、可用内存和登录状态，再点「检查程序」。',true);
+     report(busy?(op==='remove'?'程序正在使用中。请先结束缓存试运行，再到「中心工具」结束广告过滤试运行，然后点「检查程序」重试。':'程序正在使用中，请稍后再检查程序。'):'操作未完成。请检查内置空间、可用内存和登录状态，再点「检查程序」。',true);
      return;
     }
-    if(op==='install'&&status.state==='installed'){
+    if(op==='check'&&status.state==='repairable'){
+     installed=false;repairable=true;bytes=null;
+     report('发现程序文件损坏。请先结束缓存和过滤试运行，再选择官方 48.5 版安装包，点击「修复程序」。',true);
+    }else if(repair&&status.state==='repaired'){
+     installed=true;repairable=false;report('程序已修复并校验通过。过滤名单已保留。');
+    }else if(!repair&&op==='install'&&status.state==='installed'){
      installed=true;report(trial?'已安装，当前上网设置没有改变。':'已安装，尚未启动。当前域名解析没有改变。');
     }else if(op==='check'&&status.state==='verified'){
-     installed=true;report('已安装，程序校验通过。此检查不会启动服务。');
+     installed=true;repairable=false;report('已安装，程序校验通过。此检查不会启动服务。');
     }else if(status.state==='absent'&&op!=='install'){
-     installed=false;report(op==='remove'?'程序已卸载。':'路由器尚未安装 SmartDNS。');
+     installed=false;repairable=false;report(op==='remove'?'程序已卸载。':'路由器尚未安装 SmartDNS。');
     }else throw Error();
     smartUnconfirmed=false;
     return;

@@ -515,8 +515,15 @@ function showUptime(){
  if(!modal.open)modal.showModal();
 }
 $('uptimeOpenGS').onclick=$('uptimeMarketGS').onclick=showUptime;
+// Page-local observations only. Never probe a disk or contact a service to draw the list.
+let ddnsRunning=null,ddnsUsbSeen=false;
+function rememberDdns(running,usb=ddnsUsbSeen){
+ if(ddnsRunning===running&&ddnsUsbSeen===usb)return;
+ ddnsRunning=running;ddnsUsbSeen=usb;
+ render();
+}
 function status(p){
- if(p===ddnsPlugin)return null; // Local file presence cannot establish service health.
+ if(p===ddnsPlugin)return ddnsRunning;
  if(p===uptimePlugin)return uptimeState()==='installed';
  if(p===memcheck)return device.memcheck==='installed';
  return builtin.includes(p)?(device?!!device.enabled[p.id]:null):!state.off.includes(p.id);
@@ -1136,7 +1143,7 @@ function volumeControls(panel,toggle,usbAction){
     try{
      await sendDdnsFile({bytes,disk,pending,progress,report,live:()=>modal.open&&canImport()&&selected===disk,
       installed:()=>{
-       manage.hidden=false;
+       manage.hidden=false;rememberDdns(null,true);
        report('已安装到 U 盘 '+disk.label+'，尚未启动。请到 DDNS-Go 服务页确认设置，再从 U 盘启动。',false);
       }});
     }finally{setPending(null)}
@@ -1162,6 +1169,7 @@ function volumeControls(panel,toggle,usbAction){
     if(!closed)snapshot(info);
     return;
    }
+   if(op==='ddns-start')rememberDdns(null);
    const start=postCenter(body,signal);
    body='';wipe();
    if(swap&&!inspecting)stats.hidden=true;
@@ -1203,7 +1211,10 @@ function volumeControls(panel,toggle,usbAction){
     }
     if(answer.state==='failed')return report(Object.hasOwn(failures,answer.error)?failures[answer.error]:unknown);
     if(answer.state!==options[op][1])throw Error();
-    if(installing&&canManageDdns())manage.hidden=false;
+    if(ddns&&canManageDdns()){
+     if(installing)manage.hidden=false;
+     rememberDdns(op==='ddns-start'?true:op==='ddns-check'?ddnsRunning:null,op!=='ddns-remove');
+    }
     if(op==='diag-run'){
      let display;
      if(canPrefer())try{display=await preferences('status',signal)}catch{}
@@ -1260,7 +1271,8 @@ function render(){
  $('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
  $('uptimeMarketGS').textContent=uptime==='absent'?'查看安装方式':'管理插件';
  if(uptime&&uptime!=='absent')items.push(uptimePlugin);
- if(canManageDdns()&&['present','invalid'].includes(device.ddnsGo.state))items.push(ddnsPlugin);
+ if(!canManageDdns()){ddnsRunning=null;ddnsUsbSeen=false}
+ else if(['present','invalid'].includes(device.ddnsGo.state)||ddnsUsbSeen||ddnsRunning===true)items.push(ddnsPlugin);
  items.push(...state.plugins);
  $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
@@ -1279,13 +1291,14 @@ function render(){
   const on=status(p),custom=state.plugins.includes(p),desc=p===ddnsPlugin?'动态域名':p===memcheck?'交换空间':p===uptimePlugin?'开机时长':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
   if((active!==null&&active!==on)||!(p.name+' '+p.id+' '+desc).toLowerCase().includes(query))continue;
   if(custom&&!panelHeading){add(list,'div','浏览器面板','sectionGS');panelHeading=true}
-  const box=button(list,'',p===ddnsPlugin?()=>showDdnsCheck():p===memcheck?showMemory:p===uptimePlugin?showUptime:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
+  const box=button(list,'',p===ddnsPlugin?()=>showDdnsCheck():p===memcheck?()=>memoryDetails():p===uptimePlugin?showUptime:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
   box.setAttribute('aria-haspopup','dialog');box.disabled=updating&&!custom;
   icon(box,p);
   if(p===ddnsPlugin){
    box.dataset.device=p.id;
    add(box,'span',p.name,'titleGS');
-   add(box,'small',device.ddnsGo.state==='invalid'?'程序文件异常':'动态域名 · 内置');
+   const source=device.ddnsGo.state==='invalid'?'内置程序异常':device.ddnsGo.state==='absent'&&ddnsUsbSeen?'U 盘':'动态域名';
+   add(box,'small',source+' · '+(on===null?'待确认':on?'上次运行中':'上次已停用'));
    add(box,'span','管理','launch');continue;
   }
   const indicator=add(box,'span','',on?'flag onGS':'flag');
@@ -1293,7 +1306,7 @@ function render(){
    box.dataset.device=p.id;
    indicator.title=on?'已安装':'校验异常';
    add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+(p===memcheck?memoryVersion():device.uptimeVersion):'校验异常');
-   add(box,'span',on?'运行':'查看','launch');continue;
+   add(box,'span','管理','launch');continue;
   }
   indicator.title=label(on);
   box.setAttribute('aria-label',p.name+'，'+label(on));
@@ -1536,21 +1549,30 @@ function ddnsControls(box,onWritable){
   try{
    const info=await postCenter('ddns:'+payload,controller.signal);
    if(info.dnsVerified!==false||typeof info.state!=='string'||!Object.hasOwn(names,info.state))throw Error();
+   if(info.startSource!==undefined||info.retries!==undefined||info.exitReason!==undefined){
+    if(!['manual','auto'].includes(info.startSource)||!Number.isInteger(info.retries)||info.retries<0||info.retries>2||
+       !(info.state==='running'&&info.exitReason===undefined||info.state==='stopped'&&info.exitReason==='exhausted'))throw Error();
+   }
    if(info.state==='stopped'&&info.settings!==undefined&&!['ready','missing','invalid'].includes(info.settings))throw Error();
    return info;
   }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
  }
  function display(info,op){
   current=info.state;
+  rememberDdns(current==='queued'?null:current==='running');
   box.classList.toggle('ddnsRunningGS',current==='running');
   config=current==='configured'?'ready':current==='cleared'?'missing':current==='stopped'?info.settings:undefined;
   status.textContent=current==='queued'?'请求尚未完成，请稍后检查状态。':names[current];
   formTitle.textContent=config==='ready'?'修改域名设置':'设置域名';
-  activity.classList.toggle('note',config==='invalid');
+  const origin=info.startSource==='auto'?'开机自动启动':info.startSource==='manual'?'手动启动':'';
+  const retries=info.retries?'已重试 '+info.retries+' 次。':'';
+  activity.classList.toggle('note',config==='invalid'||info.exitReason==='exhausted');
   if(current==='running'){
    const detail=Number.isInteger(info.activity)?activities[info.activity]:null;
    const when=Number.isSafeInteger(info.lastSuccess)&&info.lastSuccess>0?'上次提交成功 '+new Date(info.lastSuccess*1000).toLocaleString('zh-CN')+'。':'';
-   activity.textContent=(detail?detail+'。':'')+when+'请到服务商确认域名是否生效。此页每 10 秒刷新状态。关闭窗口后仍会更新。点「停止」可暂停更新并修改设置，已有解析记录会保留。';
+   activity.textContent=(origin?origin+'。':'')+retries+(detail?detail+'。':'')+when+'请到服务商确认域名是否生效。此页每 10 秒刷新状态。关闭窗口后仍会更新。点「停止」可暂停更新并修改设置，已有解析记录会保留。';
+  }else if(info.exitReason==='exhausted'){
+   activity.textContent='上次'+origin+'后程序异常退出，'+retries+'已停止自动重试。请检查程序和网络，再手动启动。已有解析记录会保留。';
   }else if(current==='cleared')activity.textContent='路由器上的域名设置和令牌已删除。服务商处的解析记录仍然保留。';
   else if(current==='queued')activity.textContent='';
   else if(config==='missing')activity.textContent=form.hidden?'请先安装程序，再填写域名和令牌。':'请先填写域名和令牌，保存配置后再启动。';
@@ -1576,8 +1598,10 @@ function ddnsControls(box,onWritable){
    if(info.state==='stopped')message.textContent='';
    display(info,'status');controls();
   }catch(e){
-   if(background===controller&&!closed&&modal.open&&!document.hidden)
+   if(background===controller&&!closed&&modal.open&&!document.hidden){
+    rememberDdns(null);
     status.textContent='未能刷新，以下为上次状态。请点「检查状态」。';
+   }
   }finally{
    if(background===controller){background=null;schedule()}
   }
@@ -1587,6 +1611,7 @@ function ddnsControls(box,onWritable){
   if(op==='clear'&&(clear.disabled||!confirm('删除路由器上的域名设置和令牌？服务商处的解析记录会保留。下次使用需重新填写。')))return;
   if(op==='start'&&(start.disabled||!confirm('确定启动 DDNS-Go？它会查询家里的公网 IPv4 地址，并让已保存的域名指向这个地址。本次启动不会改变开机设置。')))return;
   stopRefresh();busy=true;controls();message.textContent='';status.textContent='正在处理…';
+  rememberDdns(null);
   try{
    let info=await request(op+body);body='';
    if(info.state==='queued'){
