@@ -21,7 +21,9 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   page.on('pageerror',e=>errors.push(e.message));
   const jobId='0192837465abcdef'.repeat(2);
   const info={control:true,upload:true,download:false,state:'absent',freeKiB:26588,requiredKiB:14721};
-  let mode='success',received=0,polls=0,held;
+  const disk={label:'ROUTER',marker:'synthetic-marker-01',device:'8:1',freeKiB:1048576};
+  const beginUsb='ddns:begin-usb '+disk.label+' '+disk.device+' '+disk.marker;
+  let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply;
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.hostname!==session+'.invalid'){errors.push('unexpected external request');return route.abort()}
@@ -32,7 +34,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    const data=req.postDataBuffer(),reply=fields=>route.fulfill({json:{ok:true,...fields}});
    if(data.equals(Buffer.from('status'))){
     requests.push('status');
-    return reply({enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},memcheck:'absent',ddnsGo:info});
+    return reply({enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},jffs:[info.freeKiB,40252],memcheck:'absent',ddnsGo:info,volumeControl:usb,volumeDdns:usb,volumePicker:usb,volumeDdnsInstall:usb,volumeDdnsImport});
    }
    if(url.protocol!=='https:'||req.method()!=='POST'||req.headers()['x-gs7-center']!=='1'){
     errors.push('invalid transport');return route.abort();
@@ -48,6 +50,11 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     return reply({state:'receiving',received:mode==='badAck'?received+1:received});
    }
    requests.push(cmd);
+   if(cmd==='volume:devices'||cmd==='volume:prepare ROUTER 8:1 synthetic-marker-01 ddns-go'){
+    volumeReply=cmd==='volume:devices'?{state:'ready',devices:[disk]}:{state:'ready'};
+    return reply({state:'running',jobId});
+   }
+   if(cmd==='volume:poll '+jobId)return reply(volumeReply);
    if(cmd==='ddns:status')return reply({state:mode==='active'?'running':'stopped',dnsVerified:false});
    if(cmd==='ddns:remove'){
     if(mode==='removeHeld'){held=route;return}
@@ -56,12 +63,12 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     if(mode!=='removeStale')info.state='absent';
     return reply({state:'absent'});
    }
-   if(cmd==='ddns:begin'){
+   if(cmd===(usb?beginUsb:'ddns:begin')){
     received=0;polls=0;
     return reply({state:'receiving',jobId:mode==='badId'?'invalid':jobId});
    }
    if(cmd==='ddns:abort '+jobId)return reply({state:'aborted'});
-   if(cmd==='ddns:commit '+jobId){
+   if(cmd===(usb?'ddns:commit-usb ':'ddns:commit ')+jobId){
     if(received!==binary.length)errors.push('incomplete upload');
     if(mode==='lost')return route.abort('connectionreset');
     return reply({state:'running'});
@@ -71,7 +78,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     polls++;
     if(mode==='failed')return reply({state:'failed'});
     if(polls===1||mode==='long')return reply({state:'running'});
-    info.state='present';
+    if(!usb)info.state='present';
     return reply({state:'installed'});
    }
    errors.push('unexpected operation');return route.abort();
@@ -169,6 +176,72 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    assert.ok(await loc(download).isDisabled());
    assert.deepEqual(requests,mode==='removeStale'?['ddns:remove','status']:['ddns:remove']);
   }
+  // The router cannot fit the client internally. Only an explicitly picked USB target may receive it.
+  usb=true;info.state='absent';info.freeKiB=5500;mode='success';
+  const pickUsb=async()=>{
+   await open();
+   assert.ok(await loc(download).isDisabled());
+   await click('#ddnsUsbGS');await click('#volumeFindGS');
+   await click('#volumeDrivesGS button:has-text("ROUTER")');
+   assert.deepEqual(requests.splice(0),['volume:devices','volume:poll '+jobId]);
+  };
+  const file=buffer=>loc('#volumeFileGS').setInputFiles({buffer,name:'ddns-go.tar.gz',mimeType:'application/gzip'});
+  const usbWait=text=>page.waitForSelector('#volumeResultGS:has-text("'+text+'")');
+  const submit='#volumeSubmitGS';
+  for(const capability of [false,1,undefined]){
+   volumeDdnsImport=capability;await pickUsb();
+   assert.ok(await loc('#volumeLocalGS').isHidden());
+  }
+  volumeDdnsImport=true;await pickUsb();await click('#volumeLocalGS');
+  await file(bad);await usbWait('校验失败');assert.ok(await loc(submit).isDisabled());
+  await file(packed);await usbWait('程序校验通过');assert.ok(await loc(submit).isEnabled());
+  await click('#volumeActionGS [data-op="ddns-check"]');await click('#volumeActionGS [data-op="ddns-install"]');
+  await click('#volumeLocalGS');assert.ok(await loc(submit).isDisabled());
+  await file(packed);await usbWait('程序校验通过');
+  await click('#volumeFindGS');await click('#volumeDrivesGS button:has-text("ROUTER")');
+  assert.deepEqual(requests.splice(0),['volume:devices','volume:poll '+jobId]);
+  await click('#volumeLocalGS');assert.ok(await loc(submit).isDisabled());
+  await file(packed);await usbWait('程序校验通过');
+  await loc(submit).scrollIntoViewIfNeeded();
+  await page.screenshot({path:path.join(root,'out/ddns-usb-upload-mobile.png')});
+  await page.setViewportSize({width:1280,height:1080});
+  await loc('#gsModal').evaluate(el=>el.scrollTop=0);
+  await page.screenshot({path:path.join(root,'out/ddns-usb-upload-desktop.png')});
+  await page.setViewportSize({width:390,height:844});
+  page.once('dialog',dialog=>{prompt=dialog.message();return dialog.dismiss()});
+  await click(submit);assert.deepEqual(requests,[]);
+  assert.match(prompt,/U 盘 ROUTER · 可用 1.0 GiB · 核对码 r-01/);
+  assert.match(prompt,/本地文件.*不会覆盖已有程序.*不会自动启动/);
+  assert.ok(!prompt.includes(disk.marker));
+  await confirm('#volumeDdnsPrepareGS');await usbWait('文件夹已就绪');
+  assert.deepEqual(requests.splice(0),['volume:prepare ROUTER 8:1 synthetic-marker-01 ddns-go','volume:poll '+jobId]);
+  assert.ok(await loc(submit).isEnabled());
+  await confirm(submit);await usbWait('已安装到 U 盘 ROUTER，尚未启动');
+  assert.deepEqual(requests.splice(0),[beginUsb,...Array(Math.ceil(binary.length/131072)).fill('chunk'),
+   'ddns:commit-usb '+jobId,'ddns:poll '+jobId,'ddns:poll '+jobId]);
+  assert.equal(received,binary.length);assert.equal(info.state,'absent');
+  assert.ok(await loc(submit).isDisabled());
+  assert.ok(await loc('#volumeGS button:text("前往 DDNS-Go 服务页")').isVisible());
+  for(const scenario of ['badId','badAck','lost','failed','stall']){
+   mode=scenario;
+   await file(scenario==='badAck'?binary:packed);await usbWait('程序校验通过');
+   const chunk=mode==='stall'&&page.waitForRequest(r=>r.postDataBuffer()?.subarray(0,10).toString()==='ddns:chunk');
+   await confirm(submit);
+   if(mode==='stall'){
+    await chunk;
+    for(const selector of [submit,'#volumeFindGS','#volumeBrowseGS','#volumeDdnsPrepareGS','#volumeActionGS [data-op="ddns-check"]'])
+     assert.ok(await loc(selector).isDisabled());
+    const abort=page.waitForRequest(r=>r.postData()==='ddns:abort '+jobId);
+    await page.keyboard.press('Escape');await abort;await held.abort();
+   }else await usbWait(mode==='lost'?'结果未确认':mode==='failed'?'未能安装到 U 盘':'上传中断');
+   assert.equal(requests.filter(r=>r===beginUsb).length,1);
+   if(mode==='badId')assert.deepEqual(requests,[beginUsb]);
+   else if(mode==='lost')assert.equal(requests.at(-1),'ddns:commit-usb '+jobId);
+   else if(mode==='failed')assert.deepEqual(requests.slice(-2),['ddns:commit-usb '+jobId,'ddns:poll '+jobId]);
+   else assert.deepEqual(requests,[beginUsb,'chunk','ddns:abort '+jobId]);
+   requests.length=0;
+  }
+  usb=false;volumeDdnsImport=undefined;info.freeKiB=26588;
   mode='success';await open();
   // The device's fixed-source download has a separate 150 s UI deadline.
   mode='long';requests.length=0;
@@ -181,7 +254,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   assert.equal(requests.filter(r=>r==='ddns:download').length,1);
   assert.ok(!requests.includes('ddns:abort '+jobId));
   assert.deepEqual(errors,[]);
-  console.log(session,'PASS local validation, exact binary chunks, abort, lost commit, gated download/removal, status refresh and no start');
+  console.log(session,'PASS internal and USB local validation, exact binary chunks, abort, lost commit, gated download/removal, status refresh and no start');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
   // On macOS a Chrome updater can inherit stderr after the browser exits.

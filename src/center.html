@@ -137,6 +137,12 @@
 #gs #volumeChoicesGS label{display:flex;gap:12px;align-items:center;margin-bottom:10px;color:var(--muted)}
 #gs #volumeChoicesGS input,#gs #volumeChoicesGS select{flex:1;min-width:0}
 #gs #volumeDdnsPrepareGS{margin-bottom:8px}
+#gs #volumeSourceGS,#gs #volumeFileBoxGS{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+#gs #volumeSourceGS{border-radius:8px;background:#0f1521;padding:4px}
+#gs #volumeSourceGS button{color:var(--muted);background:transparent;border-color:transparent}
+#gs #volumeSourceGS [aria-pressed=true]{background:#343e50;color:white;font-weight:600}
+#gs #volumeFileBoxGS a{display:flex;align-items:center;justify-content:center;width:100%}
+#gs #volumeGS progress:not([hidden]){display:block;width:100%;margin:8px 0}
 #gs #volumeGS output:not(:empty){display:block;margin:6px 0;color:#95dfc4}
 #gs #volumeGS output.note:not(:empty){color:#ffd498}
 @media(max-width:370px){

@@ -85,10 +85,15 @@ static int pool_export(const struct request *r,const struct sample *a,int home) 
         if (gs_volume_memory(NULL,NULL)<65536) return LOW_MEMORY;
         int rc=pool_download(stage);
         if (rc) return rc;
+    } else if (r->action==DDNS_IMPORT) {
+        /* Require exactly the pinned executable and EOF. Stream directly
+         * into the anonymous USB inode, then rehash its synced contents. */
+        if (!pool_copy(STDIN_FILENO,stage)) return DENIED;
     } else if (!pool_client(home,stage)) return DENIED;
     if (fchmod(stage,0500) || fsync(stage) ||
         lseek(stage,0,SEEK_SET)!=0 || !pool_copy(stage,-1) ||
-        fstatvfs(dest,&fs) || !fs.f_frsize || fs.f_bavail<SWAP_RESERVE/fs.f_frsize ||
+        fstatvfs(dest,&fs) || (fs.f_flag&ST_RDONLY) || !fs.f_frsize ||
+        fs.f_bavail>fs.f_blocks || fs.f_bavail<SWAP_RESERVE/fs.f_frsize+(SWAP_RESERVE%fs.f_frsize!=0) ||
         !pool_current(r,a)) return DENIED;
     snprintf(path,sizeof(path),"/proc/self/fd/%d",stage);
     if (linkat(AT_FDCWD,path,dest,CLIENT,AT_SYMLINK_FOLLOW)) return DENIED;
@@ -100,10 +105,11 @@ static int handle_ddns(const struct request *r,const struct sample *a) {
     int dir=a->held[3];
     if (r->action==DDNS_CHECK)
         return pool_client(dir,-1) && pool_current(r,a) ? ELIGIBLE : DENIED;
-    if (r->action==DDNS_INSTALL || r->action==DDNS_EXPORT || r->action==DDNS_REMOVE) {
+    if (r->action==DDNS_INSTALL || r->action==DDNS_IMPORT ||
+        r->action==DDNS_EXPORT || r->action==DDNS_REMOVE) {
         int home=open_plugin(r->action==DDNS_INSTALL);
         if (home<0) {
-            if (r->action!=DDNS_REMOVE || errno!=ENOENT) return DENIED;
+            if (errno!=ENOENT || (r->action!=DDNS_REMOVE && r->action!=DDNS_IMPORT)) return DENIED;
         } else if (flock(home,LOCK_EX|LOCK_NB)) return BUSY;
         if (r->action!=DDNS_REMOVE) return pool_export(r,a,home);
         struct stat before,after;

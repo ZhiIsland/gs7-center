@@ -97,13 +97,15 @@ int main(int argc,char **argv) {
     } else if (argc==6 && !strncmp(argv[1],"ddns-",5)) {
         if (strcmp(argv[5],"ddns-go")) return failure(INVALID);
         if (!strcmp(argv[1],"ddns-install")) r.action=DDNS_INSTALL;
+        else if (!strcmp(argv[1],"ddns-import")) r.action=DDNS_IMPORT;
         else if (!strcmp(argv[1],"ddns-export")) r.action=DDNS_EXPORT;
         else if (!strcmp(argv[1],"ddns-check")) r.action=DDNS_CHECK;
         else if (!strcmp(argv[1],"ddns-start")) r.action=DDNS_START;
         else if (!strcmp(argv[1],"ddns-restore")) r.action=DDNS_RESTORE;
         else if (!strcmp(argv[1],"ddns-remove")) r.action=DDNS_REMOVE;
         else return failure(INVALID);
-        if (r.action==DDNS_EXPORT || r.action==DDNS_INSTALL) r.budget=GS_DDNS_BYTES+SWAP_RESERVE;
+        if (r.action==DDNS_EXPORT || r.action==DDNS_INSTALL || r.action==DDNS_IMPORT)
+            r.budget=GS_DDNS_BYTES+SWAP_RESERVE;
     } else if (argc==6) {
         uint64_t mib;
         if (!strcmp(argv[1],"swap-prepare")) r.action=SWAP_PREPARE;
@@ -116,7 +118,12 @@ int main(int argc,char **argv) {
         r.swap_bytes=mib*1024*1024;
         if (r.action==SWAP_PREPARE) r.budget=r.swap_bytes+SWAP_RESERVE;
     } else return failure(INVALID);
+    char mount[sizeof("/tmp/mnt/")+64];
     r.mount=argv[2]; r.device=argv[3];
+    if (r.action==DDNS_IMPORT && component(argv[2])) {
+        snprintf(mount,sizeof(mount),"/tmp/mnt/%s",argv[2]);
+        r.mount=mount;
+    }
     if (strncmp(r.mount,"/tmp/mnt/",9) || !component(r.mount+9) || !path_ok(r.mount) ||
         !device_ok(r.device)) return failure(INVALID);
     if (r.action!=REGISTER) {

@@ -1,6 +1,6 @@
 /* HTTPS only. One tmpfs slot shared by local transfers and fixed-source
  * downloads. The HTTP process never opens a client-chosen path or runs a
- * client-supplied executable. Only the pinned installer can commit to JFFS. */
+ * client-supplied executable. Only pinned installers can publish to JFFS or USB. */
 #if defined(__linux__) && defined(GS_DDNS_WEB)
 #include <sys/vfs.h>
 #define GS_DDNS_BLOCK 131072U
@@ -12,6 +12,7 @@ struct gs_ddns_upload {
  long long started;
  unsigned int received;
  enum gs_ddns_phase phase;
+ char label[65],device[22],marker[65];
 };
 
 static int gs_ddns_save(int fd,const struct gs_ddns_upload *rec){
@@ -33,12 +34,30 @@ static void gs_ddns_expire(void){
  close(fd);
 }
 
-static int gs_ddns_room(void){
+/* Bind the entire destination at begin. Chunks and commit cannot redirect it. */
+static int gs_ddns_destination(struct gs_ddns_upload *rec,const char *target){
+ char copy[154],*cursor=copy,*label,*device,*marker;
+ if(strlen(target)>=sizeof(copy))return -1;
+ strcpy(copy,target);
+ label=strsep(&cursor," ");
+ device=strsep(&cursor," ");
+ marker=strsep(&cursor," ");
+ if(cursor||!marker||!gs_volume_component(label)||!gs_volume_device(device)||
+    !gs_volume_component(marker)||strlen(marker)<16)return -1;
+ strcpy(rec->label,label);
+ strcpy(rec->device,device);
+ strcpy(rec->marker,marker);
+ return 0;
+}
+
+static int gs_ddns_room(int usb){
+ char bits[GS_COUNT+1];
+ if(usb&&(gs_update("status",bits)||bits[3]!='1'))return 0;
  long long avail=-1;
  unsigned long long needed=GS_DDNS_REQUIRED_KIB;
  const char *state=gs_ddns_probe(&avail,&needed);
  return (!strcmp(state,"absent")||!strcmp(state,"present"))&&
-        avail>=0&&(unsigned long long)avail>=needed&&gs_volume_memory(NULL,NULL)>=65536;
+        avail>=0&&(unsigned long long)avail>=(usb?GS_DDNS_RESERVE_KIB:needed)&&gs_volume_memory(NULL,NULL)>=65536;
 }
 
 static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){
@@ -49,10 +68,12 @@ static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){
  child=fork();
  if(!child){
   char *const args[]={GS_DDNS_CTL,download?"download":"install",NULL};
+  char *const usb_args[]={GS_VOLUME_CTL,"ddns-import",rec.label,rec.device,rec.marker,"ddns-go",NULL};
   char *const env[]={"PATH=/usr/bin:/bin",NULL};
   if(!download&&(lseek(fd,sizeof(rec),SEEK_SET)!=(off_t)sizeof(rec)||dup2(fd,0)<0))_exit(126);
   alarm(130);
-  execve(GS_DDNS_CTL,args,env);
+  if(rec.label[0])execve(GS_VOLUME_CTL,usb_args,env);
+  else execve(GS_DDNS_CTL,args,env);
   _exit(127);
  }
  rec.phase=GS_FAILED;
@@ -60,6 +81,9 @@ static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){
   do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
   if(got==child&&WIFEXITED(status)&&WEXITSTATUS(status)==0)rec.phase=GS_INSTALLED;
  }
+ memset(rec.label,0,sizeof(rec.label));
+ memset(rec.device,0,sizeof(rec.device));
+ memset(rec.marker,0,sizeof(rec.marker));
  if(ftruncate(fd,sizeof(rec))||gs_ddns_save(fd,&rec))_exit(1);
  _exit(0);
 }
@@ -83,10 +107,11 @@ static int gs_ddns_submit(FILE *out,int fd,struct gs_ddns_upload *rec,int downlo
 /* Binary chunks are separate from the 4113-byte text command parser.
  * Explicit length and exact decimal offset reject replay, skips and overlaps. */
 static int gs_ddns_transfer(FILE *out,const char *op,const unsigned char *data,size_t bytes){
- int start=!strcmp(op,"begin"),download=!strcmp(op,"download"),rc=-1;
+ int usb=!strncmp(op,"begin-usb ",10),commit_usb=!strncmp(op,"commit-usb ",11);
+ int start=usb||!strcmp(op,"begin"),download=!strcmp(op,"download"),rc=-1;
  int poll_job=!strncmp(op,"poll ",5),abort_job=!strncmp(op,"abort ",6);
  int remove_client=!strcmp(op,"remove");
- int commit=!strncmp(op,"commit ",7);
+ int commit=commit_usb||!strncmp(op,"commit ",7);
  struct gs_ddns_upload rec={0};
  struct statfs fs;
  struct stat st;
@@ -108,9 +133,10 @@ static int gs_ddns_transfer(FILE *out,const char *op,const unsigned char *data,s
    rc=gs_ddns_command(out,"remove");
    goto done;
   }
-  if(!gs_ddns_room()||!fs.f_bsize||(!download&&
+  if(!gs_ddns_room(usb)||!fs.f_bsize||(!download&&
      (unsigned long long)fs.f_bavail*fs.f_bsize<GS_DDNS_BYTES+4194304ULL))goto done;
   memset(&rec,0,sizeof(rec));
+  if(usb&&gs_ddns_destination(&rec,op+10))goto done;
   if(gs_job_token(rec.token)||ftruncate(fd,0))goto done;
   rec.started=now;rec.phase=GS_RECEIVING;
   if(download){rc=gs_ddns_submit(out,fd,&rec,1);goto done;}
@@ -140,7 +166,7 @@ static int gs_ddns_transfer(FILE *out,const char *op,const unsigned char *data,s
  }else if(rec.phase==GS_RECEIVING){
   if(abort_job&&!ftruncate(fd,0)){
    fputs("{\"ok\":true,\"state\":\"aborted\"}",out);rc=0;
-  }else if(commit&&rec.received==GS_DDNS_BYTES&&st.st_size==(off_t)(sizeof(rec)+GS_DDNS_BYTES)&&gs_ddns_room())
+  }else if(commit&&commit_usb==!!rec.label[0]&&rec.received==GS_DDNS_BYTES&&st.st_size==(off_t)(sizeof(rec)+GS_DDNS_BYTES)&&gs_ddns_room(commit_usb))
    rc=gs_ddns_submit(out,fd,&rec,0);
  }
 done:

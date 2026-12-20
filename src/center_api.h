@@ -16,7 +16,6 @@
 #include "ddns_status.h"
 #include "ddns_control.h"
 #include "volume_web.h"
-#include "ddns_upload.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -59,6 +58,7 @@ done:
  close(lockfd);
  return result;
 }
+#include "ddns_upload.h"
 static void gs_reply(FILE *stream,const char *op){
  char bits[GS_COUNT+1];
  unsigned i;
@@ -80,7 +80,8 @@ static void gs_reply(FILE *stream,const char *op){
  }
  if(!strncmp(op,"ddns:",5)){
   const char *cmd=op+5;
-  int transfer=!strcmp(cmd,"remove")||!strcmp(cmd,"begin")||!strcmp(cmd,"download")||!strncmp(cmd,"abort ",6)||
+  int transfer=!strncmp(cmd,"begin-usb ",10)||!strncmp(cmd,"commit-usb ",11)||
+               !strcmp(cmd,"remove")||!strcmp(cmd,"begin")||!strcmp(cmd,"download")||!strncmp(cmd,"abort ",6)||
                !strncmp(cmd,"commit ",7)||!strncmp(cmd,"poll ",5);
   if(transfer?gs_ddns_transfer(stream,cmd,NULL,0):gs_ddns_command(stream,cmd))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
   return;
@@ -98,7 +99,7 @@ static void gs_reply(FILE *stream,const char *op){
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  gs_ddns_status(stream);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
- if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumePicker\":true,\"volumeSetup\":true",stream);
+ if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true",stream);
 #endif
  if(bits[3]=='1'){
   struct statvfs space;

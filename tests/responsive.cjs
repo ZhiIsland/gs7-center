@@ -37,7 +37,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeDdnsImport:true,
           ddnsGo:{control:true,state:'absent',upload:true,download:true,freeKiB:6000,requiredKiB:14721}}});
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
         const body=request.postData();
@@ -166,6 +166,13 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           await click('#volumeDrivesGS button:has-text("TESTVOL")');
           assert.ok(await page.locator('#volumeMarkerGS').isHidden());
           await check('usb-install',true);
+          await click('#volumeLocalGS');
+          assert.ok(await page.locator('#volumeSubmitGS').isDisabled());
+          assert.ok(await page.locator('#volumeBrowseGS').isVisible());
+          await check('usb-local',true);
+          await click('#volumeSourceGS button:text("在线下载")');
+          assert.ok(await page.locator('#volumeBrowseGS').isHidden());
+          assert.ok(await page.locator('#volumeSubmitGS').isEnabled());
           await click('#volumeGS button:text("读取状态")');
           await page.waitForSelector('#volumeStatsGS:has-text("1024.0 MiB")');
           assert.deepEqual(volumeRequests.splice(0),['volume:status']);
@@ -327,7 +334,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       else if(op.startsWith('ddns-')){
         assert.ok(await page.locator('#volumePluginGS').isHidden());
         assert.ok(await page.locator('#volumeSizeGS').isHidden());
-        assert.match(await page.locator('#volumeDdnsGS').innerText(),/配置和凭据留在路由器/);
+        assert.match(await page.locator('#volumeDdnsGS').innerText(),/设置和密码留在路由器/);
       }else await page.locator('#volumePluginGS').fill('demo');
     };
     const submit=async(accept=true)=>{
@@ -354,7 +361,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await click('#volumeSubmitGS');await message('保留名');
     await fill('swap-on');await submit(false);
     await fill('ddns-start');await submit(false);
-    await fill('ddns-install');await submit(false);
+    await fill('ddns-install');assert.ok(await page.locator('#volumeLocalGS').isHidden());await submit(false);
     assert.deepEqual(volumeRequests,[]);
     for(const [op,state,text] of [
       ['check','ready','检查通过'],['prepare','ready','目录已就绪'],['remove-empty','absent','目录已不存在'],

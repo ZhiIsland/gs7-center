@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL, DDNS_IMPORT };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
@@ -301,7 +301,9 @@ static int isolated(const struct request *r) {
 #ifdef GS_VOLUME_CLI
         int nullfd=open("/dev/null",O_RDWR);
         if(nullfd<0)_exit(UNAVAILABLE);
-        for(int i=0;i<3;i++)if(dup2(nullfd,i)<0)_exit(UNAVAILABLE);
+        /* Only an explicit offline import can consume the caller's bytes. */
+        for(int i=r->action==DDNS_IMPORT?1:0;i<3;i++)
+            if(dup2(nullfd,i)<0)_exit(UNAVAILABLE);
         if(nullfd>2)close(nullfd);
         if (r->action==DEVICES || r->action==CANDIDATES) _exit(list_devices(r->devices,r->action));
         _exit(manage(r));
