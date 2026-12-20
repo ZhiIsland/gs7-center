@@ -76,6 +76,7 @@ GS7 非商业源码共享许可 1.0
 | [华硕 GS7 GPL 源码](https://dlcdnets.asus.com/pub/ASUS/wireless/GS7/GPL_GS7_300610258624.zip) | 集成脚本定位和修改原厂文件。58624 的 router/httpd/web.c、httpd.c 标注 GPL-2.0-or-later。httpd.c 还含 Jef Poskanzer 的 milli_httpd 声明。分发修改后的源文件或二进制时，请保留相应声明、条件和免责声明并履行源码提供义务 |
 | [Koolshare rogsoft](https://github.com/koolshare/rogsoft) | 参考软件中心交互和插件机制。没有据此取得上游插件、图标或程序的再分发许可 |
 | [ddns-go](https://github.com/jeessy2/ddns-go/tree/v6.18.2) | 已评估的候选组件，尚未随中心分发。如引入，按 MIT 许可保留版权与许可文本 |
+| [SmartDNS Release48.5](https://github.com/pymumu/smartdns/releases/tag/Release48.5) | 开发版仅内置自研安装器。上游程序由用户从官方取得，按[原包 GPL v3 声明](https://github.com/pymumu/smartdns/blob/Release48.5/LICENSE)处理。安装只提取主程序、musl 和 libgcc，不包含原包许可文件，请保留原包和声明。另行分发前须核对各运行库授权、对应源码及安装材料。过滤实验使用自拟规则，未分发第三方订阅 |
 | [OpenSSL](https://openssl-library.org/) 与 Apple CommonCrypto | 用于设备端或本机测试中的摘要校验。构建使用各环境提供的库，重新分发时应核对实际版本、链接方式及适用许可 |
 
 市场清单、设备包和浏览器面板须逐项核对来源。第三方提交上架前应说明许可、版本和分发条件，详见[插件上架规则](PLUGIN_POLICY.md)。

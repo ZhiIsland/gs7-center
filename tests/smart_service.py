@@ -38,8 +38,16 @@ def isolated():
             cc -std=c11 -Wall -Wextra -Werror -Os -I/src -I. -DGS_HOME='"/tmp/home"' \
                 /$tool.c -lcrypto -l:libz.so.1 -o "$tool"
         done
+        build() {
+            cc -std=c11 -Wall -Wextra -Werror -Os -I. -I/src -DGS_HOME='"/tmp/home"' \
+                -DGS_SMART_TRIAL_ONLY=1 /service.c -lcrypto "$@"
+        }
+        build -o trial
+        build -DSMART_TRIAL_SECONDS=3 -o short
+        sed 's/cache-size 128/cache-size 0/' /src/smart_service.h >smart_service.h
+        build -o uncached
         cp /lib/ld-musl-aarch64.so.1 /usr/lib/libcrypto.so.3 /usr/lib/libz.so.1 .
-        tar cf - install service ld-musl-aarch64.so.1 libcrypto.so.3 libz.so.1
+        tar cf - install service trial short uncached ld-musl-aarch64.so.1 libcrypto.so.3 libz.so.1
         """], input=headers, timeout=120)
     subprocess.run([*base, '-i', '--init', '--cap-add=CHOWN', '--cap-add=SETUID',
                     '--cap-add=SETGID', '--cap-add=KILL',
@@ -52,6 +60,12 @@ def call(tool, args, expected, *, data=None, user=0):
     cmd = ['./ld-musl-aarch64.so.1', '--library-path', '.', './'+tool, *args]
     proc = subprocess.run(cmd, input=data, capture_output=True, timeout=8, user=user)
     reply = json.loads(proc.stdout)
+    if tool in ('trial', 'short', 'uncached'):
+        assert proc.returncode == (2 if expected == 'usage' else 0 if expected in ('stopped', 'trial', 'degraded') else 1), (tool, args, expected, reply)
+        assert proc.stdout == (json.dumps(reply, separators=(',', ':'))+'\n').encode()
+        if expected in ('trial', 'degraded'):
+            assert reply == {'ok': True, 'state': expected, 'cacheVerified': expected == 'trial'}, reply
+            return
     ok = expected in ('running', 'stopped', 'installed', 'verified', 'absent', 'degraded')
     assert (proc.returncode == 0) == ok and reply == {
         'ok': ok, 'state' if ok else 'error': expected}, (args, expected, proc.returncode, reply)
@@ -70,17 +84,17 @@ def answer(sock, stop, silent):
                     struct.pack('!HHHIH4B', 0xc00c, 1, 1, 10, 4, 192, 0, 2, 42), peer)
 
 
-def verify_identity():
+def verify_identity(uid=48733):
     pids = []
     for path in Path('/proc').glob('[0-9]*/status'):
         try:
             status = path.read_text()
         except FileNotFoundError:
             continue
-        if not re.search(r'^Uid:\s+48733\b', status, re.M):
+        if not re.search(rf'^Uid:\s+{uid}\b', status, re.M):
             continue
         for key in ('Uid', 'Gid'):
-            assert re.search(rf'^{key}:(.*)$', status, re.M)[1].split() == ['48733']*4
+            assert re.search(rf'^{key}:(.*)$', status, re.M)[1].split() == [str(uid)]*4
         assert not re.search(r'^Groups:(.*)$', status, re.M)[1].strip()
         assert re.search(r'^NoNewPrivs:\s+1$', status, re.M)
         assert re.search(r'^CapEff:\s+0+$', status, re.M)
@@ -88,9 +102,67 @@ def verify_identity():
     assert len(pids) == 1
     for protocol in ('udp', 'tcp', 'udp6', 'tcp6'):
         rows = [line.split() for line in Path('/proc/net', protocol).read_text().splitlines()[1:]]
-        actual = [r[1] for r in rows if r[7] == '48733' and r[3] in ('07', '0A')]
-        assert actual == ([] if '6' in protocol else [f'0100007F:{BIND[1]:04X}']), (protocol, actual)
+        actual = [r[1] for r in rows if r[7] == str(uid) and r[3] in ('07', '0A')]
+        port = BIND[1] if uid == 48733 else UPSTREAM[1]
+        expected = [] if '6' in protocol or (uid == 48735 and protocol == 'tcp') else [f'0100007F:{port:04X}']
+        assert actual == expected, (protocol, actual)
     return pids[0]
+
+
+def trial_checks():
+    # A launcher with tighter soft AND hard limits must continue to work.
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (96 << 20, 100 << 20))
+    call('trial', ['start'], 'usage')
+    call('trial', ['trial', 'example.invalid'], 'denied')
+    for address in [BIND, UPSTREAM]:
+        for kind in [socket.SOCK_STREAM, socket.SOCK_DGRAM]:
+            with socket.socket(type=kind) as owner:
+                owner.bind(address)
+                if kind == socket.SOCK_STREAM:
+                    owner.listen()
+                call('trial', ['trial'], 'conflict')
+                assert owner.getsockname() == address
+    # An upstream response to both queries is not a cache hit.
+    call('uncached', ['trial'], 'unavailable')
+    call('trial', ['trial'], 'trial')
+    child = verify_identity()
+    responder = verify_identity(48735)
+    for pid in (child, responder):
+        limits = Path('/proc', str(pid), 'limits').read_text()
+        found = re.search(r'^Max address space\s+(\d+)\s+(\d+)', limits, re.M)
+        assert found and tuple(map(int, found.groups())) == (96 << 20, 96 << 20)
+    call('trial', ['status'], 'trial')
+    call('trial', ['trial'], 'conflict')
+    call('install', ['remove'], 'busy')
+    with socket.socket(type=socket.SOCK_DGRAM) as client:
+        client.settimeout(.2)
+        query = struct.pack('!6H', 27, 256, 1, 0, 0, 0) + b'\x10aaaaaaaaaaaaaaaa\x07invalid\x00\x00\x01\x00\x01'
+        client.sendto(query, UPSTREAM)
+        try:
+            client.recv(256)
+            raise AssertionError('unexpected response outside the active probe')
+        except socket.timeout:
+            pass
+    os.kill(responder, signal.SIGSTOP)
+    call('trial', ['status'], 'degraded')
+    os.kill(responder, signal.SIGCONT)
+    call('trial', ['status'], 'trial')
+    call('trial', ['stop'], 'stopped')
+    assert not any(Path('/proc', str(p)).exists() for p in (child, responder))
+    for victim in [48733, 48735, None]:
+        call('short', ['trial'], 'trial')
+        pids = {uid: verify_identity(uid) for uid in (48733, 48735)}
+        if victim:
+            os.kill(pids[victim], signal.SIGKILL)
+        for _ in range(110):
+            if not any(Path('/proc', str(p)).exists() for p in pids.values()) and not list(Path('/tmp').glob('.gs7-cache.*')):
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError('cache or fixture did not exit')
+        call('short', ['status'], 'stopped')
+    print('PASS E3c cache hit, no-cache refusal, fixture isolation, both child exits and bounded trial cleanup')
 
 
 def guest():
@@ -160,10 +232,12 @@ def guest():
                 raise AssertionError('cache child or private staging directory survived exit')
             call('service', ['status'], 'stopped')
             assert snapshot() == saved
-            call('install', ['remove'], 'absent')
         finally:
             stop.set()
             thread.join(timeout=1)
+    trial_checks()
+    assert snapshot() == saved
+    call('install', ['remove'], 'absent')
     assert Path('/etc/resolv.conf').read_bytes() == resolver
     print('PASS E3 SmartDNS on loopback, isolated identity, DNS health, port conflicts, uninstall lock, restart and crash cleanup')
 

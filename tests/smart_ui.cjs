@@ -31,7 +31,7 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   page.setDefaultTimeout(8000);
   page.on('pageerror',error=>errors.push(error.message));
   const jobId='4a'.repeat(16),poll='sdns:poll '+jobId,commit='sdns:commit '+jobId,abort='sdns:abort '+jobId;
-  let capability=true,space=[11264,40252],mode='installed',offset,polls,held;
+  let capability=true,smartTrial,space=[11264,40252],mode='installed',offset,polls,held;
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.hostname!==session+'.invalid'){errors.push('external request');return route.abort()}
@@ -41,7 +41,7 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
    if(url.pathname!=='/gs7_center.cgi')return route.abort();
    const data=req.postDataBuffer(),reply=fields=>route.fulfill({json:{ok:true,...fields}});
    if(data.equals(Buffer.from('status')))return reply({
-    enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},jffs:space,memcheck:'absent',smartInstall:capability
+    enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},jffs:space,memcheck:'absent',smartInstall:capability,smartTrial
    });
    if(url.protocol!=='https:'||req.method()!=='POST'||req.headers()['x-gs7-center']!=='1')errors.push('unsafe request');
    const newline=data.indexOf(10),cmd=data.toString('ascii',0,newline<0?data.length:newline);
@@ -60,7 +60,8 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
     return reply({state:'receiving',jobId:mode==='badId'?'invalid':jobId});
    }
    if(cmd===abort)return reply({state:'aborted'});
-   if(cmd===commit||cmd==='sdns:check'||cmd==='sdns:remove'){
+   if(cmd===commit||cmd==='sdns:check'||cmd==='sdns:remove'||
+      (smartTrial===true&&['sdns:start','sdns:status','sdns:stop'].includes(cmd))){
     if(cmd===commit&&offset!==packed.length)errors.push('incomplete upload');
     if(mode==='lost')return route.abort('connectionreset');
     polls=0;
@@ -159,7 +160,59 @@ const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="
   await click(check);await query;await click('gsClose');
   await held.abort();await click('smartOpenGS');await wait('已有安装');
   assert.deepEqual(requests,['sdns:check',poll]);
+  assert.equal(await loc('smartTrialGS').count(),0);
+  requests.length=0;
+  for(smartTrial of [false,1,'true']){
+   await open();assert.equal(await loc('smartTrialGS').count(),0);
+  }
+  smartTrial=true;
+  await open('http');assert.equal(await loc('smartTrialGS').count(),0);
+  await page.setViewportSize({width:320,height:740});await open();
+  const start='smartStartGS',refresh='smartStatusGS',stop='smartStopGS';
+  const trial=text=>page.waitForSelector('#smartTrialResultGS:has-text("'+text+'")');
+  assert.match(await loc('smartTrialGS').innerText(),/仅查询测试域名.*不会接管域名解析.*不影响日常上网.*最长 10 分钟自动停止/);
+  assert.ok(await fits());
+  assert.ok(await loc(start).isDisabled()&&await loc(stop).isDisabled());
+  assert.deepEqual(requests,[]);
+  mode='verified';await click(check);await wait('程序校验通过');
+  assert.ok(await loc(start).isEnabled()&&await loc(remove).isEnabled());
+  await confirm(start,false);
+  assert.deepEqual(requests.splice(0),['sdns:check',poll,poll]);
+  mode='trial_active';await confirm(start);await trial('查询正常');
+  assert.deepEqual(requests.splice(0),['sdns:start',poll,poll]);
+  assert.ok(await loc(start).isDisabled()&&await loc(stop).isEnabled()&&await loc(remove).isDisabled());
+  mode='trial_degraded';await click(refresh);await trial('查询异常');
+  assert.deepEqual(requests.splice(0),['sdns:status',poll,poll]);
+  assert.ok(await loc(stop).isEnabled()&&await loc(remove).isDisabled());
+  mode='lost';await click(stop);await trial('状态未确认');
+  assert.ok(await loc(stop).isDisabled()&&await loc(start).isDisabled());
+  await click('gsClose');await click('smartOpenGS');await trial('请先刷新');
+  assert.deepEqual(requests.splice(0),['sdns:stop']);
+  mode='verified';await click(check);await wait('程序校验通过');
+  assert.ok(await loc(start).isDisabled()&&await loc(remove).isDisabled());
+  mode='trial_active';await click(refresh);await trial('查询正常');
+  mode='trial_stopped';await click(stop);await trial('已停止');
+  assert.deepEqual(requests.splice(0),['sdns:check',poll,poll,'sdns:status',poll,poll,'sdns:stop',poll,poll]);
+  assert.ok(await loc(start).isEnabled()&&await loc(stop).isDisabled()&&await loc(remove).isEnabled());
+  for(const [state,message] of [['conflict','已被占用'],['busy','其他任务'],['failed','操作未完成'],['verified','状态未确认']]){
+   mode=state;await confirm(start);await trial(message);
+   assert.ok(await loc(start).isDisabled()&&await loc(stop).isDisabled());
+   mode='trial_stopped';await click(refresh);await trial('已停止');
+   assert.deepEqual(requests.splice(0),['sdns:start',poll,poll,'sdns:status',poll,poll]);
+  }
+  mode='holdPoll';
+  const pending=page.waitForRequest(r=>r.postData()===poll);
+  await confirm(start);await pending;
+  for(const id of [start,stop,refresh,check,remove])assert.ok(await loc(id).isDisabled());
+  await click('gsClose');await held.abort();await click('smartOpenGS');await trial('请先刷新');
+  assert.deepEqual(requests.splice(0),['sdns:start',poll]);
+  mode='trial_active';await click(refresh);await trial('查询正常');
+  assert.ok(await loc(stop).isEnabled());
+  await page.setViewportSize({width:1280,height:800});assert.ok(await fits());
+  mode='trial_stopped';await click(refresh);await trial('已停止');
+  assert.deepEqual(requests.splice(0),['sdns:status',poll,poll,'sdns:status',poll,poll]);
   assert.deepEqual(errors,[]);
+  console.log('PASS manual cache trial, no automatic action, active/degraded/stopped, loss, conflicts and close');
   console.log('PASS',session,official?'official archive':'synthetic archive fixture',
    'HTTPS, space, package checks, chunks, cancellation, close, lost replies, check and removal');
  }finally{try{await ctx?.close()}finally{await browser.close()}}

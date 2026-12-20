@@ -214,7 +214,7 @@ static void gs_reply(FILE *stream,const char *op){
   return;
  }
  if(!strncmp(op,"sdns:",5)){
-  if(gs_package_transfer(stream,op+5,NULL,0,1))fputs("{\"ok\":false,\"error\":\"smart_rejected\"}",stream);
+  if(gs_trial_command(stream,op+5)&&gs_package_transfer(stream,op+5,NULL,0,1))fputs("{\"ok\":false,\"error\":\"smart_rejected\"}",stream);
   return;
  }
  if(!strncmp(op,"ddns:",5)){
@@ -262,7 +262,10 @@ static void gs_reply(FILE *stream,const char *op){
   gs_settings_status(stream,&space);
   fputs(",\"dailyCheck\":true,\"pluginPreferences\":true,\"ddnsAuto\":true",stream);
  }
- if(GS_DDNS_WEB&&!access(GS_SMART_CTL,X_OK))fputs(",\"smartInstall\":true",stream);
+ if(GS_DDNS_WEB&&!access(GS_SMART_CTL,X_OK)){
+  fputs(",\"smartInstall\":true",stream);
+  if(!access(GS_TRIAL_CTL,X_OK))fputs(",\"smartTrial\":true",stream);
+ }
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true,\"volumeDiagnostics\":true",stream);
 #endif
  if(bits[0]=='1')fputs(",\"trafficAvailable\":true",stream);

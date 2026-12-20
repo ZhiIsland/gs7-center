@@ -23,3 +23,6 @@ if [[ ${1:-} == --source ]]; then
 fi
 sed -n '/^var getMenuCode = function()/,/^var getTabCode = function()/p' "$input/state.js" |sed '$d' > "$input/menu-renderer.js"
 node tests/ui.cjs "$input" "$report" | tee "$report/test.log"
+if [[ ${1:-} == --source ]]; then
+  GS7_JOURNEY_WEB="$input" node tests/plugin_journey.cjs
+fi

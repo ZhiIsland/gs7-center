@@ -22,13 +22,14 @@ def main():
     parser.add_argument('--shell', action='store_true', help='include ASUS template test (baseline volume)')
     args = parser.parse_args()
     tasks = {name: [sys.executable, '-B', f'tests/{name}.py']
-             for name in ('sdk', 'plugin_store', 'uptime', 'traffic', 'schedule', 'preferences', 'ddns_prepare', 'ddns_config', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
+             for name in ('sdk', 'plugin_store', 'uptime', 'traffic', 'schedule', 'preferences', 'ddns_prepare', 'ddns_config', 'volume_guard', 'runner', 'package_lock', 'package_repair', 'package_interrupt', 'package_upgrade', 'api', 'storage', 'catalog', 'package_catalog', 'handbook')}
     if sys.platform.startswith('linux'):
         tasks['async_memory'] = [sys.executable, '-B', 'tests/async_memory.py']
     tasks['bundle'] = ['node', 'tests/bundle.cjs']
     tasks['traffic_rates'] = ['node', 'tests/traffic.cjs']
     tasks['device_ui'] = ['node', 'tests/device_ui.cjs']
     tasks['smart_ui'] = ['node', 'tests/smart_ui.cjs']
+    tasks['plugin_journey'] = ['node', 'tests/plugin_journey.cjs']
     tasks['speed'] = ['node', 'tests/speed.cjs']
     tasks['space'] = ['node', 'tests/space.cjs']
     tasks['responsive'] = ['node', 'tests/responsive.cjs']

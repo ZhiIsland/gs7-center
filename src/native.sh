@@ -54,3 +54,12 @@ install -m 0644 gs7-volume /build/gs7-volume
 "$bin-readelf" -d gs7-smart-install | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/smart-deps
 diff /tmp/installer-deps /tmp/smart-deps
 install -m 0644 gs7-smart-install /build/gs7-smart-install
+
+# The trial only accepts synthetic, local queries. Disable standalone cache mode.
+"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -DGS_SMART_TRIAL_ONLY=1 -I/src -I"$openssl/include" \
+ -L"$openssl" -fPIE -pie -Wl,-z,relro,-z,now -o gs7-smart-service /smart_service.c -lcrypto
+"$bin-strip" gs7-smart-service
+"$bin-readelf" -h gs7-smart-service | grep AArch64
+"$bin-readelf" -d gs7-smart-service | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/trial-deps
+diff /tmp/volume-deps /tmp/trial-deps
+install -m 0644 gs7-smart-service /build/gs7-smart-service

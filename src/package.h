@@ -141,6 +141,49 @@ static int gs_repair_target(const struct stat *original,const struct stat *curre
         current->st_size==original->st_size;
 }
 
+#define GS_OLD GS_HOME "/pkg.memcheck.old"
+#define GS_UPTIME_OLD GS_HOME "/pkg.uptime.old"
+
+/* A crash between link and rename leaves exactly two names for the damaged
+   inode. Neither a third link nor a different backup permits this recovery. */
+static int gs_repair_pair(const char *backup,const struct stat *st){
+ struct stat old;
+ mode_t mode=st->st_mode&07777;
+ return st->st_nlink==2&&S_ISREG(st->st_mode)&&st->st_uid==geteuid()&&
+        (mode==0600||mode==0400)&&!lstat(backup,&old)&&S_ISREG(old.st_mode)&&
+        old.st_nlink==2&&old.st_dev==st->st_dev&&old.st_ino==st->st_ino;
+}
+
+static int gs_recover_repair(int dir,int uptime){
+ const char *file=uptime?GS_UPTIME_FILE:GS_FILE;
+ const char *backup=uptime?GS_UPTIME_OLD:GS_OLD;
+ struct stat st,active,saved;
+ char data[GS_BYTES11];
+ if(lstat(backup,&saved))return errno==ENOENT?0:-1;
+ if(lstat(file,&st)||!S_ISREG(st.st_mode))return -1;
+ int fd=open(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+ if(fd<0)return -1;
+ int rc=-1;
+ if(flock(fd,LOCK_EX|LOCK_NB)||fstat(fd,&active)||st.st_ino!=active.st_ino||
+    st.st_dev!=active.st_dev)goto done;
+ if(!gs_repair_pair(backup,&active)){
+  /* After rename, retain the old inode until the new active file has
+     passed the firmware pins and the directory has been synced. */
+  if(!gs_repair_target(&saved,&saved)||!gs_repair_target(&st,&active)||
+     active.st_size<=0||active.st_size>(off_t)sizeof(data)||
+     read(fd,data,sizeof(data))!=active.st_size||
+     !(uptime?gs_uptime_version:gs_version)(data,active.st_size)||fsync(dir))goto done;
+ }
+ struct stat check;
+ if(lstat(backup,&check)||check.st_dev!=saved.st_dev||check.st_ino!=saved.st_ino||
+    check.st_nlink!=saved.st_nlink||lstat(file,&check)||check.st_dev!=active.st_dev||
+    check.st_ino!=active.st_ino||unlink(backup)||fsync(dir))goto done;
+ rc=0;
+done:
+ close(fd);
+ return rc;
+}
+
 /* Caller holds the directory lock and has already verified the payload.
    Keep the damaged inode available until the new directory entry is synced. */
 static int gs_repair(int dir,const struct stat *original,const char *payload,int uptime){
@@ -148,7 +191,9 @@ static int gs_repair(int dir,const struct stat *original,const char *payload,int
  const size_t bytes=strlen(payload);
  const int version=uptime?gs_uptime_version(payload,bytes):gs_version(payload,bytes);
  struct stat current;
- char tmp[]=GS_HOME "/pkg.XXXXXX",backup[sizeof(tmp)+4],data[GS_BYTES11];
+ const char *tmp=uptime?GS_UPTIME_STAGE:GS_STAGE;
+ const char *backup=uptime?GS_UPTIME_OLD:GS_OLD;
+ char data[GS_BYTES11];
  int old=-1,stage=-1,rc=-1;
  if(!version||!gs_repair_target(original,original))return -1;
  old=open(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
@@ -161,12 +206,11 @@ static int gs_repair(int dir,const struct stat *original,const char *payload,int
      gs_uptime_hint(data,current.st_size)!=version)goto done;
  }else if((current.st_size==GS_BYTES||current.st_size==GS_BYTES11)&&
     (read(old,data,current.st_size)!=current.st_size||gs_version(data,current.st_size)))goto done;
- stage=mkstemp(tmp);
+ stage=open(tmp,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
  if(stage<0)goto done;
  if(write(stage,payload,bytes)!=(ssize_t)bytes||fsync(stage)||
     pread(stage,data,sizeof(data),0)!=(ssize_t)bytes||memcmp(data,payload,bytes))goto clean;
  if(lstat(file,&current)||!gs_repair_target(original,&current))goto clean;
- snprintf(backup,sizeof(backup),"%s.old",tmp);
  if(link(file,backup))goto clean;
  if(fsync(dir)||rename(tmp,file)){
   unlink(backup);
@@ -187,7 +231,7 @@ done:
  return rc;
 }
 
-/* Only a version transition uses this reserved name. After an interrupted
+/* All writes use the per-plugin reserved name. After an interrupted
    write the next mutation discards it, never promoting a leftover file. */
 static int gs_clear_stage(const char *stage_file){
  struct stat st;
@@ -243,7 +287,7 @@ static int gs_package_request(struct gs_job_reply *job,const char *op,const char
  int remove_pkg=!strcmp(op,uptime?GS_UPTIME_REMOVE:"remove:memcheck");
  int dir=-1,fd=-1,rc=-1,valid=0;
  struct stat st,current;
- char data[GS_BYTES11],tmp[]=GS_HOME "/pkg.XXXXXX";
+ char data[GS_BYTES11];
  const char *payload=install?op+strlen(install_prefix):repair?op+strlen(repair_prefix):
                      upgrade?op+strlen(upgrade_prefix):revert?original:NULL;
  int incoming=payload?identify(payload,strlen(payload)):0;
@@ -253,7 +297,7 @@ static int gs_package_request(struct gs_job_reply *job,const char *op,const char
  dir=open(GS_HOME,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
  if(dir<0)return errno==ENOENT&&!run&&!query&&!payload?0:-1;
  if(fstat(dir,&st)||st.st_uid!=geteuid()||(st.st_mode&0077)||flock(dir,LOCK_EX|LOCK_NB))goto done;
- if((payload||remove_pkg)&&gs_clear_stage(uptime?GS_UPTIME_STAGE:GS_STAGE))goto done;
+ if((payload||remove_pkg)&&(gs_recover_repair(dir,uptime)||gs_clear_stage(uptime?GS_UPTIME_STAGE:GS_STAGE)))goto done;
  if(repair){
   if(lstat(file,&st)||gs_repair(dir,&st,payload,uptime))goto done;
   valid=incoming;goto report;
@@ -274,15 +318,19 @@ static int gs_package_request(struct gs_job_reply *job,const char *op,const char
  if(lstat(file,&st)){
   if(errno!=ENOENT||run||query||upgrade||revert)goto done;
   if(!install){rc=0;goto done;}
-  fd=mkstemp(tmp);
-  if(fd<0)goto done;
-  if(write(fd,payload,bytes)!=(ssize_t)bytes||fsync(fd)||
-     (uptime&&(pread(fd,data,sizeof(data),0)!=(ssize_t)bytes||!gs_uptime_version(data,bytes)))||
-     rename(tmp,file)){
-   unlink(tmp);goto done;
-  }
-  if(fsync(dir))goto done;
+  if(gs_replace(payload,bytes,NULL,uptime)||fsync(dir))goto done;
   *state="installed";*version="1.0";rc=0;goto done;
+ }
+ /* A read-only status may offer repair for a matching interrupted pair.
+    Never run or upgrade the linked file, even if it looks intact. */
+ if(uptime&&!strcmp(op,"status")&&gs_repair_pair(GS_UPTIME_OLD,&st)&&
+    st.st_size>0&&st.st_size<=(off_t)sizeof(data)){
+  fd=open(file,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+  if(fd>=0&&read(fd,data,sizeof(data))==st.st_size){
+   int hint=gs_uptime_hint(data,st.st_size);
+   *version=hint==10?"1.0":hint==11?"1.1":"";
+  }
+  goto report;
  }
  if(gs_repair_target(&st,&st)&&(uptime?(st.st_size>0&&st.st_size<=(off_t)sizeof(data)&&(st.st_mode&07777)==0600):
                                   (st.st_size==GS_BYTES||st.st_size==GS_BYTES11))){

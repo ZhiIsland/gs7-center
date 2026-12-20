@@ -39,6 +39,7 @@ jobs:
           python3 tests/api.py
           python3 tests/package_lock.py
           python3 tests/package_repair.py
+          python3 -B tests/package_interrupt.py
           python3 tests/package_upgrade.py
           python3 tests/runner.py
           python3 tests/async_memory.py

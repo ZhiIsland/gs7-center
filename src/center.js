@@ -198,7 +198,12 @@ async function refreshDevice(operation='status',file){
   if(!plugin)device=null;
   let msg=plugin?'内存诊断操作失败，请刷新设备状态。':'未能确认路由器状态，请检查登录会话后刷新。';
   if(op==='run')msg=e.cancelled?'已取消检查。':abort.signal.aborted?'诊断超时，请稍后重试。':'诊断失败或任务已过期，请重试。';
-  if(action){
+  if(plugin&&op==='remove'){
+   if(device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
+   retryPackage=null;
+   msg='卸载结果待确认。请检查登录状态，先刷新设备状态再继续。';
+   transferStatus('failed',msg);
+  }else if(action){
    if(submitted&&device)device={...device,memcheck:null,memcheckVersion:'',memcheckRollback:0};
    retryPackage=submitted?null:file?'local':op;
    const reason=submitted?'未确认设备写入结果，请先刷新状态，再决定是否重试。':
@@ -289,7 +294,7 @@ function showMemory(){
   const result=await refreshDevice('remove:memcheck');
   if(stamp!==generation||!modal.open)return;
   if(result)modal.close();
-  else{manage.disabled=remove.disabled=false;run.disabled=!valid;panel.replaceChildren();add(panel,'p','卸载失败，请刷新设备状态。')}
+  else memoryDetails($('msgGS').textContent);
  });
  remove.className='dangerGS';
  const run=button(buttons,'刷新诊断',async()=>{
@@ -380,11 +385,12 @@ const modal=$('gsModal');
 const cards={monitor:'CPU 内存',storage:'内置 JFFS',accel:'HNAT WED',subnet:'IPv4 CIDR',tools:'路由表 流量 日志'};
 function icon(parent,p){
  const img=add(parent,'img','','glyph');
- img.src='/images/gs7-center/'+(!p?'import':builtin.includes(p)?p.id:'monitor')+'.png';
+ img.src='/images/gs7-center/'+(!p?'import':p===ddnsPlugin?'subnet':builtin.includes(p)?p.id:'monitor')+'.png';
  img.alt='';
 }
 let generation=0,interval,closeDdns,closeVolume;
  /*CHART*/
+const ddnsPlugin={id:'ddns-go',name:'DDNS-Go'};
 const uptimePlugin={id:'uptime',name:'系统运行时间',version:'1.0'};
 function uptimeState(){
  if(device?.uptimeAsync!==1)return null;
@@ -509,6 +515,7 @@ function showUptime(){
 }
 $('uptimeOpenGS').onclick=$('uptimeMarketGS').onclick=showUptime;
 function status(p){
+ if(p===ddnsPlugin)return null; // Local file presence cannot establish service health.
  if(p===uptimePlugin)return uptimeState()==='installed';
  if(p===memcheck)return device.memcheck==='installed';
  return builtin.includes(p)?(device?!!device.enabled[p.id]:null):!state.off.includes(p.id);
@@ -1252,6 +1259,7 @@ function render(){
  $('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
  $('uptimeMarketGS').textContent=uptime==='absent'?'查看安装方式':'管理插件';
  if(uptime&&uptime!=='absent')items.push(uptimePlugin);
+ if(canManageDdns()&&['present','invalid'].includes(device.ddnsGo.state))items.push(ddnsPlugin);
  items.push(...state.plugins);
  $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
@@ -1267,12 +1275,18 @@ function render(){
  }
  let panelHeading=false;
  for(const p of items){
-  const on=status(p),custom=state.plugins.includes(p),desc=p===memcheck?'交换空间':p===uptimePlugin?'开机时长':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
+  const on=status(p),custom=state.plugins.includes(p),desc=p===ddnsPlugin?'动态域名':p===memcheck?'交换空间':p===uptimePlugin?'开机时长':custom?p.metrics.map(m=>titles[m]).join(' · '):cards[p.id];
   if((active!==null&&active!==on)||!(p.name+' '+p.id+' '+desc).toLowerCase().includes(query))continue;
   if(custom&&!panelHeading){add(list,'div','浏览器面板','sectionGS');panelHeading=true}
-  const box=button(list,'',p===memcheck?showMemory:p===uptimePlugin?showUptime:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
+  const box=button(list,'',p===ddnsPlugin?()=>showDdnsCheck():p===memcheck?showMemory:p===uptimePlugin?showUptime:()=>showPlugin(p));box.className='tileGS';box.dataset.id=p.id;
   box.setAttribute('aria-haspopup','dialog');box.disabled=updating&&!custom;
   icon(box,p);
+  if(p===ddnsPlugin){
+   box.dataset.device=p.id;
+   add(box,'span',p.name,'titleGS');
+   add(box,'small',device.ddnsGo.state==='invalid'?'程序文件异常':'动态域名 · 内置');
+   add(box,'span','管理','launch');continue;
+  }
   const indicator=add(box,'span','',on?'flag onGS':'flag');
   if(p===memcheck||p===uptimePlugin){
    box.dataset.device=p.id;
@@ -1376,7 +1390,6 @@ function renderDevicePlugin(){
  $('rollbackGS').hidden=!rollback;$('rollbackGS').disabled=updating||!rollback;
  $('chooseGS').hidden=!absent&&!invalid&&!upgrade;
  $('chooseGS').disabled=updating||$('chooseGS').hidden;
- $('packageGS').accept=upgrade?'.tar.gz,.gs7.json':'.tar.gz,.sh,.gs7.json';
  $('chooseGS').textContent=retryPackage==='local'?'重新选择文件':invalid?'本地修复':upgrade?'离线升级':'离线安装';
  $('runGS').hidden=!installed;
  $('runGS').disabled=updating||!installed;
@@ -1841,6 +1854,9 @@ $('smartOpenGS').onclick=()=>showSmart();
 function renderTools(){
  $('smartGS').hidden=typeof canInstallSmart!=='function'||!canInstallSmart();
  $('smartOpenGS').disabled=updating;
+ $('smartOpenGS').textContent=device?.smartTrial===true?'管理与试运行':'管理安装包';
+ $('smartGS').querySelector('small').textContent=device?.smartTrial===true?
+  '可用测试域名检查缓存，不影响家中设备上网。':'仅测试安装和检查。不会更改当前上网设置。';
  $('makeBackupGS').disabled=$('openBackupGS').disabled=updating;
  $('ddnsMarketGS').textContent=!canManageDdns()?'安装前检查':
   device.ddnsGo.state==='absent'&&device.ddnsGo.upload===true?'查看安装方式':'管理服务';

@@ -1,6 +1,6 @@
 // SmartDNS Release48.5. Only explicit package operations use the router API.
 // Once submitted, a lost reply is not permission to submit a second time.
-let smartUnconfirmed=false;
+let smartUnconfirmed=false,smartTrialNeedsStatus=false;
 function canInstallSmart(){
  return location.protocol==='https:'&&device?.smartInstall===true;
 }
@@ -13,7 +13,9 @@ function showSmart(){
  box.id='smartBoxGS';
  box.style.cssText='display:grid;width:100%;min-width:0;gap:12px;grid-template-columns:minmax(0,1fr)';
  const actions=$('gsActions');
- add(box,'p','SmartDNS 可以缓存域名查询结果。目前仅支持安装、检查和卸载。安装后不会启动，不会接管域名解析，也不会开机自启。');
+ const trial=device.smartTrial===true;
+ add(box,'p',trial?'SmartDNS 可以缓存域名查询结果。安装后不会自动运行，也不会开机自启。':
+  'SmartDNS 可以缓存域名查询结果。目前仅支持安装、检查和卸载。安装后不会启动，不会接管域名解析，也不会开机自启。');
  const room=add(box,'small');
  const links=add(box,'div','','row');
  function link(title,path){
@@ -23,7 +25,7 @@ function showSmart(){
  }
  link('官方下载','releases/download/Release48.5/smartdns.1.2026.11.20-0147.aarch64-linux-all.tar.gz');
  link('GPL v3 许可','blob/Release48.5/LICENSE');
- add(box,'small','请从官方 GitHub 下载 48.5 版安装包（约 9.2 MB），选择原始 .tar.gz 文件，无需解压。');
+ const guide=add(box,'small','请从官方 GitHub 下载 48.5 版安装包（约 9.2 MB），选择原始 .tar.gz 文件，无需解压。');
  const file=add(box,'input');file.type='file';file.accept='.tar.gz';file.hidden=true;file.id='smartFileGS';
  const buttons=add(box,'div','','row');
  const choose=button(buttons,'选择安装包',()=>file.click());
@@ -32,6 +34,20 @@ function showSmart(){
  const progress=add(box,'progress');progress.hidden=true;progress.setAttribute('aria-label','上传进度');
  const result=add(box,'output','已有安装？点「检查程序」确认。');
  result.id='smartResultGS';result.setAttribute('role','status');
+ let trialState='unknown',trialResult,start,refresh,stop;
+ if(trial){
+  const section=add(box,'section');
+  section.id='smartTrialGS';
+  section.style.cssText='display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px';
+  add(section,'h2','缓存试运行');
+  add(section,'p','仅查询测试域名，不会接管域名解析，不影响日常上网。关闭窗口后仍会继续，最长 10 分钟自动停止。');
+  trialResult=add(section,'output');trialResult.id='smartTrialResultGS';trialResult.setAttribute('role','status');
+  const row=add(section,'div','','row');
+  start=button(row,'开始试运行',()=>operate('start'));start.id='smartStartGS';
+  refresh=button(row,'刷新试运行状态',()=>operate('status'));refresh.id='smartStatusGS';
+  stop=button(row,'提前结束',()=>operate('stop'));stop.id='smartStopGS';
+  if(smartTrialNeedsStatus)trialMessage('请先刷新试运行状态，确认上次操作结果。',true);
+ }
  const check=button(actions,'检查程序',()=>operate('check'));check.id='smartCheckGS';
  const remove=button(actions,'卸载',()=>operate('remove'));remove.className='dangerGS';remove.id='smartRemoveGS';
  const cancel=button(actions,'取消上传',()=>pending?.abort());cancel.id='smartCancelGS';
@@ -45,6 +61,24 @@ function showSmart(){
   result.textContent=text;
   result.classList.toggle('note',warn);
  }
+ function trialMessage(message,warn=false){
+  trialResult.textContent=message;
+  trialResult.classList.toggle('note',warn);
+ }
+ function trialReply(state){
+  const messages={
+   trial_active:'试运行中，测试域名查询正常。可随时提前结束。',
+   trial_degraded:'试运行中，但测试域名查询异常。请刷新状态或提前结束。',
+   trial_stopped:'试运行已停止。',
+   conflict:'试运行所需的资源已被占用。请先刷新试运行状态。',
+   busy:'路由器正在处理其他任务，请稍后刷新试运行状态。',
+   failed:'试运行操作未完成，请检查程序并刷新试运行状态。'
+  };
+  if(typeof state!=='string'||!Object.hasOwn(messages,state))throw Error();
+  trialState=state;
+  smartTrialNeedsStatus=state!=='trial_stopped';
+  trialMessage(messages[state],!['trial_active','trial_stopped'].includes(state));
+ }
  function space(){
   const j=device?.jffs;
   if(!Array.isArray(j)||j.length!==2||!j.every(Number.isSafeInteger)||j[0]<0||j[1]<=0||j[0]>j[1])return null;
@@ -56,9 +90,19 @@ function showSmart(){
   room.textContent='安装前至少需要 11 MiB 内置空间（含 4 MiB 系统预留）和 64 MiB 可用内存。'+
    (free===null?'请开启存储空间并刷新状态。':'上次读取剩余 '+(free/1024).toFixed(1)+' MiB。'+
     (usable?'':'空间不足，请清理后刷新状态。'));
-  choose.disabled=file.disabled=busy||smartUnconfirmed||installed||!usable;
+  room.hidden=links.hidden=buttons.hidden=guide.hidden=trial&&installed;
+  const locked=smartUnconfirmed||(trial&&smartTrialNeedsStatus);
+  choose.disabled=file.disabled=busy||locked||installed||!usable;
   install.disabled=choose.disabled||!bytes;
-  remove.disabled=busy||smartUnconfirmed||!installed;
+  remove.disabled=busy||locked||!installed;
+  if(trial){
+   const running=['trial_active','trial_degraded'].includes(trialState);
+   refresh.disabled=busy||device?.smartTrial!==true;
+   start.disabled=refresh.disabled||locked||!installed;
+   stop.disabled=refresh.disabled||!running;
+   if(trialState==='unknown'&&!smartTrialNeedsStatus)
+    trialMessage(installed?'已准备好，可以开始试运行。':'安装或检查程序后即可试运行。');
+  }
   check.disabled=busy;
   cancel.hidden=!uploading;
   progress.hidden=!uploading;
@@ -90,6 +134,12 @@ function showSmart(){
   controls();
   if(op==='install'&&(install.disabled||!confirm('将 SmartDNS 48.5 安装到路由器内置空间？不会更改当前上网设置。')))return;
   if(op==='remove'&&(remove.disabled||!confirm('卸载内置的 SmartDNS 程序？当前域名解析设置不会改变。')))return;
+  const testing=['start','status','stop'].includes(op);
+  if(testing){
+   if(!trial||refresh.disabled)return;
+   if(op==='start'&&(start.disabled||!confirm('开始缓存试运行？仅查询测试域名，不会更改上网设置，最长 10 分钟自动停止。')))return;
+   if(op==='stop'&&stop.disabled)return;
+  }
   const controller=pending=new AbortController(),signal=controller.signal;
   let job,submitted=false,timer;
   function timeout(ms){
@@ -121,8 +171,11 @@ function showSmart(){
     if(ack.state!=='running'||(ack.jobId!==undefined&&ack.jobId!==job))throw Error();
    }else{
     if(op==='remove'){submitted=true;smartUnconfirmed=true}
+    if(testing){
+     trialState='unknown';smartTrialNeedsStatus=true;
+     trialMessage(op==='start'?'正在准备试运行…':op==='stop'?'正在结束试运行…':'正在读取试运行状态…');
+    }else report(op==='remove'?'正在卸载。关闭窗口只会停止查询。':'正在检查路由器上的程序…');
     controls();
-    report(op==='remove'?'正在卸载。关闭窗口只会停止查询。':'正在检查路由器上的程序…');
     const task=await postCenter('sdns:'+op,signal);
     if(task.state!=='running'||!validId(task.jobId))throw Error();
     job=task.jobId;
@@ -133,13 +186,14 @@ function showSmart(){
     const status=await postCenter('sdns:poll '+job,signal);
     active();
     if(status.state==='running')continue;
+    if(testing){trialReply(status.state);return}
     if(status.state==='busy'||status.state==='failed'){
      const busy=status.state==='busy'||status.error==='busy';
      report(busy?'程序正在使用中，请稍后再检查程序。':'操作未完成。请检查内置空间、可用内存和登录状态，再点「检查程序」。',true);
      return;
     }
     if(op==='install'&&status.state==='installed'){
-     installed=true;report('已安装，尚未启动。当前域名解析没有改变。');
+     installed=true;report(trial?'已安装，当前上网设置没有改变。':'已安装，尚未启动。当前域名解析没有改变。');
     }else if(op==='check'&&status.state==='verified'){
      installed=true;report('已安装，程序校验通过。此检查不会启动服务。');
     }else if(status.state==='absent'&&op!=='install'){
@@ -154,7 +208,8 @@ function showSmart(){
     try{await postCenter('sdns:abort '+job,abort.signal)}catch{}
     finally{clearTimeout(limit)}
    }
-   if(live())report(submitted?'操作结果未确认，请稍后点「检查程序」，不要重复提交。':
+   if(live()&&testing)trialMessage('试运行状态未确认，请刷新试运行状态，不要重复提交。',true);
+   else if(live())report(submitted?'操作结果未确认，请稍后点「检查程序」，不要重复提交。':
     op==='check'?'暂时无法确认安装状态，请检查登录状态后重试。':'上传已中断，未提交安装。请确认内存充足且没有其他上传任务，再重新选择安装包。',true);
   }finally{
    clearTimeout(timer);pending=null;uploading=false;

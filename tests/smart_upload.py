@@ -11,6 +11,7 @@ if test ! -e /usr/include/zlib.h; then tar -xof -; fi
 cc -Os -Wall -Werror -I/tmp -I/src '-DGS_HOME="/tmp/home"' /installer.c -lcrypto -l:libz.so.1 -o installer
 cat > web.c <<'C'
 #define GS_HOME "/tmp/home"
+#define GS_TRIAL_CTL "/tmp/trial"
 #define GS_SMART_CTL "/tmp/installer"
 static int tls;
 #define GS_DDNS_WEB tls
@@ -51,6 +52,20 @@ static void poll_smart(const char *expected){
  assert(strstr(response,expected));
  job("ddns:poll","false");
 }
+static void trials(void){
+ assert(!rename("trial.fake","trial"));
+ tls=0;cmd("sdns:start","false");cmd("sdns:stop","false");cmd("sdns:status","false");
+ tls=1;cmd("status","\"smartTrial\":true");
+ cmd("sdns:trial","false");cmd("sdns:start host","false");
+ start("sdns:start","running");poll_smart("trial_active");
+ start("sdns:status","running");poll_smart("trial_degraded");
+ start("sdns:stop","running");poll_smart("trial_stopped");
+ assert(!close(creat("conflict",0600)));
+ start("sdns:start","running");poll_smart("conflict");
+ assert(!close(creat("invalid",0600)));
+ start("sdns:start","running");poll_smart("failed");
+ start("sdns:stop","running");poll_smart("failed");
+}
 static void upload(int bad,const char *expected){
  start("sdns:begin","receiving");
  FILE *input=fopen("/bundle","r");
@@ -84,6 +99,7 @@ int main(void){
  job("sdns:abort","false");job("ddns:abort","aborted");
  start("sdns:begin","receiving");cmd("ddns:begin","false");cmd("sdns:check","false");
  job("ddns:abort","false");job("sdns:commit","false");job("sdns:abort","aborted");
+ trials();
  upload(1,"failed");upload(0,"installed");upload(0,"failed");
  start("sdns:check","running");poll_smart("verified");
  start("sdns:remove","running");poll_smart("absent");
@@ -92,6 +108,18 @@ int main(void){
 }
 C
 cc -Wall -Werror -Os -I/src web.c -lcrypto -o web
+cat > trial.fake <<'SH'
+#!/bin/sh
+if test -f /tmp/invalid; then echo '{"ok":true,"state":"trial","cacheVerified":true,"extra":true}'; exit; fi
+if test -f /tmp/conflict; then echo '{"ok":false,"error":"conflict"}'; exit 1; fi
+case "$1" in
+ trial) echo '{"ok":true,"state":"trial","cacheVerified":true}' ;;
+ status) echo '{"ok":true,"state":"degraded","cacheVerified":false}' ;;
+ stop) echo '{"ok":true,"state":"stopped"}' ;;
+ *) exit 2 ;;
+esac
+SH
+chmod 700 trial.fake
 ./web
 echo "PASS SmartDNS HTTPS archive, isolation from DDNS, cancel, replay, tamper, check, no overwrite and removal"
 """

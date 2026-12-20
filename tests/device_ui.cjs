@@ -192,6 +192,14 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await page.waitForSelector('#ddnsBootGS:has-text("开启开机自启")');assert.equal(boot,false);
   assert.deepEqual(calls.filter(c=>c.startsWith('ddns:')),['ddns:status','ddns:auto-status','ddns:auto-enable','ddns:auto-disable']);
   await click('#gsClose');
+  await click('#homeGS');
+  const card='#listGS [data-device="ddns-go"]';
+  assert.match(await page.locator(card).innerText(),/动态域名/);
+  assert.doesNotMatch(await page.locator(card).innerText(),/运行中|已启用/);
+  await click(card);
+  await page.waitForSelector('#ddnsBootGS:enabled');
+  assert.match(await page.locator('#gsTitle').innerText(),/DDNS-Go.*服务管理/);
+  await click('#gsClose');
   await page.waitForTimeout(4300);
   assert.equal(samples,done);assert.deepEqual(errors,[]);
   console.log(session,'PASS embedded SDK package, import, rejection, elapsed time, lost receipt, remove, traffic sampling and close');

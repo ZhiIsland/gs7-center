@@ -202,4 +202,96 @@ done:
  close(fd);
  return rc;
 }
+
+#ifndef GS_TRIAL_CTL
+#define GS_TRIAL_CTL "/usr/sbin/gs7-smart-service"
+#endif
+
+/* Trial jobs have a dedicated volatile slot. An upload cannot prevent stop.
+ * Only the fixed helper receives a command, never a host, path or resolver. */
+enum gs_trial_state { GS_TRIAL_WAIT, GS_TRIAL_ACTIVE, GS_TRIAL_DEGRADED,
+                      GS_TRIAL_STOPPED, GS_TRIAL_CONFLICT, GS_TRIAL_FAILED };
+struct gs_trial_job { char id[33]; long long started; unsigned char state; };
+
+static int gs_trial_result(const char *op,int code,const char *line,size_t len){
+#define GS_TRIAL_EXACT(str) (len==sizeof(str)-1&&!memcmp(line,str,len))
+ if(code==1&&!strcmp(op,"trial")&&GS_TRIAL_EXACT("{\"ok\":false,\"error\":\"conflict\"}\n"))return GS_TRIAL_CONFLICT;
+ if(code!=0)return GS_TRIAL_FAILED;
+ if(strcmp(op,"trial")&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"stopped\"}\n"))return GS_TRIAL_STOPPED;
+ if(strcmp(op,"stop")&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"trial\",\"cacheVerified\":true}\n"))return GS_TRIAL_ACTIVE;
+ if(!strcmp(op,"status")&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"degraded\",\"cacheVerified\":false}\n"))return GS_TRIAL_DEGRADED;
+#undef GS_TRIAL_EXACT
+ return GS_TRIAL_FAILED;
+}
+
+static void gs_trial_worker(int slot,struct gs_trial_job job,const char *op){
+ int channel[2],status;
+ pid_t child,got;
+ if(gs_job_isolate(-1,-1,slot,15)||gs_mem_limit(RLIMIT_CORE,0)||
+    prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL)||pipe2(channel,O_CLOEXEC))_exit(1);
+ child=fork();
+ if(!child){
+  char *const args[]={GS_TRIAL_CTL,(char *)op,NULL},*const env[]={"PATH=/usr/bin:/bin",NULL};
+  if(dup2(channel[1],1)<0)_exit(126);
+  alarm(10);
+  execve(GS_TRIAL_CTL,args,env);
+  _exit(127);
+ }
+ close(channel[1]);
+ job.state=GS_TRIAL_FAILED;
+ if(child>0){
+  char data[96];
+  size_t used=0;
+  ssize_t n=-1;
+  while(used<sizeof(data)){
+   n=read(channel[0],data+used,sizeof(data)-used);
+   if(n<0&&errno==EINTR)continue;
+   if(n<=0)break;
+   used+=(size_t)n;
+  }
+  close(channel[0]);
+  do{got=waitpid(child,&status,0);}while(got<0&&errno==EINTR);
+  if(n==0&&got==child&&WIFEXITED(status))
+   job.state=gs_trial_result(op,WEXITSTATUS(status),data,used);
+ }
+ _exit(pwrite(slot,&job,sizeof(job),0)==sizeof(job)?0:1);
+}
+
+static int gs_trial_command(FILE *out,const char *op){
+ static const char *const states[]={"running","trial_active","trial_degraded","trial_stopped","conflict","failed"};
+ int poll_job=!strncmp(op,"poll ",5);
+ const char *verb=!strcmp(op,"start")?"trial":!strcmp(op,"status")?"status":!strcmp(op,"stop")?"stop":NULL;
+ if(!GS_DDNS_WEB||geteuid()||(!poll_job&&!verb)||access(GS_TRIAL_CTL,X_OK)||access(GS_SMART_CTL,X_OK))return -1;
+ if(poll_job&&(strlen(op+5)!=32||strspn(op+5,"0123456789abcdef")!=32))return -1;
+ if(verb&&!strcmp(verb,"trial")&&gs_volume_memory(NULL,NULL)<65536)return -1;
+ int slot=gs_job_slot("smart-trial",poll_job?-1:1);
+ if(slot<0)return -1;
+ struct gs_trial_job job={0};
+ struct statfs fs;
+ int busy=flock(slot,LOCK_EX|LOCK_NB),rc=-1;
+ long long now=gs_mem_ms();
+ if((busy&&(!poll_job||errno!=EWOULDBLOCK))||now<0||fstatfs(slot,&fs)||
+    (unsigned long)fs.f_type!=0x01021994UL)goto done;
+ if(poll_job){
+  if(pread(slot,&job,sizeof(job),0)!=sizeof(job)||memcmp(job.id,op+5,33)||
+     job.started<0||now<job.started||now-job.started>=60000||job.state>GS_TRIAL_FAILED)goto done;
+  fprintf(out,"{\"ok\":true,\"state\":\"%s\"}",states[busy?GS_TRIAL_WAIT:job.state?job.state:GS_TRIAL_FAILED]);
+  rc=0;
+ }else{
+  sigset_t all,prev;
+  job.started=now;
+  if(gs_job_token(job.id)||ftruncate(slot,0)||pwrite(slot,&job,sizeof(job),0)!=sizeof(job))goto done;
+  sigfillset(&all);
+  if(sigprocmask(SIG_SETMASK,&all,&prev))goto done;
+  pid_t child=fork();
+  if(!child)gs_trial_worker(slot,job,verb);
+  sigprocmask(SIG_SETMASK,&prev,NULL);
+  if(child<0)goto done;
+  fprintf(out,"{\"ok\":true,\"state\":\"running\",\"jobId\":\"%s\"}",job.id);
+  rc=0;
+ }
+done:
+ close(slot);
+ return rc;
+}
 #endif

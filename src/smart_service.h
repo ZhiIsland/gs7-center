@@ -1,6 +1,6 @@
 #ifndef GS_SMART_SERVICE_H
 #define GS_SMART_SERVICE_H
-/* E3 offline cache experiment. No resolver configuration or user-supplied
+/* E3 loopback cache trial. No resolver configuration or user-supplied
  * names, addresses, paths, command lines or control ports. */
 #include <arpa/inet.h>
 #include <poll.h>
@@ -21,7 +21,7 @@ static const char smart_config[]=
  "cache-size 128\ncache-persist no\nprefetch-domain no\nserve-expired no\n"
  "dualstack-ip-selection no\nspeed-check-mode none\nlog-level off\naudit-enable no\n";
 
-enum smart_state { STOPPED, RUNNING, DEGRADED, CONFLICT, INVALID_PACKAGE, UNAVAILABLE };
+enum smart_state { STOPPED, RUNNING, DEGRADED, TRIAL, TRIAL_FAILED, CONFLICT, INVALID_PACKAGE, UNAVAILABLE };
 static const struct sockaddr_un smart_addr={.sun_family=AF_UNIX,.sun_path="\0gs7.smart.test.v1"};
 #define SMART_ADDR_LEN (offsetof(struct sockaddr_un,sun_path)+sizeof("\0gs7.smart.test.v1")-1)
 
@@ -48,10 +48,11 @@ static struct sockaddr_in smart_loopback(void){
                         .sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
  return a;
 }
-static int smart_free(int type){
+static int smart_free(int type,int port){
  int fd=socket(AF_INET,type|SOCK_CLOEXEC,0);
  if(fd<0)return 0;
  struct sockaddr_in a=smart_loopback();
+ a.sin_port=htons(port);
  int ok=!bind(fd,(void *)&a,sizeof(a));
  close(fd);
  return ok;
@@ -59,12 +60,15 @@ static int smart_free(int type){
 
 /* The test upstream answers a fresh .invalid A query with TEST-NET-1.
  * Cache hits from a previous health check cannot conceal an outage. */
-static int smart_probe(int stream){
+static int smart_name(char name[17]){
  static unsigned seq;
- char name[18];
+
  struct timespec ts;
  if(clock_gettime(CLOCK_MONOTONIC,&ts))return 0;
- snprintf(name,sizeof(name),"%08x%08x",(unsigned)ts.tv_sec,(unsigned)ts.tv_nsec+(++seq));
+ snprintf(name,17,"%08x%08x",(unsigned)ts.tv_sec,(unsigned)ts.tv_nsec+(++seq));
+ return 1;
+}
+static int smart_probe(int stream,const char name[17]){
  unsigned char q[44]={0,42,0x47,0x53,1,0,0,1,0,0,0,0,0,0,16};
  memcpy(q+15,name,16);
  memcpy(q+31,"\007invalid\000\000\001\000\001",13);

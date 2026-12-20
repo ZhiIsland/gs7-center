@@ -58,7 +58,7 @@ static ssize_t test_pread(int fd,void *p,size_t len,off_t offset){
 #define write test_write
 #define fsync test_sync
 #define pread test_pread
-#define mkstemp(path) (fail("create") ? -1 : mkstemp(path))
+#define open(path,flags,...) (((flags)&O_CREAT)&&fail("create") ? -1 : open(path,flags,##__VA_ARGS__))
 #define link(a,b) (fail("backup") ? -1 : link(a,b))
 #define rename test_rename
 #define unlink(path) (fail("cleanup") ? -1 : unlink(path))

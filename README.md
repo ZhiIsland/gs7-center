@@ -48,7 +48,7 @@
 
 ## 项目计划
 
-当前优先验证固件能否从干净环境重复构建，以及设备出现故障时如何恢复。内存诊断已支持升级与离线回退。[DDNS-Go](handbook/guide.md#ddns-go) 支持 HTTPS 后台在线安装或选择官方压缩包，可管理 DNSPod 或 Cloudflare 的单条 A 记录，默认停用。启动后可在浏览器中[检查域名是否生效](https://zhiisland.github.io/gs7-center/dns.html)。[外置插件目录和虚拟内存](handbook/reference/usb.md)仅按需手动使用。[SmartDNS](plugins/smartdns/README.md) 可在开发版中心工具中手动安装、检查和卸载，暂不接管解析。这些功能仍需实机验收。
+当前优先验证固件能否从干净环境重复构建，以及设备出现故障时如何恢复。内存诊断已支持升级与离线回退。[DDNS-Go](handbook/guide.md#ddns-go) 支持 HTTPS 后台在线安装或选择官方压缩包，可管理 DNSPod 或 Cloudflare 的单条 A 记录，默认停用。启动后可在浏览器中[检查域名是否生效](https://zhiisland.github.io/gs7-center/dns.html)。[外置插件目录和虚拟内存](handbook/reference/usb.md)仅按需手动使用。[SmartDNS](plugins/smartdns/README.md) 可在开发版中心工具中手动安装、检查、试运行和卸载，试运行只使用测试域名。这些功能仍需实机验收。
 
 [查看项目计划与进度](ROADMAP.md)
 
