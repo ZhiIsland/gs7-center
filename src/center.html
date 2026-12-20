@@ -42,6 +42,16 @@
 #gs .tabsGS [aria-pressed=true]{border-color:#f22d51;color:white;font-weight:700}
 #gs #marketViewGS article,#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
 #gs #manageGS h2{font-size:16px}
+#gs #backupViewGS{width:100%;min-width:0;display:grid;gap:14px}
+#gs #backupViewGS section{background:#101622;border:1px solid #303b4e;border-radius:10px;padding:14px;min-width:0}
+#gs #backupViewGS h3{font-size:15px;margin:0 0 6px}
+#gs #backupViewGS label{display:flex;gap:8px;align-items:center;font-weight:600;margin:0 0 6px}
+#gs #backupViewGS input{width:18px;height:18px;accent-color:#ce2343;cursor:pointer}
+#gs #backupViewGS .row{padding:7px 0;border-top:1px solid var(--line);gap:3px 12px}
+#gs #backupViewGS .changedGS{color:#77dabd}
+#gs #backupViewGS button{margin-top:10px;width:100%;min-height:40px}
+#gs #backupViewGS output{color:#ffd498}
+#gs #backupViewGS output:empty{display:none}
 #gs #manageGS p{margin:6px 0 12px}
 #gs #manageGS .row{justify-content:flex-start}
 #gs #manageGS h2+small{margin-left:auto;color:#77dabd}
@@ -224,6 +234,11 @@
 </div>
 <div id="manageGS" hidden>
 <article><div class="row"><h2>环境检查</h2><small id="healthGS"></small></div><div id="envGS" class="row"></div></article>
+<article id="backupGS"><h2>备份与恢复</h2>
+<p>把内置插件开关和个人面板存到电脑或手机。恢复前可以先看哪些内容会改变。</p>
+<div class="row"><button type="button" class="primaryGS" id="makeBackupGS" aria-haspopup="dialog">创建备份</button><button type="button" id="openBackupGS" aria-haspopup="dialog">选择备份恢复</button></div>
+<input type="file" id="backupFileGS" accept=".tar.gz" hidden>
+</article>
 <article id="devicePluginGS">
 <div class="row"><h2>设备插件管理</h2><small id="pluginStateGS" role="status"></small></div>
 <dl>

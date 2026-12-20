@@ -177,6 +177,35 @@ V2_MANIFESTS = {
         'requires': ['sh', 'awk', 'procfs'],
     }) for m in (REVIEWED['memcheck'], UPGRADE)
 }
+# A fixed offline fixture. Do not generate the approval hash from this source.
+UPTIME_V1 = br"""#!/bin/sh
+# GS7 Center uptime 1.0. Whole seconds since boot.
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+LC_ALL=C
+export PATH LC_ALL
+exec awk '
+{
+    if (NR != 1 || $0 !~ /^[0-9]+[.][0-9][0-9] [0-9]+[.][0-9][0-9]$/ ||
+        length($1) > 13 || length($2) > 23) {
+        bad = 1
+        exit 1
+    }
+    seconds = substr($1, 1, length($1) - 3)
+}
+END {
+    if (bad || NR != 1) exit 1
+    printf "%s\n", seconds
+}' /proc/uptime
+"""
+V2_MANIFESTS['uptime', '1.0'] = wire({
+    'schema': 2, 'id': 'uptime', 'name': '系统运行时间', 'version': '1.0',
+    'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
+    'kind': 'diagnostic', 'size': 418,
+    'sha256': '35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1',
+    'permissions': ['uptime.read'], 'uid': 48732, 'gid': 48732,
+    'destination': 'uptime.sh', 'mode': '0600', 'autostart': False,
+    'requires': ['sh', 'awk', 'procfs'],
+})
 V2_MANIFESTS['ddns-go', '6.18.2'] = wire({
     'schema': 2, 'id': 'ddns-go', 'name': 'DDNS-Go', 'version': '6.18.2',
     'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
@@ -282,7 +311,7 @@ def main():
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
     build2 = commands.add_parser('pack-v2', help='按本地策略封装 v2 离线测试包')
-    build2.add_argument('payload', type=Path)
+    build2.add_argument('payload', type=Path, nargs='?', help='仅 uptime 1.0 可省略，使用内置审核脚本')
     build2.add_argument('output', type=Path)
     build2.add_argument('--id', required=True)
     build2.add_argument('--version', required=True)
@@ -293,7 +322,13 @@ def main():
         if args.command == 'pack-v2':
             policy = V2_MANIFESTS.get((args.id, args.version))
             meta = verify_manifest_v2(policy)
-            raw = pack_v2(read_file(args.payload, meta['size']), args.id, args.version)
+            if args.payload is None:
+                if (args.id, args.version) != ('uptime', '1.0'):
+                    raise ValueError('此版本必须指定已审核的程序文件')
+                payload = UPTIME_V1
+            else:
+                payload = read_file(args.payload, meta['size'])
+            raw = pack_v2(payload, args.id, args.version)
             verify_v2(raw)
         elif args.command == 'verify-v2':
             meta = verify_v2(read_file(args.package, V2_PACKAGE_LIMIT))

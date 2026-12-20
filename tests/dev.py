@@ -28,6 +28,7 @@ def main():
     tasks['bundle'] = ['node', 'tests/bundle.cjs']
     tasks['space'] = ['node', 'tests/space.cjs']
     tasks['responsive'] = ['node', 'tests/responsive.cjs']
+    tasks['backup'] = ['node', 'tests/backup.cjs']
     if args.native:
         tasks['arm64'] = ['bash', 'tests/arm.sh', '--native']
     if args.shell:

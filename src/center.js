@@ -17,9 +17,9 @@ function validate(p){
  !p.metrics.every(m=>Object.keys(titles).includes(m))||Object.keys(p).some(k=>!Object.keys(example).includes(k))) throw Error('面板格式无效，请按示例检查 ID、名称、版本和指标。');
  return p;
 }
-let state={plugins:[],off:[],previous:[]},active=null,last=null,busy=false;
+let state={plugins:[],off:[],previous:[]},active=null,last=null,busy=false,storedPanels;
 try{
- const data=JSON.parse(localStorage.getItem(key));
+ const snapshot=localStorage.getItem(key),data=JSON.parse(snapshot);
  if(data&&Array.isArray(data.off)&&Array.isArray(data.plugins)&&data.plugins.length<=20){
   state={plugins:data.plugins.map(validate),off:data.off,previous:[]};
   // Older browser profiles have no history. A damaged backup must not hide installed panels.
@@ -30,12 +30,13 @@ try{
     if(current&&newer(current.version,entry.version)&&!state.previous.some(p=>p.id===entry.id))state.previous.push(entry);
    }
   }
- }
+  storedPanels=snapshot;
+ }else if(snapshot===null)storedPanels=null;
 }catch(e){$('msgGS').textContent='无法恢复浏览器中的插件列表。'}
 function save(next,msg){
- try{localStorage.setItem(key,JSON.stringify(next));}
+ try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);storedPanels=raw;}
  catch(e){$('msgGS').textContent='无法保存，请检查浏览器存储权限。';return;}
- state=next;record(msg);$('msgGS').textContent=msg;render();
+ state=next;record(msg);$('msgGS').textContent=msg;render();return true;
 }
 function add(el,tag,label,cls){
  const n=document.createElement(tag);if(cls)n.className=cls;
@@ -62,6 +63,7 @@ const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.0.ta
 const upgradeURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.tar.gz';
 const memoryVersion=()=>device?.memcheckVersion==='1.1'?'1.1':'1.0';
 /*BUNDLE*/
+/*BACKUP*/
 let retryPackage=null;
 function transferStatus(state,message=''){
  for(const output of root.querySelectorAll('.transferGS')){
@@ -96,6 +98,7 @@ async function postCenter(body,signal){
  if(signal.aborted||!result.ok)throw Error();
  if(info.ok!==true){
   const error=Error();
+  if(typeof body==='string'&&body.startsWith('settings:restore '))error.restore=info.error;
   if(info.ok===false&&info.error==='volume_rejected'&&typeof body==='string'&&body.startsWith('volume:register '))error.registrationRejected=true;
   throw error;
  }
@@ -1361,6 +1364,7 @@ function showDdnsCheck(notice=''){
 $('ddnsMarketGS').onclick=$('ddnsOpenGS').onclick=()=>showDdnsCheck();
 /*SPACE*/
 function renderTools(){
+ $('makeBackupGS').disabled=$('openBackupGS').disabled=updating;
  $('ddnsMarketGS').textContent=!canManageDdns()?'安装前检查':
   device.ddnsGo.state==='absent'&&device.ddnsGo.upload===true?'查看安装方式':'管理服务';
  $('ddnsOpenGS').textContent=canManageDdns()?'管理服务':'安装前检查';

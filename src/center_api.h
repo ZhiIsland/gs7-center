@@ -59,11 +59,125 @@ done:
  return result;
 }
 #include "ddns_upload.h"
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+/* Restore only the fixed built-in switches in gs_names order. The client
+ * supplies an expected snapshot, never a file name or serialized settings. */
+static int gs_settings_root(char *path,struct stat *base){
+ int fd=open(path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+ if(fd<0)return -1;
+ if(fstat(fd,base)){close(fd);return -1;}
+#ifdef GS_DDNS_JFFS
+ struct statfs volume;
+ struct stat system_root;
+ if(geteuid()!=0||fstatfs(fd,&volume)||(unsigned long)volume.f_type!=0x24051905UL||
+    stat("/",&system_root)||base->st_dev==system_root.st_dev){close(fd);return -1;}
+#endif
+ return fd;
+}
+static int gs_settings_room(int fd,int staging,long long *available,long long *required){
+ struct statvfs fs;
+ if(fstatvfs(fd,&fs)||!fs.f_frsize||(fs.f_flag&ST_RDONLY)||fs.f_bavail>fs.f_blocks)return 0;
+ unsigned long long unit=fs.f_frsize,reserve=4096ULL*1024;
+ unsigned long long need=reserve/unit+(reserve%unit!=0)+staging;
+ if(fs.f_bavail>(~0ULL)/unit||need>(~0ULL-1023)/unit)return 0;
+ if(available)*available=fs.f_bavail*unit/1024;
+ if(required)*required=(need*unit+1023)/1024;
+ return fs.f_bavail>=need;
+}
+static void gs_settings_status(FILE *stream){
+ char path[]=GS_HOME,*name=strrchr(path,'/');
+ struct stat base;
+ long long available=-1,required=-1;
+ if(name&&name!=path){
+  *name=0;
+  int fd=gs_settings_root(path,&base);
+  if(fd>=0){
+   gs_settings_room(fd,1,&available,&required);
+   close(fd);
+  }
+ }
+ fprintf(stream,",\"settingsRestore\":true,\"settingsFreeKiB\":%lld,\"settingsRequiredKiB\":%lld",
+         available,required);
+}
+static int gs_settings_read(int dir,dev_t dev,const char *name,char *bits){
+ struct stat st,opened;
+ memset(bits,'1',GS_COUNT);bits[GS_COUNT]=0;
+ if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW))return errno==ENOENT?0:-1;
+ if(!S_ISREG(st.st_mode)||st.st_dev!=dev||st.st_uid!=geteuid()||
+    st.st_nlink!=1||(st.st_mode&07777)!=0600||st.st_size!=GS_COUNT)return -1;
+ int fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+ if(fd<0)return -1;
+ int valid=!fstat(fd,&opened)&&st.st_dev==opened.st_dev&&st.st_ino==opened.st_ino&&
+           read(fd,bits,GS_COUNT)==GS_COUNT&&strspn(bits,"01")==GS_COUNT;
+ close(fd);
+ return valid?1:-1;
+}
+static const char *gs_settings_restore(const char *op,char *bits){
+ const char prefix[]="settings:restore ";
+ const char *error="settings_rejected",*old,*next;
+ char path[]=GS_HOME,*name=strrchr(path,'/'),stage[48],check[GS_COUNT+1];
+ struct stat base,home,current;
+ int root=-1,dir=-1,fd=-1,created=0;
+ int flags=O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC;
+ if(!GS_DDNS_WEB||!name||name==path||strncmp(op,prefix,sizeof(prefix)-1))return error;
+ old=op+sizeof(prefix)-1;
+ if(strlen(old)!=2*GS_COUNT+1||old[GS_COUNT]!=' '||strspn(old,"01")!=GS_COUNT)return error;
+ next=old+GS_COUNT+1;
+ if(strspn(next,"01")!=GS_COUNT)return error;
+ *name++=0;
+ error="settings_storage";
+ root=gs_settings_root(path,&base);
+ if(root<0||!gs_settings_room(root,1,NULL,NULL))goto done;
+ dir=openat(root,name,flags);
+ if(dir<0&&errno==ENOENT){
+  memset(bits,'1',GS_COUNT);bits[GS_COUNT]=0;
+  if(memcmp(bits,old,GS_COUNT)){error="settings_conflict";goto done;}
+  if(!strcmp(bits,next)){error=NULL;goto done;}
+  if((mkdirat(root,name,0700)&&errno!=EEXIST)||fsync(root))goto done;
+  dir=openat(root,name,flags);
+ }
+ error="settings_rejected";
+ if(dir<0||fstat(dir,&home)||home.st_dev!=base.st_dev||home.st_uid!=geteuid()||
+    (home.st_mode&07777)!=0700)goto done;
+ if(flock(dir,LOCK_EX|LOCK_NB)){error="settings_busy";goto done;}
+ int present=gs_settings_read(dir,home.st_dev,"state",bits);
+ if(present<0)goto done;
+ if(memcmp(bits,old,GS_COUNT)){error="settings_conflict";goto done;}
+ if(!strcmp(bits,next)){error=NULL;goto done;}
+ error="settings_storage";
+ if(!gs_settings_room(dir,1,NULL,NULL))goto done;
+ snprintf(stage,sizeof(stage),".state.restore.%ld",(long)getpid());
+ fd=openat(dir,stage,O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
+ if(fd<0)goto done;
+ created=1;
+ if(write(fd,next,GS_COUNT)!=GS_COUNT||fsync(fd))goto done;
+ int rc=close(fd);fd=-1;
+ if(rc||!gs_settings_room(dir,0,NULL,NULL)||gs_settings_read(dir,home.st_dev,stage,check)!=1||
+    strcmp(check,next))goto done;
+ /* Recheck both bindings after the slow sync. All regular on/off requests
+  * take the same directory lock, including across this compare and rename. */
+ if(fstatat(root,name,&current,AT_SYMLINK_NOFOLLOW)||home.st_ino!=current.st_ino||
+    home.st_dev!=current.st_dev||gs_settings_read(dir,home.st_dev,"state",check)!=present||
+    strcmp(check,bits)){error="settings_conflict";goto done;}
+ if(renameat(dir,stage,dir,"state"))goto done;
+ created=0;
+ error="settings_uncertain";
+ if(fsync(dir)||gs_settings_read(dir,home.st_dev,"state",bits)!=1||strcmp(bits,next)||
+    lstat(GS_HOME,&current)||home.st_dev!=current.st_dev||home.st_ino!=current.st_ino)goto done;
+ error=NULL;
+done:
+ if(fd>=0)close(fd);
+ if(created)unlinkat(dir,stage,0);
+ if(dir>=0)close(dir);
+ if(root>=0)close(root);
+ return error;
+}
+#endif
 static void gs_reply(FILE *stream,const char *op){
  char bits[GS_COUNT+1];
  unsigned i;
  const char *state,*version;
- int rollback;
+ int rollback,restored=0;
  unsigned long memory[4]={0};
  struct gs_job_reply job={0};
  int special=!strcmp(op,GS_START)||!strncmp(op,GS_POLL,sizeof(GS_POLL)-1)||
@@ -73,6 +187,11 @@ static void gs_reply(FILE *stream,const char *op){
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
 #if defined(__linux__) && defined(GS_DDNS_WEB)
  if(GS_DDNS_WEB&&!strcmp(op,"status"))gs_ddns_expire();
+ if(!strncmp(op,"settings:",9)){
+  const char *error=gs_settings_restore(op,bits);
+  if(error){fprintf(stream,"{\"ok\":false,\"error\":\"%s\"}",error);return;}
+  restored=1;op="status";
+ }
  if(!strncmp(op,"volume:",7)){
   if(!GS_DDNS_WEB||gs_update("status",bits)||bits[3]!='1'||gs_volume_command(stream,op+7))
    fputs("{\"ok\":false,\"error\":\"volume_rejected\"}",stream);
@@ -87,7 +206,9 @@ static void gs_reply(FILE *stream,const char *op){
   return;
  }
 #endif
- if(gs_update(special?"status":op,bits)||gs_package_request(&job,op,&state,memory,&version,&rollback)){fputs("{\"ok\":false}",stream);return;}
+ if((!restored&&gs_update(special?"status":op,bits))||gs_package_request(&job,op,&state,memory,&version,&rollback)){
+  fputs(restored?"{\"ok\":false,\"error\":\"settings_uncertain\"}":"{\"ok\":false}",stream);return;
+ }
  fprintf(stream,"{\"ok\":true,\"enabled\":{");
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
  fprintf(stream,"},\"memcheck\":\"%s\"",state);
@@ -99,6 +220,7 @@ static void gs_reply(FILE *stream,const char *op){
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  gs_ddns_status(stream);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(GS_DDNS_WEB)gs_settings_status(stream);
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true",stream);
 #endif
  if(bits[3]=='1'){

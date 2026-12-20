@@ -69,3 +69,4 @@
 !/docs/panels/*.tar.gz
 
 !/tools/ddns_config.py
+!/handbook/images/backup-preview.png

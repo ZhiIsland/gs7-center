@@ -21,7 +21,7 @@
 
 ## 日常开发
 
-在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、设备下载包、存储边界、接口、并发、超时、修复故障、空间估算、浏览器布局、外置目录模拟、SDK 和设备包解码检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
+在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、设备下载包、存储边界、接口、并发、超时、修复故障、空间估算、浏览器布局、设置备份、外置目录模拟、SDK 和设备包解码检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
 
 完整的日常回归可运行 `python3 tests/dev.py --native --shell`，两个选项可单独使用。
 
@@ -29,6 +29,12 @@
 - `--shell` 使用本机已准备的原厂基线卷测试菜单和页面。无需重新编译固件。
 
 Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归通过后，涉及设备接口的改动仍需执行 `bash tests/arm.sh` 复核目标 SDK，并做离线集成。以上命令均不刷机。
+
+## 设置备份、离线 SDK 和兼容性核查
+
+- P6-09 使用本地 `gs7-dev:arm64` 镜像运行 `python3 -B tests/settings_restore.py`。在断网容器的临时文件系统内模拟内置卷类型，检查开关原值冲突、空间不足、并发写入及替换前后的故障。用 `node tests/backup.cjs` 检查模拟后台的备份、预览和恢复。真实 UBIFS 恢复另见 [M14](../planning/pending-manual-tests.md)。
+- P3-04、P4-04 运行 `python3 -B tests/sdk.py`，核对独立包的固定脚本、摘要、权限和交叉替换拒绝。具体范围见 [SDK 说明](plugin-sdk.md)。这一步不安装设备插件。
+- P8-01 按[兼容性清单](../../COMPATIBILITY.md)复核固定 rogsoft 快照。可用本地源码和对应的 Git 目录树记录离线核对，或通过 GitHub CLI 只读获取。虚拟内存 3.1 和 USB2JFFS 2.2.1 的平台标识均为 HND，不能将检查结果外推至 mtksoft。
 
 ## 外置卷原型检查
 

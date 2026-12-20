@@ -2,7 +2,7 @@
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 增加了独立的 v2 离线实验，检验诊断脚本和常驻服务能否采用同一套受审清单规则。v2 包尚未接入市场或路由器。
+SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖两个不同的按需诊断插件和一个常驻服务。v2 包尚未接入市场或路由器。
 
 ## P4-04 · v2 离线测试包
 
@@ -11,24 +11,35 @@ SDK 只在本机打包和校验，不下载、安装或执行内容。**当前�
 ```sh
 python3 -B tools/plugin_sdk.py pack-v2 --id memcheck --version 1.1 docs/plugins/memcheck-1.1.sh ../memcheck.v2.tar.gz
 python3 -B tools/plugin_sdk.py verify-v2 ../memcheck.v2.tar.gz
+python3 -B tools/plugin_sdk.py pack-v2 --id uptime --version 1.0 ../uptime.v2.tar.gz
+python3 -B tools/plugin_sdk.py verify-v2 ../uptime.v2.tar.gz
 python3 -B tools/plugin_sdk.py pack-v2 --id ddns-go --version 6.18.2 ../ddns-go.prepared ../ddns-go.v2.tar.gz
 python3 -B tools/plugin_sdk.py verify-v2 ../ddns-go.v2.tar.gz
 ```
 
-`pack-v2` 必须明确选择插件 ID 和版本。输入为本机普通文件，内存诊断使用审核脚本，DDNS-Go 使用解压后的原始可执行文件。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
+`pack-v2` 必须明确选择插件 ID 和版本。内存诊断和 DDNS-Go 必须提供本机普通文件，分别使用审核脚本和解压后的原始程序。仅 uptime 1.0 可省略输入文件，此时使用工具内置的固定脚本。显式输入也必须与审核版本的长度和摘要完全匹配。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
 
 | 本地审核项 | 运行身份 UID/GID | 声明权限与依赖 | 唯一目标和文件权限 |
 |---|---|---|---|
 | memcheck 1.0、1.1 | 65534 / 65534 | `meminfo.read`，依赖 sh、awk、procfs | `memcheck.sh`，0600 |
+| uptime 1.0 | 48732 / 48732（拟用） | `uptime.read`，依赖 sh、awk、procfs | `uptime.sh`，0600 |
 | ddns-go 6.18.2 | 48731 / 48731 | `ddns.config.read`、`public-ipv4.read`、`dns-a.update`，依赖专用监管器和 CA 证书 | `ddns-go/client`，0500 |
 
 目标字段固定相对于内置 `/jffs/.gs7-center/`。身份指插件运行时的用户和组，文件由安装器管理。所有条目限定 GS7 标准版、`aarch64`、`3.0.0.6.102_58624` 和 `autostart=false`。这些声明仅用于审核，工具不会授权或实施运行时隔离，也不会检测设备上是否存在依赖或剩余空间。
 
 - 内存诊断沿用下方 v1 两个版本各自的原始脚本长度和摘要。DDNS-Go 原始程序为 10,879,138 字节，SHA-256 为 `0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b`。
-- v2 是单个 gzip 流，压缩上限 5 MiB，解压上限 11 MiB。USTAR 只含两个普通成员，顺序为 `manifest.json` 和 `payload`，归档模式 0644，uid、gid、mtime 为 0。两版内存诊断解压后各 10,240 字节，DDNS-Go 为 10,885,120 字节。归档模式与目标文件权限分开核对。
+- v2 是单个 gzip 流，压缩上限 5 MiB，解压上限 11 MiB。USTAR 只含两个普通成员，顺序为 `manifest.json` 和 `payload`，归档模式 0644，uid、gid、mtime 为 0。两个诊断插件各版本解压后均为 10,240 字节，DDNS-Go 为 10,885,120 字节。归档模式与目标文件权限分开核对。
 - [本地策略](../../tools/plugin_sdk.py)固定清单的全部字段、类型、顺序与内容。清单使用紧凑 UTF-8 JSON 加一个 LF。Python 接口 `verify_manifest_v2(raw)` 只匹配清单，`verify_v2(raw)` 还核对完整归档、成员范围、零填充和载荷摘要。两者只返回本地策略的副本。
 - 校验不采用包内给出的访问路径、信任源或命令。额外下载地址、发布者授权、启动钩子、重复键、路径变更、超长解压、多重 gzip 流和自行替换摘要都会被拒绝。v1 和 v2 不能混用。
 - `python3 -B tests/sdk.py` 运行 v1、v2 和面板回归。若本地存在 `out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz`，还会对固定摘要的官方包执行实际程序打包、复核及同长度篡改测试。缺少该文件时显示跳过，清单与固件摘要对照仍会执行。
+
+### P3-04 · 两个独立的只读诊断包
+
+内存诊断读取 `/proc/meminfo`，返回内存与交换空间数据。系统运行时间读取 `/proc/uptime`，只输出本次开机以来的整秒数和一个换行符。例如输入 `123.99 449.51` 时输出 `123`，丢弃小数和所有处理器累计的空闲时间。输入为空、字段缺失、多行或数值格式异常时，脚本应以失败状态退出且无输出。脚本不查询网络、地址、设备名或配置。
+
+运行时间脚本位于 [SDK](../../tools/plugin_sdk.py) 的 `UPTIME_V1`，共 418 字节，SHA-256 为 `35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1`。两个诊断包分别打包，分别校验。交换程序、权限、目标路径或运行身份都会被拒绝。即使同时改写程序和包内摘要，也无法通过本地审核表。
+
+[离线回归](../../tests/sdk.py) 使用模拟输入验证已核对摘要的 awk 表达式，不执行包内内容。运行时间的 UID/GID 48732 仅供离线评审，上机前仍需核对冲突。P3-04 的任务运行、超时、停止、互斥和跨插件隔离仍待设备端验证。
 
 ## v1 生成与校验
 

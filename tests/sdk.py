@@ -124,11 +124,11 @@ with tempfile.TemporaryDirectory() as folder:
         cli('verify', package, ok=False)
 
 
-def sample(reviewed, fixture, expected=None):
-    # Execute only the pinned awk expression, with stdin instead of /proc/meminfo.
+def sample(reviewed, fixture, expected=None, source_file=b'/proc/meminfo'):
+    # Execute only the pinned awk expression, with stdin instead of a procfs read.
     # No shell invocation, local device reads, or untrusted packages.
     prefix, marker, rest = reviewed.partition(b"exec awk '")
-    source, suffix, trailing = rest.partition(b"' /proc/meminfo\n")
+    source, suffix, trailing = rest.partition(b"' " + source_file + b"\n")
     assert prefix and marker and suffix and not trailing
     result = subprocess.run(['/usr/bin/awk', source.decode('ascii')], input=fixture,
                             env={'LC_ALL': 'C'}, timeout=3, capture_output=True)
@@ -219,7 +219,8 @@ assert ddns['size'] == int(re.search(r'#define GS_DDNS_BYTES (\d+)', ddns_spec).
 assert ddns['uid'] == ddns['gid'] == int(re.search(r'#define SERVICE_UID (\d+)', ddns_service).group(1))
 assert ddns['permissions'] == ['ddns.config.read', 'public-ipv4.read', 'dns-a.update']
 assert ddns['kind'] == 'service' and ddns['destination'] == 'ddns-go/client' and ddns['mode'] == '0500'
-assert set(sdk.V2_MANIFESTS) == {('memcheck', '1.0'), ('memcheck', '1.1'), ('ddns-go', '6.18.2')}
+assert set(sdk.V2_MANIFESTS) == {('memcheck', '1.0'), ('memcheck', '1.1'),
+                                 ('uptime', '1.0'), ('ddns-go', '6.18.2')}
 for key, document in sdk.V2_MANIFESTS.items():
     rule = sdk.verify_manifest_v2(document)
     assert rule['schema'] == 2 and (rule['id'], rule['version']) == key
@@ -245,6 +246,65 @@ for key, document in sdk.V2_MANIFESTS.items():
     reject(sdk.verify_manifest_v2, document + b'\n')
     rule['permissions'].append('other')
     assert 'other' not in sdk.verify_manifest_v2(document)['permissions']
+
+# Pin the independently reviewed bytes before testing the awk expression.
+# No input from an archive is ever executed.
+uptime = sdk.UPTIME_V1
+uptime_rule = {
+    'schema': 2, 'id': 'uptime', 'name': '系统运行时间', 'version': '1.0',
+    'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
+    'kind': 'diagnostic', 'size': 418,
+    'sha256': '35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1',
+    'permissions': ['uptime.read'], 'uid': 48732, 'gid': 48732,
+    'destination': 'uptime.sh', 'mode': '0600', 'autostart': False,
+    'requires': ['sh', 'awk', 'procfs'],
+}
+assert len(uptime) == uptime_rule['size']
+assert hashlib.sha256(uptime).hexdigest() == uptime_rule['sha256']
+assert sdk.verify_manifest_v2(wire(uptime_rule)) == uptime_rule
+for fixture, expected in (
+        (b'0.01 0.00\n', b'0\n'), (b'123.99 449.51\n', b'123\n'),
+        (b'4294967297.70 123456789123.04\n', b'4294967297\n')):
+    sample(uptime, fixture, expected, b'/proc/uptime')
+for invalid in (b'', b'1\n', b'-1.00 2.00\n', b'1.2 3.45\n', b'2.00 3.00 4.00\n',
+                b'1.99 1.00\n1.99 1.00\n', b'1.50 1.12\nprivate\n', b'1.23 private\n',
+                b'192.0.2.5 1.00\n', b'12345678901.00 1.00\n', b'1.00 2.00\r\n'):
+    sample(uptime, invalid, source_file=b'/proc/uptime')
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    package = root/'uptime.v2.tar.gz'
+    opts = ['--id', 'uptime', '--version', '1.0']
+    assert cli('pack-v2', *opts, package) == uptime_rule
+    assert cli('verify-v2', package) == uptime_rule
+    packed = package.read_bytes()
+    check_archive(packed, {'manifest.json': wire(uptime_rule), 'payload': uptime})
+    check_v2_archive(packed, uptime_rule, uptime)
+    source = root/'uptime.sh'
+    source.write_bytes(uptime)
+    assert cli('pack-v2', *opts, source, root/'copy') == uptime_rule
+    assert (root/'copy').read_bytes() == packed
+    memory_rule = sdk.verify_manifest_v2(sdk.V2_MANIFESTS['memcheck', '1.0'])
+    changed = uptime.replace(b'/proc/uptime', b'/proc/stat  ')
+    assert len(changed) == len(uptime) and changed != uptime
+    source.write_bytes(changed)
+    for args in [(*opts, source), (*opts, SCRIPT), ('--id', 'memcheck', '--version', '1.0'),
+                 ('--id', 'uptime', '--version', '1.1'), ('--id', 'ddns-go', '--version', '6.18.2')]:
+        cli('pack-v2', *args, root/'bad', ok=False)
+        assert not (root/'bad').exists()
+    for rule, body in (
+        (uptime_rule, changed), (uptime_rule, script), (memory_rule, uptime),
+        ({**uptime_rule, 'sha256': hashlib.sha256(changed).hexdigest()}, changed),
+        ({**uptime_rule, 'permissions': memory_rule['permissions']}, uptime),
+        ({**uptime_rule, 'uid': 65534, 'gid': 65534}, uptime),
+        ({**uptime_rule, 'destination': 'memcheck.sh'}, uptime),
+    ):
+        forged = sdk.ustar([('manifest.json', wire(rule)), ('payload', body)])
+        reject(sdk.verify_v2, sdk.compress(forged))
+    reject(sdk.verify_v2, packed + sdk.pack_v2(script, 'memcheck', '1.0'))
+    assert package.read_bytes() == packed
+print('PASS SDK v2 uptime seconds, malformed input rejection, independent pins and cross-plugin isolation')
+
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
