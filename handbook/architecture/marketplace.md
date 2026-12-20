@@ -14,6 +14,7 @@
 | `docs/panels/<id>.tar.gz` | 市场下载的个人面板包，只有 `panel.json` |
 | `docs/plugins/memcheck-1.0.tar.gz` | 首次安装或修复，压缩后 634 字节 |
 | `docs/plugins/memcheck-1.1.tar.gz` | 从有效的 1.0 升级，压缩后 730 字节 |
+| `docs/plugins/uptime-1.0.tar.gz`、`uptime-1.1.tar.gz` | 系统运行时间，分别为 658 和 797 字节。后台也可使用随附版本 |
 | `docs/plugins/memcheck.gs7.json` | [清单 v1](../reference/plugin-sdk.md) 和同一份脚本组成的旧版离线包，当前 938 字节 |
 | `docs/plugins/memcheck-1.1.gs7.json` | 1170 字节的旧版升级包。只允许支持该版本的中心从有效的 1.0 升级，回退使用固件内的 1.0 |
 | `docs/plugins/memcheck.sh` | 单独的设备诊断包，固件固定审核摘要，不能通过面板目录替换 |

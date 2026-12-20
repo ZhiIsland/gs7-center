@@ -14,7 +14,7 @@
 | [ddns-go](https://github.com/jeessy2/ddns-go) | 多服务商动态域名解析 | 禁用独立 Web 页面，配置由中心管理 |
 | [frpc](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/frpc/build.sh) 和 [Tailscale](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/tailscale/build_mtk.sh) | 评估 ARM64 上游版本 | 单独验证资源占用、网络权限和卸载恢复 |
 
-以上是候选功能。接入可执行插件前需逐项核对许可、来源、完整性、权限与回滚，当前市场分发浏览器面板和一个经过固定摘要校验的只读设备插件。
+当前市场提供三款浏览器面板，以及内存诊断和系统运行时间两款只读设备插件，各有 1.0 和 1.1 两版。DDNS-Go 链接上游原包。接入其他可执行插件前需逐项核对许可、来源、完整性、权限与回滚。
 
 ## P8-01 逐包核对
 

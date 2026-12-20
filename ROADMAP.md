@@ -10,7 +10,7 @@
 
 ## 现在能用什么
 
-[四版离线验证](https://github.com/ZhiIsland/gs7-firmware/blob/aee6b2e/docs/validation.md#p4-内置-ddns-go-升级和回退)覆盖有盘和无盘启动、插件恢复和内置 DDNS-Go 双版本切换。可从内置空间安装和运行 DDNS-Go。只有 U 盘上装了程序时，缺盘会拒绝启动并保留设置。整机开机与联网仍待实测。
+[四版离线验证](https://github.com/ZhiIsland/gs7-firmware/blob/2b40bb7/docs/validation.md#p2-在线市场小图标宫格)覆盖有盘和无盘启动、插件恢复和内置 DDNS-Go 双版本切换。可从内置空间安装和运行 DDNS-Go。只有 U 盘上装了程序时，缺盘会拒绝启动并保留设置。整机开机与联网仍待实测。
 
 - [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。后台在线取包前会核对适用版本和上架状态，不影响本地导入。系统运行时间也提供 1.0 和 1.1 压缩包。后台随附两版，断网也可更新、修复和回退。
 - 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、两款诊断插件的显示设置、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
