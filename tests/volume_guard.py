@@ -5,11 +5,12 @@ import os
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'))
-from volume_guard import Registration, Snapshot, probe
+from volume_guard import Registration, Snapshot, migration_fixture, probe
 
 
 def test(root, fd):
@@ -99,3 +100,123 @@ with tempfile.TemporaryDirectory() as folder:
         os.close(fixture)
 print('PASS P6 temporary directory and synthetic snapshots: identity, exact mount, '
       'capacity, read-only, unplug/remount, links, replacement, timeout and cleanup')
+
+
+def test_migration(folder, migrate):
+    root = Path(folder)
+    src = root / 'internal' / 'memcheck' / 'sample.json'
+    src.parent.mkdir(parents=True)
+    data = b'[1024,512,256,0]'
+    src.write_bytes(data)
+    src.chmod(0o600)
+    mount = root / 'volume-a'
+    plugin = mount / 'gs7-plugins' / 'memcheck'
+    plugin.mkdir(parents=True)
+    target = plugin / src.name
+    reg = Registration('registered-01', mount.name, 'device-A', plugin.name,
+                       mount.stat().st_ino, plugin.stat().st_ino)
+    snap = Snapshot(reg.volume_id, reg.mount, reg.device, 1, True, len(data) + 128)
+
+    def check(after=lambda: snap, before=snap, registration=reg, stopped=True):
+        return migrate(registration, before, after, 128, stopped=stopped)
+
+    assert check(stopped=False) == 'busy'
+    for name in ('demo', 'ddns-go', '../memcheck'):
+        assert check(registration=replace(reg, plugin=name)) == 'invalid'
+    for other, reason in [(None, 'absent'), (replace(snap, generation=2), 'mismatch'),
+                          (replace(snap, device='other'), 'mismatch'),
+                          (replace(snap, writable=False), 'readonly'),
+                          (replace(snap, available=snap.available - 1), 'capacity')]:
+        if other is None or other.generation == 1:
+            assert check(before=other) == reason
+        assert check(lambda: other) == reason
+        assert not list(plugin.iterdir()) and src.read_bytes() == data
+
+    extra = src.with_name('service.json')
+    extra.write_bytes(b'{}')
+    assert check() == 'unsafe'
+    extra.unlink()
+    for malformed in (b'{}', b'[1,2,0,0]', b'[1,true,0,0]', b'["text",1,0,0]', b'X' * 129):
+        src.write_bytes(malformed)
+        assert check() == 'unsafe'
+    src.write_bytes(data)
+    held = root / 'held'
+    src.rename(held)
+    src.symlink_to(held)
+    assert check() == 'unsafe'
+    src.unlink()
+    os.link(held, src)
+    assert check() == 'unsafe'
+    held.unlink()
+    target.symlink_to(src)
+    assert check() == 'exists' and target.is_symlink()
+    target.unlink()
+
+    def concurrent():
+        assert check() == 'busy'
+        return None
+
+    assert check(concurrent) == 'absent'
+
+    def swap():
+        plugin.rename(held)
+        plugin.mkdir()
+        return snap
+
+    assert check(swap) == 'unsafe' and not list(plugin.iterdir()) and not list(held.iterdir())
+    plugin.rmdir()
+    held.rename(plugin)
+
+    def corrupt():
+        pending, = plugin.glob('.pending-*')
+        pending.write_bytes(b'[1024,511,256,0]')
+        return snap
+
+    assert check(corrupt) == 'changed'
+
+    def edit():
+        src.write_bytes(b'[1024,511,256,0]')
+        return snap
+
+    assert check(edit) == 'changed'
+    src.write_bytes(data)
+
+    def race():
+        target.write_bytes(b'existing')
+        return snap
+
+    assert check(race) == 'exists' and target.read_bytes() == b'existing'
+    target.unlink()
+    with patch('volume_guard.os.write', return_value=1):
+        assert check() == 'incomplete'
+    with patch('volume_guard.os.fsync', side_effect=OSError):
+        assert check() == 'unsafe'
+    assert not list(plugin.iterdir()) and src.read_bytes() == data
+
+    # Exit after the copy was synced but before publication. Pending files
+    # are never treated as complete or overwritten on a subsequent attempt.
+    pid = os.fork()
+    if not pid:
+        try:
+            check(lambda: os._exit(37))
+        finally:
+            os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 37
+    pending, = plugin.glob('.pending-*')
+    assert pending.read_bytes() == data and not target.exists() and src.read_bytes() == data
+    assert check() == 'committed'
+    assert target.read_bytes() == src.read_bytes() == pending.read_bytes() == data
+    assert not target.samefile(src) and not target.samefile(pending)
+    assert check() == 'exists'
+    target.unlink()
+    with patch('volume_guard.os.fsync', side_effect=[None, OSError]):
+        assert check() == 'uncertain'
+    assert target.read_bytes() == src.read_bytes() == data
+    assert check() == 'exists'
+
+
+with migration_fixture() as (folder, migrate):
+    test_migration(folder, migrate)
+assert not Path(folder).exists()
+print('PASS P6-08 synthetic memcheck sample: scope, identity, reserve, links, copy verification, '
+      'interrupted publication, retry, no overwrite and source retention')

@@ -194,3 +194,114 @@ with tempfile.TemporaryDirectory() as folder:
     for bad in [raw, b'{}', b'x' * 4097, panel.read_bytes().replace(b'cpu-pulse', b'memcheck')]:
         reject(sdk.pack_panel, bad)
 print('PASS deterministic USTAR, CLI, panel isolation, bounded gzip and tamper rejection')
+
+
+# v2 stays separate from the browser, marketplace and device installers.
+def check_v2_archive(raw, manifest, payload):
+    with tarfile.open(fileobj=io.BytesIO(raw), mode='r:gz') as tar:
+        assert tar.getnames() == ['manifest.json', 'payload']
+        for member in tar:
+            assert member.type == tarfile.REGTYPE and member.mode == 0o644
+            assert member.uid == member.gid == member.mtime == 0
+        assert tar.extractfile('manifest.json').read() == wire(manifest)
+        assert tar.extractfile('payload').read() == payload
+    assert sdk.verify_v2(raw) == manifest
+    reject(sdk.verify, raw)
+
+
+installer = (ROOT/'tools/ddns_install.c').read_text()
+ddns_spec = (ROOT/'src/ddns_spec.h').read_text()
+ddns_service = (ROOT/'src/ddns_service.h').read_text()
+digest_bytes = re.search(r'expected\[32\]\s*=\s*\{([^}]+)\}', installer).group(1)
+ddns = sdk.verify_manifest_v2(sdk.V2_MANIFESTS['ddns-go', '6.18.2'])
+assert ddns['sha256'] == bytes(int(v, 16) for v in digest_bytes.split(',')).hex()
+assert ddns['size'] == int(re.search(r'#define GS_DDNS_BYTES (\d+)', ddns_spec).group(1))
+assert ddns['uid'] == ddns['gid'] == int(re.search(r'#define SERVICE_UID (\d+)', ddns_service).group(1))
+assert ddns['permissions'] == ['ddns.config.read', 'public-ipv4.read', 'dns-a.update']
+assert ddns['kind'] == 'service' and ddns['destination'] == 'ddns-go/client' and ddns['mode'] == '0500'
+assert set(sdk.V2_MANIFESTS) == {('memcheck', '1.0'), ('memcheck', '1.1'), ('ddns-go', '6.18.2')}
+for key, document in sdk.V2_MANIFESTS.items():
+    rule = sdk.verify_manifest_v2(document)
+    assert rule['schema'] == 2 and (rule['id'], rule['version']) == key
+    assert rule['arch'] == 'aarch64' and rule['model'] == 'GS7'
+    assert rule['firmware'] == '3.0.0.6.102_58624' and rule['autostart'] is False
+    if rule['id'] == 'memcheck':
+        v1 = meta if rule['version'] == '1.0' else upgrade_meta
+        assert rule['sha256'] == v1['sha256'] and rule['size'] == v1['size']
+        assert rule['uid'] == rule['gid'] == 65534 and rule['permissions'] == ['meminfo.read']
+        assert rule['destination'] == 'memcheck.sh' and rule['mode'] == '0600'
+    for field, value in (
+        ('id', '../memcheck'), ('version', 'latest'), ('model', 'GS7_Air'),
+        ('arch', 'armv7'), ('firmware', '*'), ('schema', 2.0), ('size', True),
+        ('sha256', '0'*64), ('permissions', rule['permissions'] + ['root']),
+        ('permissions', []), ('requires', []), ('autostart', True), ('uid', 0),
+        ('gid', 0), ('mode', '0777'), ('destination', '../client'),
+        ('destination', '/jffs/scripts/services-start'), ('kind', 'shell'),
+        ('url', 'https://example.invalid/'), ('command', 'echo x'),
+        ('hooks', ['postinstall']), ('trusted', True), ('publisher', 'external'),
+    ):
+        reject(sdk.verify_manifest_v2, wire({**rule, field: value}))
+    reject(sdk.verify_manifest_v2, document.replace(b'"uid":', b'"uid":0,"uid":'))
+    reject(sdk.verify_manifest_v2, document + b'\n')
+    rule['permissions'].append('other')
+    assert 'other' not in sdk.verify_manifest_v2(document)['permissions']
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    for source, version in ((SCRIPT, '1.0'), (upgrade_path, '1.1')):
+        package = root / f'memcheck-{version}.v2.tar.gz'
+        options = ['--id', 'memcheck', '--version', version]
+        result = cli('pack-v2', source, package, *options)
+        assert result == cli('verify-v2', package)
+        payload = source.read_bytes()
+        packed = package.read_bytes()
+        assert packed == sdk.pack_v2(payload, 'memcheck', version)
+        check_v2_archive(packed, result, payload)
+        cli('pack-v2', source, package, *options, ok=False)
+        assert package.read_bytes() == packed
+        cli('verify', package, ok=False)
+        reject(sdk.verify_v2, sdk.pack_tar(payload, version=version))
+        reject(sdk.verify_v2, sdk.pack(payload, version=version))
+        reject(sdk.verify_v2, packed + packed)
+        reject(sdk.verify_v2, packed[:-1])
+        reject(sdk.verify_v2, packed + b'\0')
+        tar = gzip.decompress(packed)
+        for altered in (
+            tar.replace(b'meminfo.read', b'meminfo.exec'),
+            tar.replace(b'memcheck.sh', b'../other.sh'),
+            tar.replace(b'awk', b'xxx'),
+            tar.replace(b'payload', b'../data'),
+            tar[:-1] + b'x', tar + tar, tar[1024:] + tar[:1024],
+        ):
+            reject(sdk.verify_v2, gzip.compress(altered, mtime=0))
+        for extra in ({'url': 'https://example.invalid'}, {'command': 'echo x'}, {'uid': 0}):
+            forged = sdk.ustar([('manifest.json', wire({**result, **extra})), ('payload', payload)])
+            reject(sdk.verify_v2, sdk.compress(forged))
+    for plugin_id, version in (('memcheck', '9'), ('ddns-go', '6.18.2'), ('other', '1.0')):
+        cli('pack-v2', SCRIPT, root/'bad', '--id', plugin_id, '--version', version, ok=False)
+        assert not (root/'bad').exists()
+    reject(sdk.verify_v2, gzip.compress(bytes(sdk.V2_TAR_LIMIT+1), mtime=0))
+    reject(sdk.verify_v2, bytes(sdk.V2_PACKAGE_LIMIT+1))
+    reject(sdk.verify_v2, sdk.pack_panel((ROOT/'docs/panels/cpu-pulse.json').read_bytes()))
+    print('PASS SDK v2 pins, CLI, v1 isolation, permission, destination, command and source rejection')
+
+    release = ROOT/'out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz'
+    if release.is_file():
+        from ddns_runtime import ARCHIVE_SHA
+        official = sdk.read_file(release, 4319464)
+        assert hashlib.sha256(official).hexdigest() == ARCHIVE_SHA
+        reject(sdk.verify_v2, official)
+        payload = gzip.decompress(official)[23552:23552 + ddns['size']]
+        source = root/'ddns-go'
+        source.write_bytes(payload)
+        package = root/'ddns-go.v2.tar.gz'
+        options = ['--id', 'ddns-go', '--version', '6.18.2']
+        assert cli('pack-v2', source, package, *options) == ddns
+        assert cli('verify-v2', package) == ddns
+        check_v2_archive(package.read_bytes(), ddns, payload)
+        source.write_bytes(b'X' + payload[1:])
+        cli('pack-v2', source, root/'bad', *options, ok=False)
+        assert not (root/'bad').exists()
+        print('PASS SDK v2 pinned DDNS-Go executable round trip and modified file rejection')
+    else:
+        print('SKIP SDK v2 DDNS-Go positive test, local release unavailable')

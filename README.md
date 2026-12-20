@@ -46,13 +46,13 @@
 
 ## 项目计划
 
-当前优先验证固件能否从干净环境重复构建，以及设备出现故障时如何恢复。内存诊断已支持升级与离线回退。[DDNS-Go](handbook/guide.md#ddns-go) 可离线安装，由 HTTPS 后台管理 DNSPod 或 Cloudflare 的单条 A 记录，默认停用。[外置插件目录和虚拟内存](handbook/reference/usb.md)仅按需手动使用。这些功能仍需实机验收。
+当前优先验证固件能否从干净环境重复构建，以及设备出现故障时如何恢复。内存诊断已支持升级与离线回退。[DDNS-Go](handbook/guide.md#ddns-go) 支持 HTTPS 后台在线安装或选择官方压缩包，可管理 DNSPod 或 Cloudflare 的单条 A 记录，默认停用。[外置插件目录和虚拟内存](handbook/reference/usb.md)仅按需手动使用。这些功能仍需实机验收。
 
 [查看项目计划与进度](ROADMAP.md)
 
 ## 参与项目
 
-欢迎[提交问题或插件建议](https://github.com/ZhiIsland/gs7-center/issues)。后台设备包入口仅接受内存诊断，DDNS-Go 使用独立离线安装器，暂不支持直接安装 Koolshare 压缩包。
+欢迎[提交问题或插件建议](https://github.com/ZhiIsland/gs7-center/issues)。后台设备包入口仅接受内存诊断，DDNS-Go 在中心工具中单独安装和卸载，暂不支持直接安装 Koolshare 压缩包。
 
 [插件上架规则](PLUGIN_POLICY.md) · [贡献指南](CONTRIBUTING.md) · [开发文档](handbook/README.md)
 

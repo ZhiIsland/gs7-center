@@ -1,4 +1,4 @@
-"""Build and verify GS7 diagnostic envelopes offline. Never execute a payload."""
+"""Build and verify reviewed GS7 packages offline. Never execute a payload."""
 import argparse
 import gzip
 import hashlib
@@ -166,6 +166,96 @@ def verify(raw):
     return approved(plugin_id, version).copy()
 
 
+# P4-04 is a separate, offline-only format. The catalog and archive cannot
+# supply policy. Compare canonical bytes, including field order and types.
+V2_PACKAGE_LIMIT = 5 * 1024 * 1024
+V2_TAR_LIMIT = 11 * 1024 * 1024
+V2_MANIFESTS = {
+    ('memcheck', m['version']): wire({
+        **m, 'schema': 2, 'permissions': ['meminfo.read'], 'uid': 65534, 'gid': 65534,
+        'destination': 'memcheck.sh', 'mode': '0600', 'autostart': False,
+        'requires': ['sh', 'awk', 'procfs'],
+    }) for m in (REVIEWED['memcheck'], UPGRADE)
+}
+V2_MANIFESTS['ddns-go', '6.18.2'] = wire({
+    'schema': 2, 'id': 'ddns-go', 'name': 'DDNS-Go', 'version': '6.18.2',
+    'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
+    'kind': 'service', 'size': 10879138,
+    'sha256': '0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b',
+    'permissions': ['ddns.config.read', 'public-ipv4.read', 'dns-a.update'],
+    'uid': 48731, 'gid': 48731, 'destination': 'ddns-go/client', 'mode': '0500',
+    'autostart': False, 'requires': ['ddns-supervisor', 'ca-certificates'],
+})
+
+
+def verify_manifest_v2(raw):
+    """Return only a fresh copy of an approved manifest, never parsed input."""
+    for approved_bytes in V2_MANIFESTS.values():
+        if raw == approved_bytes:
+            return json.loads(approved_bytes)
+    raise ValueError('v2 清单不符合本地审核策略')
+
+
+def _v2_header(name, size):
+    info = tarfile.TarInfo(name)
+    info.size = size
+    info.mode = 0o644
+    return info.tobuf(format=tarfile.USTAR_FORMAT)
+
+
+def _v2_layout(manifest):
+    head = _v2_header('manifest.json', len(manifest)) + manifest
+    head += bytes(-len(head) % tarfile.BLOCKSIZE)
+    size = json.loads(manifest)['size']
+    head += _v2_header('payload', size)
+    # Round the end of the payload up to a block, include two end markers,
+    # then pad to a full USTAR record.
+    end = len(head) + size
+    total = end + (-end % tarfile.BLOCKSIZE) + 2 * tarfile.BLOCKSIZE
+    total += -total % tarfile.RECORDSIZE
+    if total > V2_TAR_LIMIT:
+        raise ValueError('v2 归档超过解压上限')
+    return head, size, bytes(total - end)
+
+
+def _v2_payload(meta, data):
+    if len(data) != meta['size'] or hashlib.sha256(data).hexdigest() != meta['sha256']:
+        raise ValueError('程序大小或摘要与本地审核版本不一致')
+
+
+def pack_v2(payload, plugin_id, version):
+    manifest = V2_MANIFESTS.get((plugin_id, version))
+    if not manifest:
+        raise ValueError('未审核的 v2 插件或版本')
+    _v2_payload(verify_manifest_v2(manifest), payload)
+    head, _, tail = _v2_layout(manifest)
+    raw = gzip.compress(head + payload + tail, compresslevel=9, mtime=0)
+    if len(raw) > V2_PACKAGE_LIMIT:
+        raise ValueError('v2 压缩包过大')
+    return raw
+
+
+def verify_v2(raw):
+    """Verify a complete v2 package without following any member paths."""
+    if not 0 < len(raw) <= V2_PACKAGE_LIMIT or raw[:8] != b'\x1f\x8b\x08\0\0\0\0\0':
+        raise ValueError('v2 压缩包长度或格式错误')
+    stream = zlib.decompressobj(31)
+    try:
+        data = stream.decompress(raw, V2_TAR_LIMIT + 1)
+    except zlib.error as exc:
+        raise ValueError('v2 压缩数据损坏') from exc
+    if len(data) > V2_TAR_LIMIT or not stream.eof or stream.unused_data:
+        raise ValueError('v2 归档超过限制或包含多余数据')
+    for manifest in V2_MANIFESTS.values():
+        head, size, tail = _v2_layout(manifest)
+        if (len(data) == len(head) + size + len(tail)
+                and data.startswith(head) and data.endswith(tail)):
+            meta = verify_manifest_v2(manifest)
+            _v2_payload(meta, memoryview(data)[len(head):len(head) + size])
+            return meta
+    raise ValueError('v2 归档与本地审核策略不符')
+
+
 def read_file(path, limit):
     # No implicit archive extraction, remote fetch, device or FIFO reads.
     if not stat.S_ISREG(path.lstat().st_mode):
@@ -191,9 +281,23 @@ def main():
     panel.add_argument('output', type=Path)
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
+    build2 = commands.add_parser('pack-v2', help='按本地策略封装 v2 离线测试包')
+    build2.add_argument('payload', type=Path)
+    build2.add_argument('output', type=Path)
+    build2.add_argument('--id', required=True)
+    build2.add_argument('--version', required=True)
+    check2 = commands.add_parser('verify-v2', help='仅校验 v2 离线测试包，不安装')
+    check2.add_argument('package', type=Path)
     args = cli.parse_args()
     try:
-        if args.command == 'pack-panel':
+        if args.command == 'pack-v2':
+            policy = V2_MANIFESTS.get((args.id, args.version))
+            meta = verify_manifest_v2(policy)
+            raw = pack_v2(read_file(args.payload, meta['size']), args.id, args.version)
+            verify_v2(raw)
+        elif args.command == 'verify-v2':
+            meta = verify_v2(read_file(args.package, V2_PACKAGE_LIMIT))
+        elif args.command == 'pack-panel':
             data = read_file(args.panel, PACKAGE_LIMIT)
             raw = pack_panel(data)
             meta = json.loads(data)
@@ -203,7 +307,7 @@ def main():
             meta = verify(raw)
         else:
             meta = verify(read_file(args.package, PACKAGE_LIMIT))
-        if args.command != 'verify':
+        if args.command in ('pack', 'pack-panel', 'pack-v2'):
             with args.output.open('xb') as out:
                 out.write(raw)
     except (OSError, ValueError) as exc:

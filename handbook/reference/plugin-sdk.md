@@ -1,10 +1,36 @@
-# GS7 设备插件 SDK · 清单 v1
+# GS7 设备插件 SDK · 清单 v1 与 v2 离线校验
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-这批 SDK 提供本地打包和校验，目标是让同一份已审核的内存诊断 1.0 或 1.1 脚本生成结构固定、可逐字节核对的 USTAR 内容。工具不下载、安装或运行脚本。当前只支持 GS7 标准版的这一种按需诊断，未开放常驻服务和通用第三方代码。
+SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 增加了独立的 v2 离线实验，检验诊断脚本和常驻服务能否采用同一套受审清单规则。v2 包尚未接入市场或路由器。
 
-## 生成与校验
+## P4-04 · v2 离线测试包
+
+在中心仓根目录运行下列命令。使用仓库外的新文件名，已有文件不会被覆盖。DDNS-Go 例子假定已通过[离线准备](../guide.md#ddns-go)取得 Linux ARM64 的原始程序。
+
+```sh
+python3 -B tools/plugin_sdk.py pack-v2 --id memcheck --version 1.1 docs/plugins/memcheck-1.1.sh ../memcheck.v2.tar.gz
+python3 -B tools/plugin_sdk.py verify-v2 ../memcheck.v2.tar.gz
+python3 -B tools/plugin_sdk.py pack-v2 --id ddns-go --version 6.18.2 ../ddns-go.prepared ../ddns-go.v2.tar.gz
+python3 -B tools/plugin_sdk.py verify-v2 ../ddns-go.v2.tar.gz
+```
+
+`pack-v2` 必须明确选择插件 ID 和版本。输入为本机普通文件，内存诊断使用审核脚本，DDNS-Go 使用解压后的原始可执行文件。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
+
+| 本地审核项 | 运行身份 UID/GID | 声明权限与依赖 | 唯一目标和文件权限 |
+|---|---|---|---|
+| memcheck 1.0、1.1 | 65534 / 65534 | `meminfo.read`，依赖 sh、awk、procfs | `memcheck.sh`，0600 |
+| ddns-go 6.18.2 | 48731 / 48731 | `ddns.config.read`、`public-ipv4.read`、`dns-a.update`，依赖专用监管器和 CA 证书 | `ddns-go/client`，0500 |
+
+目标字段固定相对于内置 `/jffs/.gs7-center/`。身份指插件运行时的用户和组，文件由安装器管理。所有条目限定 GS7 标准版、`aarch64`、`3.0.0.6.102_58624` 和 `autostart=false`。这些声明仅用于审核，工具不会授权或实施运行时隔离，也不会检测设备上是否存在依赖或剩余空间。
+
+- 内存诊断沿用下方 v1 两个版本各自的原始脚本长度和摘要。DDNS-Go 原始程序为 10,879,138 字节，SHA-256 为 `0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b`。
+- v2 是单个 gzip 流，压缩上限 5 MiB，解压上限 11 MiB。USTAR 只含两个普通成员，顺序为 `manifest.json` 和 `payload`，归档模式 0644，uid、gid、mtime 为 0。两版内存诊断解压后各 10,240 字节，DDNS-Go 为 10,885,120 字节。归档模式与目标文件权限分开核对。
+- [本地策略](../../tools/plugin_sdk.py)固定清单的全部字段、类型、顺序与内容。清单使用紧凑 UTF-8 JSON 加一个 LF。Python 接口 `verify_manifest_v2(raw)` 只匹配清单，`verify_v2(raw)` 还核对完整归档、成员范围、零填充和载荷摘要。两者只返回本地策略的副本。
+- 校验不采用包内给出的访问路径、信任源或命令。额外下载地址、发布者授权、启动钩子、重复键、路径变更、超长解压、多重 gzip 流和自行替换摘要都会被拒绝。v1 和 v2 不能混用。
+- `python3 -B tests/sdk.py` 运行 v1、v2 和面板回归。若本地存在 `out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz`，还会对固定摘要的官方包执行实际程序打包、复核及同长度篡改测试。缺少该文件时显示跳过，清单与固件摘要对照仍会执行。
+
+## v1 生成与校验
 
 在中心仓根目录运行 [Python 工具](../../tools/plugin_sdk.py)，只需要 Python 3.9 或更高版本的标准库。输出路径必须尚不存在。检查失败时命令返回非零，成功时输出已核对的清单。
 
@@ -24,7 +50,7 @@ python3 tests/package_upgrade.py
 
 打包读取显式指定的普通文件，拒绝符号链接。`pack` 默认输出 `.tar.gz` 压缩包，仅显式指定 `.gs7.json` 后缀时输出旧格式。`verify` 自动识别这两种设备包，不接受个人面板。1.0 原始脚本使用 LF，634 字节，生成的 `memcheck.gs7.json` 共 938 字节。用文本编辑器保存、换行转换或重新缩进可能破坏包格式。
 
-## 市场压缩包
+## v1 市场压缩包
 
 每个包最多 4096 字节。SDK 使用单个 gzip 数据流，mtime 为 0，解压后为 10,240 字节的 USTAR。成员均为普通文件，权限 0644，uid、gid、mtime 为 0，属主和组名留空。压缩库可能影响 gzip 字节，网页展示的 SHA-256 针对实际发布的压缩包。
 
@@ -33,9 +59,9 @@ python3 tests/package_upgrade.py
 | 内存诊断 | `manifest.json` 为下面清单的紧凑 UTF-8 JSON，末尾一个 LF。第二个成员 `memcheck.sh` 是审核脚本的原始字节 | 校验完整 USTAR，包括头、顺序和零填充。浏览器只提交审核脚本，设备另查长度与摘要 |
 | 个人面板 | 仅 `panel.json`，保留面板源文件的原始字节 | `pack-panel` 检查面板字段与大小。`tests/catalog.py` 比对目录与发布文件。只写入浏览器存储 |
 
-DDNS-Go 上游压缩包走[专用离线准备](../guide.md#ddns-go)，不属于此 SDK。
+DDNS-Go 上游压缩包走[专用离线准备](../guide.md#ddns-go)，不属于 v1 设备包。
 
-## 兼容的 JSON 设备包
+## v1 兼容的 JSON 设备包
 
 文件是单个 UTF-8 JSON 对象，含最终换行在内最多 4096 字节。顶层只接受两个键，顺序为 `manifest`、`script`。前者为下表规定的对象，后者为原始脚本的完整字符串。解码后保留脚本自身的末尾 LF。包内没有路径、外部下载地址、命令参数或其他文件。
 
@@ -56,7 +82,7 @@ DDNS-Go 上游压缩包走[专用离线准备](../guide.md#ddns-go)，不属于�
 
 1.1 只变更 version、size（853 字节）和 sha256（`737a4a9506cd3513fbbf94cd7868315fb6f3218aa47e9d14a33b6ecb0edf0d72`）。使用 `upgrade:memcheck` 后跟换行与 1.1 脚本，从有效的 1.0 升级。使用 `rollback:memcheck` 从 1.1 恢复内置的 1.0。状态字段 `memcheckVersion` 表示校验所得版本，`memcheckRollback` 为 1 时可回退。
 
-## 审核边界
+## v1 审核边界
 
 1. [工具](../../tools/plugin_sdk.py) 对设备包只接受本地 `REVIEWED` 或 `UPGRADE` 中的精确清单，按脚本字节计算长度和摘要，再重建规范包。缺失、重复、额外字段、错误平台、脚本篡改及不规范编码都会被拒绝。自行改写包内摘要也不能通过。
 2. 清单不赋予执行权限。管理页在安装或修复前解出脚本文本，只向设备提交对应动作及原始脚本。设备仍以[固件内的固定长度和摘要](../../src/package.h)独立校验。只有用户另行发起运行请求才执行已审脚本。
@@ -71,4 +97,4 @@ DDNS-Go 上游压缩包走[专用离线准备](../guide.md#ddns-go)，不属于�
 | 内置模块开关 | 设备端固定 ID。status 查询，on 和 off 修改对应状态位 | tests/api.py |
 | 内存诊断 | install:memcheck 后跟换行及原始文件。repair:memcheck 后跟换行及同版原始文件，仅用于替换已损坏的受信路径下的普通文件。安装与修复均不执行脚本。异步入口与状态字段见[后台任务](../architecture/plugin-system.md)。兼容入口 run:memcheck 返回总内存、可用内存、Swap 总量和空闲量，单位 KiB。remove:memcheck 删除 | tests/arm.sh 与 src/package.h |
 
-设备请求约束见[安全规范](../architecture/security.md)。P4 需在实现第二类设备包之前评审清单格式、平台兼容范围、权限、来源校验、升级事务、撤销和回滚。不能用可执行脚本替代面板，也不能按目录内容直接执行代码。
+设备请求约束见[安全规范](../architecture/security.md)。v2 接入设备前仍需按 [Q04](../planning/pending-decisions.md) 评审发布者信任、撤销与升级回滚，并完成设备端独立校验和故障演练。不能用可执行脚本替代面板，也不能按目录内容直接执行代码。

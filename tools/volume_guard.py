@@ -1,16 +1,22 @@
 """P6 host-only model for a single, optional external plugin data directory.
 
 The caller opens a private temporary fixture directory. All mount information
-is synthetic. This module neither discovers volumes nor creates or writes files.
+is synthetic. probe is read-only. migration_fixture writes only synthetic
+memcheck data inside its own temporary directory. Never run on a router.
 An "eligible" result describes two samples only; it grants no future path access.
 The single-threaded POSIX test harness owns its child and its SIGCHLD handling.
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
+import fcntl
+import json
 import math
 import os
 import re
+import secrets
 import signal
 import stat
+import tempfile
 import time
 from typing import Optional
 
@@ -53,14 +59,12 @@ def _directory_ok(info, device):
             and info.st_uid == os.geteuid() and info.st_mode & 0o722 == 0o700)
 
 
-def _check_tree(root_fd, registration):
+@contextmanager
+def _walk(root_fd, parts):
     info = os.fstat(root_fd)
     if not _directory_ok(info, info.st_dev):
-        return False
-    # Never resolve a path supplied by a snapshot. Walk reviewed components
-    # beneath pinned descriptors, disallowing symlinks at every level.
-    parts = ((registration.mount, registration.mount_inode),
-             ('gs7-plugins', None), (registration.plugin, registration.plugin_inode))
+        raise OSError('unsafe fixture')
+    # Walk reviewed components beneath pinned descriptors, without symlinks.
     current = os.dup(root_fd)
     try:
         for name, expected in parts:
@@ -69,12 +73,17 @@ def _check_tree(root_fd, registration):
             current = child
             item = os.fstat(current)
             if not _directory_ok(item, info.st_dev):
-                return False
+                raise OSError('unsafe directory')
             if expected is not None and item.st_ino != expected:
-                return False
-        return True
+                raise OSError('unsafe directory')
+        yield current
     finally:
         os.close(current)
+
+
+def _plugin_tree(root_fd, reg):
+    return _walk(root_fd, ((reg.mount, reg.mount_inode), ('gs7-plugins', None),
+                           (reg.plugin, reg.plugin_inode)))
 
 
 def _inspect(root_fd, reg, before, after, required, reserve, stall):
@@ -98,8 +107,8 @@ def _inspect(root_fd, reg, before, after, required, reserve, stall):
             return 'capacity'
         if stall:
             time.sleep(5)  # Synthetic blocked probe. Never attempt actual device I/O.
-        if not _check_tree(root_fd, reg):
-            return 'unsafe'
+        with _plugin_tree(root_fd, reg):
+            pass
     return 'eligible'
 
 
@@ -147,3 +156,119 @@ def probe(root_fd: int, registration: Registration, before: Optional[Snapshot],
         return 'timeout'
     code = os.waitstatus_to_exitcode(status)
     return _OUTCOMES[code] if 0 <= code < len(_OUTCOMES) else 'unavailable'
+
+
+_SAMPLE = 'sample.json'
+
+
+def _read_sample(directory, name):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_dev != os.fstat(directory).st_dev
+                or info.st_uid != os.geteuid() or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 128):
+            raise OSError('unsafe sample')
+        data = os.read(fd, 129)
+        if len(data) != info.st_size:
+            raise OSError('partial read')
+        return info.st_ino, data
+    finally:
+        os.close(fd)
+
+
+def _source(root):
+    # Fixture only. memcheck has no persistent data today. Accept exactly
+    # four synthetic KiB counters, never settings, logs or executable files.
+    with _walk(root, (('internal', None), ('memcheck', None))) as directory:
+        if os.listdir(directory) != [_SAMPLE]:
+            raise OSError('unexpected source contents')
+        inode, data = _read_sample(directory, _SAMPLE)
+        values = json.loads(data.decode('ascii'))
+        if (type(values) is not list or len(values) != 4 or not all(map(_number, values))
+                or values[1] > values[0] or values[3] > values[2]):
+            raise ValueError('invalid counters')
+        return os.fstat(directory).st_ino, inode, data
+
+
+def _copy_sample(root, dest, reg, before, resample, reserve, source):
+    data = source[2]
+    name = '.pending-' + secrets.token_hex(12)
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=dest)
+    published = False
+    try:
+        staged = os.fstat(fd)
+    except OSError:
+        os.close(fd)
+        return 'unsafe'
+    try:
+        try:
+            if os.write(fd, data) != len(data):
+                return 'incomplete'
+            os.fsync(fd)
+            after = resample()
+            outcome = _inspect(root, reg, before, after, len(data), reserve, False)
+            if outcome != 'eligible':
+                return outcome
+            if _source(root) != source or _read_sample(dest, name) != (staged.st_ino, data):
+                return 'changed'
+            # Single-file commit. link fails atomically if any destination
+            # already exists. A crash before publication leaves only a pending file.
+            try:
+                os.link(name, _SAMPLE, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
+            except FileExistsError:
+                return 'exists'
+            published = True
+        finally:
+            try:
+                if os.path.samestat(staged, os.stat(name, dir_fd=dest, follow_symlinks=False)):
+                    os.unlink(name, dir_fd=dest)
+            finally:
+                os.close(fd)
+        os.fsync(dest)
+    except OSError:
+        return 'uncertain' if published else 'unsafe'
+    return 'committed'
+
+
+@contextmanager
+def migration_fixture():
+    """Yield a new temporary root and a simulator. No path or device input.
+
+    stopped and the two snapshots are synthetic. Publication demonstrates
+    only a verified copy, never a runtime switch or deletion of internal data.
+    """
+    with tempfile.TemporaryDirectory(prefix='gs7-pool-') as folder:
+        root = os.open(folder, _OPEN)
+
+        def migrate(reg, before, resample, reserve, *, stopped):
+            if root is None or not isinstance(reg, Registration) or reg.plugin != 'memcheck':
+                return 'invalid'
+            if stopped is not True:
+                return 'busy'
+            try:
+                lock = os.open('.', _OPEN, dir_fd=root)
+            except OSError:
+                return 'unsafe'
+            try:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return 'busy'
+                source = _source(root)
+                outcome = _inspect(root, reg, before, before, len(source[2]), reserve, False)
+                if outcome != 'eligible':
+                    return outcome
+                with _plugin_tree(root, reg) as dest:
+                    return _copy_sample(root, dest, reg, before, resample, reserve, source)
+            except (OSError, ValueError):
+                return 'unsafe'
+            finally:
+                os.close(lock)
+
+        try:
+            yield folder, migrate
+        finally:
+            os.close(root)
+            root = None
