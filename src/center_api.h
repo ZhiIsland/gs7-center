@@ -74,27 +74,26 @@ static int gs_settings_root(char *path,struct stat *base){
 #endif
  return fd;
 }
-static int gs_settings_room(int fd,int staging,long long *available,long long *required){
- struct statvfs fs;
- if(fstatvfs(fd,&fs)||!fs.f_frsize||(fs.f_flag&ST_RDONLY)||fs.f_bavail>fs.f_blocks)return 0;
- unsigned long long unit=fs.f_frsize,reserve=4096ULL*1024;
- unsigned long long need=reserve/unit+(reserve%unit!=0)+staging;
- if(fs.f_bavail>(~0ULL)/unit||need>(~0ULL-1023)/unit)return 0;
- if(available)*available=fs.f_bavail*unit/1024;
- if(required)*required=(need*unit+1023)/1024;
- return fs.f_bavail>=need;
+static unsigned long long gs_settings_blocks(unsigned long long unit,int staging){
+ const unsigned long long reserve=4096ULL*1024;
+ return reserve/unit+(reserve%unit!=0)+staging;
 }
-static void gs_settings_status(FILE *stream){
- char path[]=GS_HOME,*name=strrchr(path,'/');
- struct stat base;
+static int gs_settings_room(int fd,int staging){
+ struct statvfs fs;
+ if(fstatvfs(fd,&fs)||!fs.f_frsize||(fs.f_flag&ST_RDONLY)||fs.f_bavail>fs.f_blocks||
+    fs.f_frsize>UINT_MAX||fs.f_blocks>LLONG_MAX/fs.f_frsize)return 0;
+ return fs.f_bavail>=gs_settings_blocks(fs.f_frsize,staging);
+}
+static void gs_settings_status(FILE *stream,const struct gs_capacity *space){
  long long available=-1,required=-1;
- if(name&&name!=path){
-  *name=0;
-  int fd=gs_settings_root(path,&base);
-  if(fd>=0){
-   gs_settings_room(fd,1,&available,&required);
-   close(fd);
-  }
+ int valid=space->unit!=0;
+#ifdef GS_DDNS_JFFS
+ struct stat system_root;
+ valid=valid&&geteuid()==0&&!stat("/",&system_root)&&space->device!=system_root.st_dev;
+#endif
+ if(valid){
+  available=space->free_kib;
+  required=(gs_settings_blocks(space->unit,1)*space->unit+1023)/1024;
  }
  fprintf(stream,",\"settingsRestore\":true,\"settingsFreeKiB\":%lld,\"settingsRequiredKiB\":%lld",
          available,required);
@@ -127,7 +126,7 @@ static const char *gs_settings_restore(const char *op,char *bits){
  *name++=0;
  error="settings_storage";
  root=gs_settings_root(path,&base);
- if(root<0||!gs_settings_room(root,1,NULL,NULL))goto done;
+ if(root<0||!gs_settings_room(root,1))goto done;
  dir=openat(root,name,flags);
  if(dir<0&&errno==ENOENT){
   memset(bits,'1',GS_COUNT);bits[GS_COUNT]=0;
@@ -145,14 +144,14 @@ static const char *gs_settings_restore(const char *op,char *bits){
  if(memcmp(bits,old,GS_COUNT)){error="settings_conflict";goto done;}
  if(!strcmp(bits,next)){error=NULL;goto done;}
  error="settings_storage";
- if(!gs_settings_room(dir,1,NULL,NULL))goto done;
+ if(!gs_settings_room(dir,1))goto done;
  snprintf(stage,sizeof(stage),".state.restore.%ld",(long)getpid());
  fd=openat(dir,stage,O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW|O_CLOEXEC,0600);
  if(fd<0)goto done;
  created=1;
  if(write(fd,next,GS_COUNT)!=GS_COUNT||fsync(fd))goto done;
  int rc=close(fd);fd=-1;
- if(rc||!gs_settings_room(dir,0,NULL,NULL)||gs_settings_read(dir,home.st_dev,stage,check)!=1||
+ if(rc||!gs_settings_room(dir,0)||gs_settings_read(dir,home.st_dev,stage,check)!=1||
     strcmp(check,next))goto done;
  /* Recheck both bindings after the slow sync. All regular on/off requests
   * take the same directory lock, including across this compare and rename. */
@@ -218,20 +217,13 @@ static void gs_reply(FILE *stream,const char *op){
  if(job.state)fprintf(stream,",\"jobId\":\"%s\",\"jobState\":\"%s\"",job.id,job.state);
 #endif
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
- gs_ddns_status(stream);
+ struct gs_capacity space;
+ gs_ddns_status(stream,&space);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
- if(GS_DDNS_WEB)gs_settings_status(stream);
+ if(GS_DDNS_WEB)gs_settings_status(stream,&space);
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true",stream);
 #endif
- if(bits[3]=='1'){
-  struct statvfs space;
-  long long avail=-1,total=-1;
-  if(!statvfs("/jffs",&space)){
-   avail=(long long)space.f_bavail*space.f_frsize/1024;
-   total=(long long)space.f_blocks*space.f_frsize/1024;
-  }
-  fprintf(stream,",\"jffs\":[%lld,%lld]",avail,total);
- }
+ if(bits[3]=='1')fprintf(stream,",\"jffs\":[%lld,%lld]",space.free_kib,space.total_kib);
  if(bits[4]=='1')fprintf(stream,",\"hnat\":%d,\"wed\":%d",access("/sys/module/mtkhnat",F_OK)==0,access("/sys/module/mtk_wed",F_OK)==0);
  fputs("}",stream);
 }

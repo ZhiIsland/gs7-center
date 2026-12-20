@@ -53,11 +53,11 @@ static int gs_ddns_destination(struct gs_ddns_upload *rec,const char *target){
 static int gs_ddns_room(int usb){
  char bits[GS_COUNT+1];
  if(usb&&(gs_update("status",bits)||bits[3]!='1'))return 0;
- long long avail=-1;
+ struct gs_capacity space;
  unsigned long long needed=GS_DDNS_REQUIRED_KIB;
- const char *state=gs_ddns_probe(&avail,&needed);
+ const char *state=gs_ddns_probe(&space,&needed);
  return (!strcmp(state,"absent")||!strcmp(state,"present"))&&
-        avail>=0&&(unsigned long long)avail>=(usb?GS_DDNS_RESERVE_KIB:needed)&&gs_volume_memory(NULL,NULL)>=65536;
+        space.free_kib>=0&&(unsigned long long)space.free_kib>=(usb?GS_DDNS_RESERVE_KIB:needed)&&gs_volume_memory(NULL,NULL)>=65536;
 }
 
 static void gs_ddns_install_job(int fd,struct gs_ddns_upload rec,int download){

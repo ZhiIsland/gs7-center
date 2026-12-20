@@ -37,7 +37,10 @@ function drawSpaceBudget(panel,jffs){
  }
  function update(){
   result.className='note';
-  if(!valid){result.textContent='暂无可用容量数据，请确认存储空间模块已启用并刷新状态。';return}
+  if(!valid){
+   result.textContent=jffs?'暂无可用容量数据。内置存储可能尚未就绪或只能读取，请稍后刷新状态。':'暂无可用容量数据，请确认存储空间模块已启用并刷新状态。';
+   return;
+  }
   const a=size.value.trim(),b=reserve.value.trim();
   const free='当前可用 '+format(jffs[0])+'。';
   if(!a||!b){result.textContent=free+'请填写两项用量，保留空间可填 0。';return}

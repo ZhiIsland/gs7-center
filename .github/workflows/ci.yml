@@ -45,6 +45,7 @@ jobs:
           docker build -t gs7-dev:arm64 - < tests/arm.Dockerfile
           python3 -B tests/ddns_status_ipc.py
           python3 -B tests/settings_restore.py
+          python3 -B tests/storage_snapshot.py
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25

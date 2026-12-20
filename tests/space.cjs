@@ -32,6 +32,9 @@ for(const snapshot of [null,undefined,[],[0,0],[2,1],[-1,4],[1,-4],[1.5,2],[1,In
  assert.ok(size.disabled&&reserve.disabled);
  assert.match(result.textContent,/暂无/);
 }
+draw(panel,[-1,-1]);
+assert.ok(size.disabled&&reserve.disabled);
+assert.match(result.textContent,/只能读取/);
 draw(panel,[10*1024,32*1024]);
 assert.ok(!size.disabled&&!reserve.disabled);
 assert.equal(size.value,'');

@@ -185,7 +185,9 @@ def main():
      first, wrote_first, second, wrote_second, final, block) = map(json.loads, output.splitlines())
     assert not {'settingsRestore', 'settingsFreeKiB', 'settingsRequiredKiB'}.intersection(http)
     for bad in (unmounted, readonly):
+        assert bad['jffs'] == [-1, -1] and bad['ddnsGo']['freeKiB'] == -1
         assert bad['settingsFreeKiB'] == bad['settingsRequiredKiB'] == -1
+    assert low['jffs'][0] == low['ddnsGo']['freeKiB'] == 4096
     assert low['settingsFreeKiB'] == 4096 < low['settingsRequiredKiB']
     order = ('monitor', 'subnet', 'tools', 'storage', 'accel')
 
