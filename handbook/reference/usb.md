@@ -141,5 +141,5 @@ P=example
 ### 验证范围
 
 - `tests/volume_cli.py` 使用隔离 ARM64 容器、tmpfs 和模拟交换系统调用，覆盖命令校验与故障处理。
-- [固件仓 ARM64 虚拟机记录](https://github.com/ZhiIsland/gs7-firmware/blob/65092ba/docs/validation.md)覆盖 P6-06 命令行工具。标准和紧凑两种布局各自完成了 16 MiB 交换文件的启用、活动时拒绝删除、换页、停用和删除。测试先停用并删除交换文件，再模拟设备离线。
+- [固件仓 ARM64 虚拟机记录](https://github.com/ZhiIsland/gs7-firmware/blob/db2cf0b/docs/validation.md)覆盖 P6-06 命令行工具。标准和紧凑两种布局分别在保留与关闭 UU 的版本上完成了 16、32、64、128 MiB 交换文件的启用、活动时拒绝删除、换页、停用和删除。测试先停用并删除交换文件，再模拟设备离线。
 - 虚拟机使用 Alpine Linux 6.12 和虚拟 USB 设备。该结果未覆盖 P6-07 的 HTTPS 网页操作、GS7 的 5.4 内核、物理 U 盘或实机掉电恢复。
