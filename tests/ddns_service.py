@@ -31,6 +31,25 @@ cat > web.c <<'C'
 static int https;
 #define GS_DDNS_WEB https
 #include "center_api.h"
+#ifdef STATUS_PROBE
+/* Build this entry twice, link both paths into one long-lived web process. */
+int STATUS_PROBE(char *response,size_t capacity){
+    char query[]="ddns:status";
+    https=1;
+    FILE *in=fmemopen(query,sizeof(query)-1,"r");
+    if(!in)return -1;
+    gs_input(NULL,in,sizeof(query)-1,NULL);
+    if(fclose(in))return -1;
+    FILE *out=fmemopen(response,capacity,"w");
+    if(!out)return -1;
+    gs_output(NULL,out);
+    long n=ftell(out);
+    int bad=ferror(out);
+    if(fclose(out)||bad||n<1||(size_t)n>=capacity)return -1;
+    for(size_t i=0;i<sizeof(gs_op);i++)if(gs_op[i])return -1;
+    return (int)n;
+}
+#else
 int main(int argc,char **argv){
     (void)argv;
     https=argc==1;
@@ -44,8 +63,108 @@ int main(int argc,char **argv){
     for(size_t i=0;i<sizeof(gs_op);i++)if(gs_op[i])return 3;
     return n==sizeof(buf);
 }
+#endif
 C
 cc -Wall -Werror -Os -I/src web.c -lcrypto -o web
+cc -Wall -Werror -Os -I/src -DSTATUS_PROBE=legacy -DGS_TEST_DDNS_LEGACY_STATUS -c web.c -o legacy.o
+cc -Wall -Werror -Os -I/src -DSTATUS_PROBE=current -c web.c -o current.o
+cat > bench.c <<'C'
+#define _GNU_SOURCE
+#include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+typedef int probe(char *,size_t);
+extern probe legacy,current;
+static unsigned forks;
+extern pid_t __real_fork(void);
+pid_t __wrap_fork(void){
+    pid_t pid=__real_fork();
+    if(pid>0)forks++;
+    return pid;
+}
+static int descriptors(void){
+    DIR *d=opendir("/proc/self/fd");
+    assert(d);
+    int n=0;
+    errno=0;
+    struct dirent *e;
+    while((e=readdir(d)))if(e->d_name[0]!='.')n++;
+    assert(!errno && !closedir(d));
+    return n-1; /* exclude the directory opened for this check */
+}
+static long long cpu_us(int who){
+    struct rusage r;
+    assert(!getrusage(who,&r));
+    return (r.ru_utime.tv_sec+r.ru_stime.tv_sec)*1000000LL+
+           r.ru_utime.tv_usec+r.ru_stime.tv_usec;
+}
+static long long wall_us(void){
+    struct timespec t;
+    assert(!clock_gettime(CLOCK_MONOTONIC,&t));
+    return t.tv_sec*1000000LL+t.tv_nsec/1000;
+}
+/* The old helper can exit just after its WNOHANG check. Reap before the
+ * next request to include child CPU and keep the isolated PID limit valid. */
+static void request(probe *fn,const char *expected){
+    char response[256]={0};
+    int size=fn(response,sizeof(response)),status;
+    while(waitpid(-1,&status,0)>0)assert(WIFEXITED(status)&&WEXITSTATUS(status)==0);
+    assert(errno==ECHILD);
+    /* Never print even a malformed response. Match exactly, including
+     * length, so extra fields, embedded NULs and secrets fail the test. */
+    assert(size==(int)strlen(expected)&&!memcmp(response,expected,size));
+}
+enum { ROUNDS=6, BATCH=100 };
+struct metrics { long long self,child,wall; unsigned spawned; };
+static void measure(probe *fn,int round,const char *expected,int fds,struct metrics *total){
+    assert(descriptors()==fds);
+    unsigned before=forks;
+    long long self=cpu_us(RUSAGE_SELF),child=cpu_us(RUSAGE_CHILDREN),wall=wall_us();
+    for(int i=0;i<BATCH;i++)request(fn,expected);
+    wall=wall_us()-wall;
+    child=cpu_us(RUSAGE_CHILDREN)-child;
+    self=cpu_us(RUSAGE_SELF)-self;
+    unsigned spawned=forks-before;
+    assert(spawned==(fn==legacy?BATCH:0));
+    assert(descriptors()==fds);
+    printf("round=%d path=%s requests=%d web_us=%lld child_us=%lld wall_us=%lld forks=%u fds=%d\n",
+        round,fn==legacy?"legacy":"current",BATCH,self,child,wall,spawned,fds);
+    total->self+=self;total->child+=child;total->wall+=wall;total->spawned+=spawned;
+}
+int main(int argc,char **argv){
+    int fds=descriptors();
+    if(argc==1){
+        const char stopped[]="{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"missing\"}\n";
+        request(legacy,stopped);assert(forks==1);
+        request(current,stopped);assert(forks==2);
+        assert(descriptors()==fds);
+        puts("PASS stopped service still uses one helper per request");
+        return 0;
+    }
+    /* Only the two expected offline event codes are accepted. */
+    assert(argc==2&&(!strcmp(argv[1],"0")||!strcmp(argv[1],"1")));
+    char expected[128];
+    snprintf(expected,sizeof(expected),"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%s,\"lastSuccess\":0}",argv[1]);
+    request(legacy,expected);request(current,expected);
+    probe *paths[]={legacy,current};
+    struct metrics total[2]={{0}};
+    for(int i=0;i<ROUNDS;i++)for(int j=0;j<2;j++){
+        int k=(i+j)%2;
+        measure(paths[k],i+1,expected,fds,&total[k]);
+    }
+    for(int k=0;k<2;k++)printf("total path=%s requests=%d cpu_us=%lld wall_us=%lld forks=%u fds=%d\n",
+        k?"current":"legacy",ROUNDS*BATCH,total[k].self+total[k].child,
+        total[k].wall,total[k].spawned,descriptors());
+    puts("PASS repeated HTTPS status: exact redacted responses, no growing FD count, no running helper forks");
+}
+C
+cc -Wall -Wextra -Werror -Os bench.c legacy.o current.o -Wl,--wrap=fork -lcrypto -o bench
 dir=/tmp/test-center/ddns-go
 conf=$dir/service.json
 expect(){
@@ -64,6 +183,7 @@ settings(){
     test "$(printf ddns:status | timeout 2 ./web)" = "$wanted"
 }
 settings missing
+./bench
 expect stopped stop
 printf ddns:status | ./web http | grep -q '"ok":false'
 expect cleared clear
@@ -170,6 +290,20 @@ kill -TERM "$first"
 sleep 1.5
 check
 test "$first" != "$pid"
+running=$pid
+supervisor=$(awk '$1=="PPid:"{print $2}' "/proc/$running/status")
+supervisor_fds(){
+    set -- /proc/"$supervisor"/fd/*
+    test -L "$1"
+    echo "$#"
+}
+activity=$(./ctl status | sed -n 's/.*"activity":\([01]\),"lastSuccess":0}/\1/p')
+before=$(supervisor_fds)
+timeout 25 ./bench "$activity"
+check
+test "$running" = "$pid"
+test "$(supervisor_fds)" = "$before"
+echo "PASS same client and supervisor, supervisor FDs stable at $before"
 expect stopped stop
 expect cleared clear
 expect configured configure <good

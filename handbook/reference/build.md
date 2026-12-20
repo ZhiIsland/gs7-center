@@ -64,7 +64,7 @@ python3 -B tests/ddns_install.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 
 ## 服务监管与存储工具
 
-将已核对的上游归档和 checksums.txt 置于不跟踪的 out/ddns-eval/，预先运行 `bash tests/arm.sh --native` 准备本地镜像。使用 `python3 -B tests/ddns_config.py` 检查配置规则，`python3 -B tests/ddns_service.py` 验证真实客户端与管理处理函数，`python3 -B tests/ddns_provider.py` 使用本地 Go 工具链生成独立 HTTPS 回环测试服务。仅使用合成凭据。另运行 `python3 -B tests/volume_cli.py` 检查外置目录与模拟交换操作。
+将已核对的上游归档和 checksums.txt 置于不跟踪的 out/ddns-eval/，预先运行 `bash tests/arm.sh --native` 准备本地镜像。使用 `python3 -B tests/ddns_config.py` 检查配置规则，`python3 -B tests/ddns_service.py` 验证真实客户端与管理处理函数，`python3 -B tests/ddns_provider.py` 使用本地 Go 工具链生成独立 HTTPS 回环测试服务。仅使用合成凭据。运行 `python3 -B tests/ddns_status_ipc.py` 验证直接查询协议。测试容器只用本地模拟对端，不需要下载客户端。另运行 `python3 -B tests/volume_cli.py` 检查外置目录与模拟交换操作。
 
 ## ddns-go 隔离检查
 
@@ -146,3 +146,9 @@ python3 -B tests/ddns_provider.py --usb --sustained
 - `python3 -B tests/volume_web.py` 在断网 ARM64 环境复核网页任务，要求领取候选列表，拒绝过期、错盘和重复提交。
 - `node tests/responsive.cjs` 使用模拟数据验证小屏选择和确认步骤。macOS 可能有更新进程继承浏览器的输出连接。四个浏览器测试在自身的清理流程结束后，最多再等待 1.5 秒退出，保留测试失败状态。不会结束其他浏览器或更新进程。
 - [固件仓验证记录](https://github.com/ZhiIsland/gs7-firmware/blob/7a7692f/docs/validation.md)覆盖从空白 ext4 虚拟盘登记到安装、迁移和交换文件操作。来宾预先设置盘的专用权限，不代表实机默认挂载的盘能直接登记。
+
+### 运行状态查询对照
+
+`python3 -B tests/ddns_service.py` 在同一模拟后台进程和运行中的客户端上，交替执行 6 轮，每轮每条路径 100 次。旧路径用仅供测试的 `GS_TEST_DDNS_LEGACY_STATUS` 开关。校验每条响应、进程创建次数、客户端身份和打开的文件数量。CPU 为模拟后台自身与其回收的辅助进程合计，不含监管进程、客户端、浏览器或网络。
+
+本地断网 ARM64 连续三次，每次每条路径 600 次查询。旧路径分别消耗 152.508、179.622、203.750 毫秒 CPU，新路径为 2.085、2.202、2.265 毫秒。累计经过时间分别为 152.334、178.565、203.046 毫秒和 3.348、3.772、3.718 毫秒。每次新建辅助进程从 600 次降到 0 次。停止态两条路径均每次查询调用一次辅助程序。测试为连续请求，真实窗口前台每 10 秒刷新一次，不能推算为整机或网络提速。

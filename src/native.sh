@@ -4,7 +4,7 @@ cd router/httpd
 cp -a "$PWD" /tmp/httpd
 cd /tmp/httpd
 ln -s "$SRCBASE/router/common.mak" ../common.mak
-cp /src/child_fds.h /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h /src/ddns_upload.h /src/ddns_control.h /src/volume_web.h /src/volume_stats.h .
+cp /src/child_fds.h /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h /src/ddns_upload.h /src/ddns_control.h /src/ddns_ipc.h /src/volume_web.h /src/volume_stats.h .
 python3 /src/httpd.py
 make -j2 web.o httpd.o
 make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link
@@ -18,6 +18,7 @@ for v in "$SRCBASE/router/aarch64-musl/target/usr/sbin/httpd" httpd; do
  if [ -e /tmp/olddeps ]; then diff /tmp/olddeps /tmp/newdeps; else cp /tmp/newdeps /tmp/olddeps; fi
 done
 grep -a -q gs7_center.cgi httpd
+grep -a -qF gs7.ddns.v1 httpd
 grep -a -q X-GS7-Center httpd
 cp httpd /build/httpd
 

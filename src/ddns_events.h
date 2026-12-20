@@ -1,5 +1,5 @@
 /* Consume output in memory only. Never expose an upstream line or its fields. */
-struct gs_event { unsigned int kind; long long success; };
+#include "ddns_ipc.h"
 struct gs_reader { char line[1024]; size_t used; int skip; };
 
 static void classify_line(struct gs_event *event,const char *s){

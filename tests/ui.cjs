@@ -194,7 +194,6 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('.tileGS[data-id]').count(),4);
   await click('#allgs');await open('storage');await click('#gsActions button:text("启用插件")');
   await page.waitForSelector('#disksGS b');await click('#toolsGS');
-  // An older HTTP backend exposes neither ddnsGo metadata nor WebCrypto.
   await click('#ddnsOpenGS');
   assert.match(await loc('#ddnsCheckGS').innerText(),/未提供状态/);
   assert.match(await loc('#ddnsResultGS').innerText(),/HTTPS/);
@@ -235,6 +234,10 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
   assert.equal(packages.length,0);
   await shot('market');
+  assert.equal(await loc('#ddnsMarketGS').innerText(),'安装前检查');
+  await click('#ddnsMarketGS');
+  assert.match(await loc('#ddnsResultGS').innerText(),/HTTPS/);
+  await click('#gsClose');
   const marketStatus='#marketViewGS .transferGS',toolStatus='#devicePluginGS .transferGS';
   await click('#installGS');await page.waitForSelector('#installGS:text("重试安装")');
   assert.match(await loc(marketStatus).innerText(),/未提交到设备/);
@@ -611,11 +614,15 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   const configureBody=dns=>'configure\n'+JSON.stringify({dnsconf:[{ipv4:{enable:true,gettype:'url',url:'https://api.ipify.org',domains:[domain]},
     ipv6:{enable:false},dns}],notallowwanaccess:true})+'\n';
   ddnsReplies.push(ddnsState('stopped'));
-  await click('#ddnsOpenGS');await ddnsWait('服务已停止');expectDdns('status');
+  await click('#marketGS');
+  assert.equal(await loc('#ddnsMarketGS').innerText(),'管理服务');
+  await click('#ddnsMarketGS');await ddnsWait('服务已停止');expectDdns('status');
   const settingsReply=settings=>({...ddnsState('stopped'),settings});
   const startService=control+':text-is("启动")',clearSettings=control+':text-is("清除配置")';
   const refreshService=control+':text-is("检查状态")',stopService=control+':text-is("停止")';
   assert.ok(await loc(startService).isEnabled(),'older firmware without settings');
+  assert.match(await loc('#ddnsDomainHelpGS').innerText(),/管理域名解析的服务商.*home[.]example[.]com/);
+  assert.match(await loc('#ddnsTokenHelpGS').innerText(),/Cloudflare.*API 令牌.*读取区域.*编辑 DNS 记录/);
   for(const [settings,hint,canStart,canClear] of [
     ['missing','请先填写域名和令牌',false,false],
     ['invalid','重新填写并保存',false,true],
@@ -648,6 +655,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   expectDdns(configureBody({name:'cloudflare',secret:fakeToken}));
   assert.equal(await secret.inputValue(),'');
   await secret.fill(fakeToken);await provider.selectOption('dnspod');
+  assert.match(await loc('#ddnsTokenHelpGS').innerText(),/DNSPod 控制台.*API 密钥.*数字 ID.*32 位令牌/);
   assert.equal(await secret.inputValue(),'');
   await tokenId.fill('01');await secret.fill(fakePod);await click(saveDdns);
   assert.match(await loc('#ddnsMessageGS').innerText(),/DNSPod ID/);expectDdns();
@@ -669,6 +677,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   assert.ok(await loc(saveDdns).isDisabled());await ddnsWait('服务运行中');
   expectDdns('start','status','status','status');
   assert.match(await loc('#ddnsControlGS').innerText(),/DDNS-Go 报告更新成功.*上次提交成功.*请到服务商确认域名是否生效/);
+  assert.match(await loc('#ddnsActivityGS').innerText(),/关闭窗口后仍会更新.*停止.*已有解析记录会保留/);
   assert.ok(await loc(saveDdns).isDisabled());
   ddnsReplies.push(ddnsState('queued'),...Array.from({length:4},()=>ddnsState('running')));
   await click(stopService);await ddnsWait('排队');
@@ -694,6 +703,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   for(const value of [fakeToken,fakePod,fakeId]){
    assert.ok(!await page.evaluate(v=>JSON.stringify([localStorage,sessionStorage]).includes(v)||document.body.textContent.includes(v),value));
   }
+  await click('#toolsGS');
   ddnsReplies.push(ddnsState('stopped'),ddnsState('queued'));
   await click('#ddnsOpenGS');await ddnsWait('服务已停止');
   assert.equal(await secret.inputValue(),'');

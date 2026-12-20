@@ -1,6 +1,6 @@
 /* Local HTTPS management only. The only variable payload goes to stdin. */
 #if defined(__linux__) && defined(GS_DDNS_WEB)
-#include <poll.h>
+#include "ddns_ipc.h"
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -18,6 +18,20 @@ static int gs_ddns_command(FILE *out,const char *request){
  long maxfd;
  struct pollfd event;
  if(!GS_DDNS_WEB)return -1;
+#ifndef GS_TEST_DDNS_LEGACY_STATUS
+ /* Keep the stopped-state file inspection in the helper. A busy, untrusted
+  * or malformed peer must never trigger a second query or a fallback. */
+ if(!strcmp(request,"status")){
+  if(geteuid()!=0||getuid()!=0)return -1;
+  int fd=gs_ddns_socket(0);
+  if(fd>=0){
+   int result=gs_ddns_activity(fd,out);
+   close(fd);
+   return result;
+  }
+  if(errno!=ECONNREFUSED)return -1;
+ }
+#endif
  if(!strcmp(request,"start")||!strcmp(request,"stop")){
   action=request;async=1;
  }else if(!strcmp(request,"status")||!strcmp(request,"clear")||!strcmp(request,"remove"))action=request;
@@ -85,7 +99,7 @@ static int gs_ddns_command(FILE *out,const char *request){
   long long last;
   int end=0;
   if(!strcmp(action,"status")&&sscanf(reply,"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}%n",&code,&last,&end)==2&&
-     end==n-1&&code<=5&&last>=0){
+     end==n-1&&code<=5&&last>=0&&last<=253402300799LL){
    fprintf(out,"{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}",code,last);
    return 0;
   }

@@ -145,23 +145,6 @@ static int snapshot(int dir,int program){
     return dst;
 }
 
-static int service_socket(int server){
-    struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_path="\0gs7.ddns.v1"};
-    socklen_t len=offsetof(struct sockaddr_un,sun_path)+sizeof("\0gs7.ddns.v1")-1;
-    int fd=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC|SOCK_NONBLOCK,0);
-    if(fd<0)return -1;
-    if(server?(!bind(fd,(void*)&addr,len)&&!listen(fd,4)):!connect(fd,(void*)&addr,len))return fd;
-    int err=errno;close(fd);errno=err;return -1;
-}
-static int root_peer(int fd){
-    struct ucred id;
-    socklen_t n=sizeof(id);
-    return !getsockopt(fd,SOL_SOCKET,SO_PEERCRED,&id,&n)&&n==sizeof(id)&&id.uid==0;
-}
-static int readable(int fd,int delay){
-    struct pollfd p={.fd=fd,.events=POLLIN};
-    return poll(&p,1,delay)>0&&(p.revents&POLLIN);
-}
 static int service_reply(const char *state){
     printf("{\"ok\":true,\"state\":\"%s\",\"dnsVerified\":false}\n",state);
     return 0;
@@ -205,7 +188,7 @@ done:
     return state;
 }
 static int request_service(int stop){
-    int fd=service_socket(0);
+    int fd=gs_ddns_socket(0);
     if(fd<0){
         if(errno!=ECONNREFUSED)return service_error("control");
         if(stop)return service_reply("stopped");
@@ -214,15 +197,18 @@ static int request_service(int stop){
         printf("{\"ok\":true,\"state\":\"stopped\",\"dnsVerified\":false,\"settings\":\"%s\"}\n",settings);
         return 0;
     }
-    struct gs_event event={0};
-    ssize_t n=-1;
-    if(root_peer(fd)&&send(fd,stop?"Q":"?",1,MSG_NOSIGNAL)==1&&readable(fd,stop?3500:700))
-        n=recv(fd,&event,sizeof(event),0);
+    if(!stop){
+        int rc=gs_ddns_activity(fd,stdout);
+        close(fd);
+        if(rc)return service_error("control");
+        putchar('\n');
+        return 0;
+    }
+    char ack;
+    int ok=gs_ddns_root_peer(fd)&&send(fd,"Q",1,MSG_NOSIGNAL)==1&&gs_ddns_readable(fd,3500)&&
+           recv(fd,&ack,1,MSG_TRUNC)==1&&ack=='S';
     close(fd);
-    if(stop&&n==1&&*(char *)&event=='S')return service_reply("stopped");
-    if(stop||n!=sizeof(event)||event.kind>5||event.success<0)return service_error("control");
-    printf("{\"ok\":true,\"state\":\"running\",\"dnsVerified\":false,\"activity\":%u,\"lastSuccess\":%lld}\n",event.kind,event.success);
-    return 0;
+    return ok?service_reply("stopped"):service_error("control");
 }
 
 static void terminate_child(pid_t pid){
@@ -293,7 +279,7 @@ static void supervise(int dir,int sock,int app,int config,int ready){
             int peer=accept4(sock,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
             if(peer<0)continue;
             char cmd;
-            if(root_peer(peer)&&readable(peer,150)&&recv(peer,&cmd,1,0)==1){
+            if(gs_ddns_root_peer(peer)&&gs_ddns_readable(peer,150)&&recv(peer,&cmd,1,MSG_TRUNC)==1){
                 if(cmd=='Q'){
                     terminate_child(child);
                     /* A stopped reply permits immediate configuration changes.
@@ -336,7 +322,7 @@ static int run_service(const char *cmd){
     }
     int dir=open_plugin(0);
     if(dir<0)return service_error(errno==ENOENT?"absent":"unsafe_directory");
-    int sock=service_socket(1);
+    int sock=gs_ddns_socket(1);
     if(sock<0)return service_error(errno==EADDRINUSE?"busy":"control");
     if(flock(dir,LOCK_SH|LOCK_NB))return service_error("busy");
     if((!external&&entry(dir,CLIENT,0)!=1)||check_private(dir,CONFIG_FILE)!=1)return service_error("missing_or_unsafe");
@@ -355,6 +341,6 @@ static int run_service(const char *cmd){
     }
     close(pipefd[1]);
     char result;
-    if(!readable(pipefd[0],3500)||read(pipefd[0],&result,1)!=1||result!='R')return service_error("startup");
+    if(!gs_ddns_readable(pipefd[0],3500)||read(pipefd[0],&result,1)!=1||result!='R')return service_error("startup");
     return service_reply("running");
 }
