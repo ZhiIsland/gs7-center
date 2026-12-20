@@ -338,7 +338,10 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await page.waitForSelector('#volumeResultGS:has-text("已安装到 USB")');
     assert.deepEqual(volumeRequests.splice(0),['volume:ddns-install BACKUP 8:2 synthetic-marker-02 ddns-go',poll]);
     await choose('swap-on');assert.deepEqual(volumeRequests,[]);
+    const submitSwap=page.locator('#volumeSubmitGS');
+    assert.ok(await submitSwap.isDisabled());
     await inspectSwap('inactive',128,otherDrive);
+    assert.ok(await submitSwap.isEnabled());
     assert.equal(await chosen(),'swap-on');assert.equal(await swapSize.inputValue(),'128');
     assert.match(await swapNote.innerText(),/BACKUP · 128 MiB 文件已创建/);
     await choose('swap-remove');assert.ok(await swapSize.isDisabled());
@@ -348,6 +351,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     for(const [state,size] of [['active',0],['inactive',31],['absent',16],['inactive','64'],['invalid',16],['failed',undefined]]){
       await inspectSwap(state,size,otherDrive);
       assert.match(await swapNote.innerText(),/未能确认.*重试/);
+      assert.ok(await submitSwap.isDisabled());
     }
     reply={ok:true,state:'running'};
     const inspecting=page.waitForRequest(req=>req.postData()===poll);
@@ -356,6 +360,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await page.clock.fastForward(41000);
     await page.waitForSelector('#volumeSwapNoteGS:has-text("检查超时")');
     assert.deepEqual(volumeRequests.splice(0).filter(item=>item!==poll),['volume:swap-info BACKUP 8:2 synthetic-marker-02']);
+    assert.ok(await submitSwap.isDisabled());
     await inspectSwap('active',64,otherDrive);
     for(const accept of [false,true]){
       let prompt;
@@ -369,7 +374,14 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await page.waitForSelector('#volumeResultGS:has-text("已停用指定文件")');
     assert.deepEqual(volumeRequests.splice(0),['volume:swap-off BACKUP 8:2 synthetic-marker-02 64',poll]);
     assert.equal(await swapNote.textContent(),'');assert.ok(await swapSize.isEnabled());
-    await inspectSwap('inactive',64,otherDrive);
+    assert.ok(await submitSwap.isDisabled());
+    reply={ok:true,state:'failed',error:'denied'};
+    await click('#volumeInspectGS');
+    await page.waitForSelector('#volumeFindResultGS:has-text("已取消选择")');
+    assert.ok(await page.locator('#volumeTasksGS').isHidden());
+    assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
+    assert.ok(!(await page.locator('#volumeGS').innerText()).includes('BACKUP'));
+    assert.deepEqual(volumeRequests.splice(0),['volume:swap-info BACKUP 8:2 synthetic-marker-02',poll]);
     await find();await click('#volumeDrivesGS button:has-text("TESTVOL")');
     await choose('swap-on');assert.equal(await swapNote.textContent(),'');
     assert.equal(await swapSize.inputValue(),'16');assert.deepEqual(volumeRequests,[]);

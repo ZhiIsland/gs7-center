@@ -85,3 +85,11 @@ Linux 接口返回 `memcheckAsync: 1` 时，页面提交 `start:memcheck`，取�
 - 既有接口和页面回归参照 `tests/api.py`、`tests/arm.sh`、`tests/run.sh`。这些测试不能证明 DDNS-Go 已在真机部署或更新解析。
 - 用隔离测试域名验证首次更新、记录未变、凭据失效和网络中断。界面必须区分进程存活、最近成功更新时间和更新失败原因。
 - 覆盖并发安装、重复启停、升级中断、配置回退、重启恢复和卸载。确认没有第二个实例、额外管理端口或遗留凭据。具体服务商与健康检查判据待规划确认。
+
+### P7-14 与 P7-17 联合实验
+
+仅用于隔离验证。按 [AdGuard Home](../../plugins/adguardhome/README.md) 和 [SmartDNS](../../plugins/smartdns/README.md) 说明取得上游原包，分别置于中心仓忽略路径 `plugins/adguardhome/.local/upstream.tgz` 和 `plugins/smartdns/.local/smartdns.tar.gz`。执行 `sh tests/dns_pair.sh`。只挂载这两个包和测试代码，不共享宿主网络、配置或存储设备。
+
+ARM64 容器用 AdGuard Home 先过滤，再由 SmartDNS 缓存，最后交给仅识别测试域名的模拟解析器。先预热缓存，确认拦截不会抵达上游、首次允许查询抵达上游、过滤进程异常退出再启动后缓存仍可用。停止两个进程并清除临时文件后，单独查询模拟解析器仍成功。未改动系统 DNS，不能由此认定设备会自动回退。过滤工具自带的管理端口仅在临时容器回环地址存在，不得沿用该测试配置部署。
+
+本次未将两者加入插件市场、固件或开机流程。设备接入前还需确定授权、存储预算、后台认证和故障恢复，按 M15 验收。

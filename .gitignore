@@ -70,3 +70,13 @@
 
 !/tools/ddns_config.py
 !/handbook/images/backup-preview.png
+
+!/plugins/
+!/plugins/smartdns/
+!/plugins/adguardhome/
+!/plugins/smartdns/*.py
+!/plugins/smartdns/*.md
+!/plugins/smartdns/*.sh
+!/plugins/adguardhome/*.py
+!/plugins/adguardhome/*.md
+!/plugins/adguardhome/*.sh

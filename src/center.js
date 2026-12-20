@@ -429,7 +429,7 @@ function volumeControls(panel,toggle,usbAction){
  const groups=add(tasks,'div');groups.id='volumeGroupsGS';
  const swapInfo=add(tasks,'div');swapInfo.id='volumeSwapInfoGS';
  const swapHead=add(swapInfo,'div','','row');
- add(swapHead,'small','先检查，已有文件会自动选好大小。检查不会修改 U 盘。');
+ add(swapHead,'small','先点「检查这只 U 盘」。检查后会自动选好可用操作，不会修改 U 盘。');
  const inspect=button(swapHead,'检查这只 U 盘',()=>submit('swap-info'));inspect.id='volumeInspectGS';
  const swapNote=add(swapInfo,'output');swapNote.id='volumeSwapNoteGS';swapNote.setAttribute('role','status');
  const actions=add(tasks,'div');actions.id='volumeActionGS';
@@ -539,7 +539,7 @@ function volumeControls(panel,toggle,usbAction){
    hint.textContent=usingFile?'首次安装先准备文件夹。选择官方压缩包 ddns-go_6.18.2_linux_arm64.tar.gz 或解压出的 ddns-go。请停止服务，U 盘至少留出 75 MiB。':options[action][2];
    execute.textContent=usingFile?'上传并安装到 U 盘':'确认安装到 U 盘';
   }
-  execute.disabled=!!pending||(usingFile&&(!binary||!canImport()));
+  execute.disabled=!!pending||(canInspect()&&!swapState)||(usingFile&&(!binary||!canImport()));
  }
  function setSource(value){
   if(pending||!canImport()||usingFile===value)return;
@@ -696,6 +696,7 @@ function volumeControls(panel,toggle,usbAction){
    body+=' '+selected.label+' '+selected.device+' '+selected.marker;
    resetSwap();swapNote.textContent='正在检查，请勿拔盘…';report('');
   }else if(!statusOnly){
+   if(swap&&canInspect()&&!swapState){inspect.focus();return}
    if(swap&&swapState&&!allowedSwap[swapState].includes(op))return;
    if(!Object.hasOwn(options,op)||((ddns||preparing)&&device.volumeDdns!==true)||(op==='ddns-install'&&!canInstallDdnsUsb()))return;
    if(!manualMode&&(!selected||device.volumePicker!==true)){
@@ -757,6 +758,12 @@ function volumeControls(panel,toggle,usbAction){
     if(signal.aborted)throw Error();
     const answer=await postCenter('volume:poll '+jobId,signal);
     if(answer.state==='running')continue;
+    if(selected&&!manualMode&&answer.state==='failed'&&answer.error==='denied'){
+     forget();manage.hidden=true;stats.hidden=true;newDisk.hidden=true;
+     result.classList.add('note');
+     result.textContent='暂时无法使用这只 U 盘，已取消选择。请勿拔盘。先检查连接和剩余空间，再点「查找 U 盘」重新选择。内置功能仍可使用。';
+     return;
+    }
     if(inspecting)return displaySwap(answer);
     if(searching){
      if(answer.state!=='ready')throw Error();
