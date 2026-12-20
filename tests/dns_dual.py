@@ -140,6 +140,18 @@ def filtering_service():
     active.write_text(rules.config(rules.BASE, guard.sha(rules.BASE)))
     with filtering(active, pair.FILTER) as first:
         notify('filter-ready')
+        wait_for('pause-filter', first)
+        first.send_signal(signal.SIGSTOP)
+        try:
+            _, status = os.waitpid(first.pid, os.WUNTRACED)
+            assert os.WIFSTOPPED(status) and os.WSTOPSIG(status) == signal.SIGSTOP
+            ports(48734, {guard.PORT})
+            notify('filter-paused')
+            wait_for('resume-filter', first)
+        finally:
+            first.send_signal(signal.SIGCONT)
+        blocks(pair.FILTER)
+        notify('filter-resumed')
         wait_for('update', first)
         candidate = update(FILTER_HOME, active)
         first.kill()
@@ -182,13 +194,59 @@ def fallback(relay):
     print('PASS cache fallback with filtering in %.1f ms' % (elapsed*1000))
 
 
+# Count before either the relay or stock stub drops unsupported names.
+RESTRICTED = tuple(rules.question(name, kind)
+                   for name in (guard.AD, rules.CHILD) for kind in rules.ANSWERS)
+
+
+class ObservedUDP(socket.socket):
+    restricted = 0
+
+    def recvfrom(self, *args):
+        packet, peer = super().recvfrom(*args)
+        if packet[12:].lower().startswith(RESTRICTED):
+            self.restricted += 1
+        return packet, peer
+
+
+class ObservedStock(pair.Stock):
+    def handle(self):
+        if self.request[0][12:].lower().startswith(RESTRICTED):
+            self.server.restricted += 1
+        super().handle()
+
+
+def unavailable(paused):
+    # A listening port and even a successful TCP handshake are not a DNS answer.
+    expected = socket.timeout if paused else ConnectionRefusedError
+    for tcp in (False, True):
+        for name, kind in ((guard.AD, 1), (rules.CHILD, 28)):
+            try:
+                rules.query(name, kind, tcp=tcp, endpoint=pair.FILTER)
+            except expected:
+                continue
+            raise AssertionError('unavailable filter answered a DNS query')
+
+
 def exercise(server, relay):
     notify('stock-ready')
     wait_for('filter-ready')
     for tcp in (False, True):
         assert rules.query(guard.GOOD, 1, tcp=tcp, endpoint=pair.FILTER) == 'address'
     blocks(pair.FILTER)
-    assert server.queries == [guard.GOOD] and relay.cache_count == 2
+    assert server.queries == [guard.GOOD] and relay.cache_count == 2, (server.queries, relay.cache_count, relay.stock_count)
+    notify('pause-filter')
+    wait_for('filter-paused')
+    try:
+        unavailable(paused=True)
+    finally:
+        notify('resume-filter')
+    wait_for('filter-resumed')
+    blocks(pair.FILTER)
+    for tcp in (False, True):
+        assert rules.query(guard.GOOD, 1, tcp=tcp, endpoint=pair.FILTER) == 'address'
+    assert relay.sock.restricted == server.restricted == 0
+    print('PASS filter stall: UDP/TCP timeout, no blocked queries upstream, allowed and blocked answers restored')
     notify('pause')
     wait_for('paused')
     fallback(relay)
@@ -218,9 +276,14 @@ def exercise(server, relay):
     print('PASS double outage, intermittent health rejected, two-probe recovery after crash')
     notify('update')
     wait_for('filter-down')
+    unavailable(paused=False)
+    assert relay.sock.restricted == server.restricted == 0
+    print('PASS filter exit: UDP/TCP refused without automatic bypass')
     # Explicit probes of the alternatives. They provide resolution without protection.
     for target in (pair.STOCK, smart.BIND):
         guard.query(target[1], guard.AD)
+    assert server.restricted >= 2 and relay.sock.restricted == 0
+    explicit = server.restricted
     print('filter down: stock and cache are UNFILTERED')
     notify('restart-filter')
     wait_for('filter-restored')
@@ -233,13 +296,16 @@ def exercise(server, relay):
     for role in ('filter', 'cache'):
         wait_for(role+'-stopped')
     assert not rules.listeners()
+    unavailable(paused=False)
+    assert relay.sock.restricted == 0 and server.restricted == explicit
     guard.query(pair.STOCK[1], guard.AD)
 
 
 def stock():
     routes = pair.preflight()
     assert TRIAL not in (*routes, pair.STOCK)
-    with socketserver.UDPServer(pair.STOCK, pair.Stock) as server, socket.socket(type=socket.SOCK_DGRAM) as sock:
+    with socketserver.UDPServer(pair.STOCK, ObservedStock) as server, ObservedUDP(type=socket.SOCK_DGRAM) as sock:
+        server.restricted = 0
         server.queries = []
         server.offline = threading.Event()
         server.health_count = 0

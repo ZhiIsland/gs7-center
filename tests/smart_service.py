@@ -186,6 +186,33 @@ def trial_checks():
     print('PASS E3c cache hit, no-cache refusal, fixture isolation, both child exits and bounded trial cleanup')
 
 
+def stalled_trials():
+    # A blocked DNS child still owns its listening sockets. Require working
+    # DNS replies before reporting healthy, and keep the other trial usable.
+    for uid, status, healthy, stop, peer, peer_state in (
+            (48733, 'status', 'trial', 'stop', 'filter-status', 'filter'),
+            (48734, 'filter-status', 'filter', 'filter-stop', 'status', 'trial')):
+        pid = verify_identity(uid)
+        for terminate in (False, True):
+            os.kill(pid, signal.SIGSTOP)
+            stopped = False
+            try:
+                call('trial', [status], 'degraded')
+                call('trial', [peer], peer_state)
+                if terminate:
+                    call('trial', [stop], 'stopped')
+                    assert not Path('/proc', str(pid)).exists()
+                    stopped = True
+                    call('trial', [status], 'stopped')
+                    call('trial', [peer], peer_state)
+                    call('trial', [healthy], healthy)
+            finally:
+                if not stopped and Path('/proc', str(pid)).exists():
+                    os.kill(pid, signal.SIGCONT)
+            call('trial', [status], healthy)
+    print('PASS E3f stalled filter and cache: peer isolation, resume, forced stop and fresh trial')
+
+
 def filter_checks():
     call('trial', ['filter-status'], 'stopped')
     call('trial', ['filter'], 'package')
@@ -205,6 +232,7 @@ def filter_checks():
     call('trial', ['filter'], 'conflict')
     for uid in (48733, 48734, 48735, 48736):
         verify_identity(uid)
+    stalled_trials()
     stage, = Path('/tmp').glob('.gs7-filter.*')
     config = (stage/'cache.conf').read_bytes()
     assert b'example' not in config and len(set(re.findall(rb'address /([0-9a-f]{16})\.invalid/#', config))) == 2
