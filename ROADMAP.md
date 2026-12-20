@@ -6,6 +6,8 @@
 
 ## 现在能用什么
 
+四版均已在[从启动起不接 U 盘的虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/cd532f8/docs/validation.md#p6-07-和-p6-08-从启动起不接-u-盘)中验证软件中心。可从内置空间安装和运行 DDNS-Go。只有 U 盘上装了程序时，缺盘会拒绝启动并保留设置。整机开机与联网仍待实测。
+
 - [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。设备包目前只支持经过审核的内存诊断版本。
 - 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
 - [DDNS-Go](handbook/guide.md#ddns-go) 已有官方包校验、HTTPS 在线和本地安装、配置、启停及卸载。Cloudflare、DNSPod 中国的单条 IPv4 更新在隔离回环环境测试过。内置和外置程序均通过 DNSPod 300 秒轮询测试，覆盖失败重试、地址不变跳过和变化后更新。真实域名更新、整机安装和重启仍待测。
