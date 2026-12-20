@@ -35,7 +35,7 @@
 
 ## 实机与发布
 
-1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。先在独立测试机验证原厂恢复与升级条件。
+1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。可下载[离线核对页面](https://github.com/ZhiIsland/gs7-firmware/blob/29aa56d/docs/recovery.html)用浏览器排除误选的改版文件。先在独立测试机验证原厂恢复与升级条件。
 2. **P2–P9 按功能复测。** 验证原厂登录与退出、手机和桌面操作、插件故障、无盘冷启动、真实 DNS 结果与性能。模拟结果和离线镜像不能代替实机记录。
 3. **P10 复验发布候选。** 对应两仓提交、镜像摘要、恢复说明和许可审查均齐备后再决定是否发布。暂无发布日期。
 

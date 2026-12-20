@@ -26,7 +26,7 @@
 |---|---|---|
 | P1-01 复用基线打包 | 已完成离线检查 | 固件提交 4baa11c 与此前样本对比，文件内容、路径、属主和权限无差异，7 条路径仅修改时间变化 |
 | P1-02 独立构建 | 本地与云端均已集成，差异待复核 | 本地新卷复用工具，云端重新构建工具。[工作流](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042)通过。两份本地基线内核和 17 个文件有差异，不能认定字节一致 |
-| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
+| P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝。[浏览器离线核对](https://github.com/ZhiIsland/gs7-firmware/blob/29aa56d/docs/recovery.html)可识别四份 458d87d 样本，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
 | P1-04 授权边界 | [链接关系已核对](https://github.com/ZhiIsland/gs7-firmware/blob/d3de6ac/docs/distribution-review.md)，组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
 | P1-05 多版本批量构建 | 本地四版回读通过，复用基线实测 1 分 41 秒 | 同一次构建只交叉编译一次中心程序。各布局独立打包，逐份回读，任何一个版本失败均拒绝整批通过 |
 
