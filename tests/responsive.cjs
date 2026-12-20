@@ -22,7 +22,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     const errors = [];
     const serviceRequests=[],volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
     const system={ok:true,ext4Registered:1,memAvailableKiB:1048576,swapTotalKiB:32768,swapFreeKiB:16384,activeSwaps:1};
-    let volumeControl=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,reply,invalidJob=false;
+    let volumeControl=true,volumeDdns=true,volumeDdnsInstall=true,volumePicker=true,volumeSetup=true,reply,invalidJob=false,rejectSetup=false;
     let tick=0,cpu=0,stall=false,held,serviceState='running';
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +37,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,
           ddnsGo:{control:true,state:'absent',upload:true,download:true,freeKiB:6000,requiredKiB:14721}}});
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
         const body=request.postData();
@@ -55,6 +55,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         assert.equal(url.protocol,'https:');
         assert.equal(request.method(),'POST');
         assert.equal(request.headers()['x-gs7-center'],'1');
+        if(rejectSetup&&body.startsWith('volume:register '))return route.fulfill({json:{ok:false,error:'volume_rejected'}});
         const json=body==='volume:status'?system:body===poll?reply:
           {ok:true,state:'running',jobId:invalidJob?'bad':jobId};
         return route.fulfill({json});
@@ -83,6 +84,28 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await page.waitForSelector('#volumeFindGS:enabled');
       assert.deepEqual(volumeRequests.splice(0),['volume:devices',poll]);
     };
+    const blank={label:'DATA16',device:'8:19',mountId:123456789,freeKiB:15*1024*1024};
+    const spare={label:'EXPAND',device:'8:17',mountId:4294967295,freeKiB:30*1024*1024};
+    const scan=async(devices=[blank,spare])=>{
+      reply={ok:true,state:'ready',devices};
+      await click('#volumeCandidatesGS');
+      await page.waitForSelector('#volumeCandidatesGS:enabled');
+      assert.deepEqual(volumeRequests.splice(0),['volume:candidates',poll]);
+    };
+    const pickBlank=async()=>{
+      await click('#volumeDrivesGS button:has-text("EXPAND")');
+      assert.ok(await page.locator('#volumeTasksGS').isHidden());
+      assert.deepEqual(volumeRequests,[]);
+    };
+    const register=async(accept=true)=>{
+      let prompt;
+      page.once('dialog',d=>{prompt=d.message();return accept?d.accept():d.dismiss()});
+      await click('#volumeRegisterGS');
+      assert.match(prompt,/U 盘 EXPAND · 可用 30.0 GiB/);
+      assert.match(prompt,/只会新建一个识别文件，不格式化，不更改权限/);
+      assert.ok(!/4294967295|8:17/.test(prompt));
+    };
+    const registerBody='volume:register EXPAND 8:17 4294967295';
     const choose=async op=>{
       const key=op.startsWith('ddns-')?'ddns':op.startsWith('swap-')?'swap':'folder';
       const group=page.locator('#volumeGroupsGS [data-group="'+key+'"]');
@@ -132,6 +155,12 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           assert.ok(await page.locator('#volumeMarkerGS').isHidden());
           assert.ok(await page.locator('#volumeTasksGS').isHidden());
           await check('usb-picker',true);
+          assert.match(await page.locator('#volumeSetupGS').innerText(),/空白 ext4 专用盘.*不会格式化.*不会更改权限/);
+          await scan();
+          assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+          await pickBlank();await check('usb-setup',true);
+          await register(false);assert.deepEqual(volumeRequests,[]);
+          assert.ok(!(await page.locator('#volumeGS').innerText()).includes('4294967295'));
           await find();
           await check('usb-choices',true);
           await click('#volumeDrivesGS button:has-text("TESTVOL")');
@@ -187,6 +216,69 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await page.waitForSelector('#volumeStatsGS:has-text("1024.0 MiB")');
     assert.deepEqual(volumeRequests.splice(0),['volume:status']);
     assert.ok(await page.locator('#volumeTasksGS').isHidden());
+    const findMessage=text=>page.waitForSelector('#volumeFindResultGS:has-text("'+text+'")');
+    await scan([]);
+    await findMessage('未找到可登记的空盘');
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+    for(const malformed of [[firstDrive],[{...blank,marker:firstDrive.marker}],
+                           [blank,{...spare,mountId:blank.mountId}],
+                           ...[0,4294967296,1.5,'123'].map(mountId=>[{...blank,mountId}])]){
+      await scan(malformed);
+      assert.equal(await page.locator('#volumeDrivesGS button').count(),0);
+      assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+      assert.match(await page.locator('#volumeFoundGS').innerText(),/未能读取/);
+    }
+    await scan();await pickBlank();await click('#volumeManualGS');
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+    await click('#volumeManualGS');
+    assert.equal(await page.locator('#volumeDrivesGS button').count(),0);
+    await scan();await pickBlank();await page.clock.fastForward(61000);
+    await click('#volumeRegisterGS');await findMessage('列表已过期');
+    assert.deepEqual(volumeRequests,[]);
+    await scan();await pickBlank();
+    rejectSetup=true;
+    await register();await findMessage('登记请求被拒绝');
+    assert.deepEqual(volumeRequests.splice(0),[registerBody]);
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+    rejectSetup=false;
+    await scan();await pickBlank();
+    reply={ok:true,state:'failed',error:'denied'};
+    await register();await findMessage('请重新查找空白 U 盘');
+    assert.deepEqual(volumeRequests.splice(0),[registerBody,poll]);
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+    await scan();await pickBlank();
+    reply={ok:true,state:'running'};
+    const waiting=page.waitForRequest(req=>req.postData()===poll);
+    await register();await waiting;
+    assert.ok(await page.locator('#volumeFindGS').isDisabled());
+    await page.clock.fastForward(41000);await findMessage('登记结果未确认');
+    assert.deepEqual(volumeRequests.splice(0).filter(v=>v!==poll),[registerBody]);
+    assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
+    await find([]);await scan();await pickBlank();
+    reply={ok:false,error:'volume_rejected'};
+    await register();await findMessage('登记结果未确认');
+    assert.deepEqual(volumeRequests.splice(0),[registerBody,poll]);
+    assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
+    await find([]);await scan();await pickBlank();
+    reply={ok:true,state:'running'};
+    const registerPending=page.waitForRequest(req=>req.postData()===poll);
+    await register();await registerPending;
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#volumeGS',{state:'detached'});
+    const sent=volumeRequests.splice(0);
+    assert.deepEqual(sent.filter(v=>v!==poll),[registerBody]);
+    await page.clock.fastForward(61000);
+    assert.deepEqual(volumeRequests,[]);
+    assert.ok(await page.evaluate(()=>['EXPAND','4294967295'].every(s=>
+      ![JSON.stringify(localStorage),JSON.stringify(sessionStorage),document.body.innerText].some(v=>v.includes(s)))));
+    await openUSB();
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
+    await find([]);await scan();await pickBlank();
+    reply={ok:true,state:'ready'};
+    await register();await findMessage('记下核对码');
+    assert.deepEqual(volumeRequests.splice(0),[registerBody,poll]);
+    assert.ok(await page.locator('#volumeTasksGS').isHidden());
+    assert.ok(await page.locator('#volumeRegisterGS').isHidden());
     await find([]);
     assert.match(await page.locator('#volumeFindResultGS').innerText(),/首次使用指南/);
     for(const devices of [[{...firstDrive,label:'../private'}],[{...firstDrive,freeKiB:-1}],[{...firstDrive,marker:'short'}],
@@ -364,9 +456,11 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await click('#gsClose');
     for(const capability of [undefined,false,1]){
       serviceState='running';
-      volumeDdnsInstall=capability;
+      volumeSetup=capability;volumeDdnsInstall=capability;
       await page.goto(base);await page.waitForSelector('#disksGS b');
       await openUSB();
+      assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
+      assert.ok(await page.locator('#volumeFindGS').isVisible());
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-install"]').count(),0);
       assert.equal(await page.locator('#volumeActionGS button[data-op="ddns-export"]').count(),1);
       await click('#gsClose');
@@ -378,12 +472,13 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       assert.equal(await page.locator('#ddnsUsbGS').count(),0);
       await click('#gsClose');
     }
-    volumeDdnsInstall=true;
+    volumeSetup=true;volumeDdnsInstall=true;
     for(const capability of [undefined,false,1]){
       volumePicker=capability;volumeDdns=capability;
       await page.goto(base);await page.waitForSelector('#disksGS b');
       await openUSB();
       assert.equal(await page.locator('#volumeActionGS button[data-op^="ddns-"]').count(),0);
+      assert.ok(await page.locator('#volumeCandidatesGS').isHidden());
       assert.ok(await page.locator('#volumeFindGS').isHidden());
       await fill('check');
       await click('#gsClose');

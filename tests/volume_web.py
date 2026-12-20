@@ -70,7 +70,7 @@ set -eu
 printf '%s\n' "$@" >> /tmp/args
 while test -f /tmp/hold; do sleep .05; done
 read -r code < /tmp/code
-if test "$1" = devices; then
+if test "$1" = devices || test "$1" = candidates; then
     test "$#" = 1
     cat /tmp/listing
     exit "$code"
@@ -146,7 +146,7 @@ def exercise(cid):
 
     run('sh', '-s', data=SETUP.encode())
     secure, plain = api('status'), api('status', False)
-    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker'):
+    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall', 'volumePicker', 'volumeSetup'):
         assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
@@ -245,6 +245,7 @@ def exercise(cid):
     reject('volume:devices ' + ' '.join([LABEL, DEVICE, MARKER, 'ddns-go']))
     assert api('off:storage')['enabled']['storage'] == 0
     reject('volume:devices')
+    reject('volume:candidates')
     assert api('on:storage')['enabled']['storage'] == 1
     disk = dict(label='Backup', device='8:1', marker='sample-token-123456', freeKiB=210345)
     for devices, valid in [([], True), ([disk], True), ([dict(disk, label=f'USB{i}') for i in range(8)],True),
@@ -266,6 +267,49 @@ def exercise(cid):
         else:
             assert result['state']=='failed',result
     print('PASS explicit HTTPS disk picker, bounded and single-use, malformed replies refused')
+    candidate = dict(label='NewDisk',device='8:17',mountId=91,freeKiB=204800)
+    register = 'volume:register NewDisk 8:17 91'
+    def completed(body):
+        query = 'volume:poll '+api(body)['jobId']
+        for _ in range(60):
+            result = api(query)
+            if result.get('state') != 'running':
+                return query,result
+            time.sleep(.05)
+        raise AssertionError('unfinished registration task')
+
+    def listing(items):
+        data = json.dumps(dict(ok=True,state='ready',devices=items),separators=(',',':'))
+        run('sh','-ec',': >args; cat >listing',data=(data+chr(10)).encode())
+        return completed('volume:candidates')
+
+    reject(register)
+    reject('volume:candidates',False)
+    reject('volume:candidates extra')
+    for malformed in [disk,dict(candidate,mountId=0),dict(candidate,mountId='91'),
+                      dict(candidate,mountId=2**32),dict(candidate,freeKiB=-1)]:
+        assert listing([malformed])[1]['state']=='failed'
+        reject(register)
+    assert listing([])[1]['devices']==[]
+    reject(register)
+    assert listing([candidate])[1]['devices']==[candidate]
+    run('./web','expire')
+    reject(register)
+    assert listing([candidate])[1]['devices']==[candidate]
+    run('sh','-ec',': >args')
+    finish(start('check'),'check')
+    reject(register)
+    query,snapshot=listing([candidate])
+    assert snapshot['devices']==[candidate]
+    reject(query)
+    reject(register,False)
+    for bad in ('Wrong 8:17 91','NewDisk 8:16 91','NewDisk 8:17 92','NewDisk 8:17 091',
+                'NewDisk 8:17 91 extra','NewDisk 8:17 0','NewDisk 8:17 4294967296'):
+        reject('volume:register '+bad)
+    assert completed(register)[1]=={'ok':True,'state':'ready'}
+    assert run('cat','args').decode().splitlines()==['candidates','register','/tmp/mnt/NewDisk','8:17','91']
+    reject(register)
+    print('PASS HTTPS registration requires current candidate, exact mount identity and one-time selection')
     assert run('sh', '-ec', 'test ! -e /tmp/mnt') == b''
     print('PASS volume exit code errors and ignored contradictory helper output')
 

@@ -93,7 +93,12 @@ async function packageText(file,signal,progress,upgrade){
 async function postCenter(body,signal){
  const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal,body});
  const info=await result.json();
- if(signal.aborted||!result.ok||info.ok!==true)throw Error();
+ if(signal.aborted||!result.ok)throw Error();
+ if(info.ok!==true){
+  const error=Error();
+  if(info.ok===false&&info.error==='volume_rejected'&&typeof body==='string'&&body.startsWith('volume:register '))error.registrationRejected=true;
+  throw error;
+ }
  return info;
 }
 async function postDevice(body,signal){
@@ -364,7 +369,7 @@ function volumeControls(panel,toggle,usbAction){
  tabs.id='volumeTabsGS';panel.prepend(tabs);
  const internal=button(tabs,'内置空间',()=>show(false)),external=button(tabs,'U 盘与虚拟内存',()=>show(true));
  const box=add(panel,'div');box.id='volumeGS';
- const picker=device.volumePicker===true;
+ const picker=device.volumePicker===true,setup=picker&&device.volumeSetup===true;
  const valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
  const validDevice=value=>/^(0|[1-9]\d{0,9}):(0|[1-9]\d{0,9})$/.test(value)&&value.split(':').every(x=>Number(x)<=4294967295);
  const title=add(box,'div','','row');
@@ -375,7 +380,16 @@ function volumeControls(panel,toggle,usbAction){
  const search=add(box,'div','','row');search.hidden=!picker;
  const found=add(search,'small');found.id='volumeFoundGS';found.setAttribute('role','status');
  const discover=button(search,'查找 U 盘',()=>submit('devices'));discover.id='volumeFindGS';
+ const newDisk=add(box,'div');newDisk.id='volumeSetupGS';
+ const intro=add(newDisk,'div','','row');
+ add(intro,'span','第一次使用？');
+ const candidates=button(intro,'准备新 U 盘',()=>submit('candidates'));candidates.id='volumeCandidatesGS';
+ add(newDisk,'p','仅支持已按指南准备好的空白 ext4 专用盘。不会格式化，也不会更改权限。');
+ const result=add(box,'output');result.id='volumeFindResultGS';result.setAttribute('role','status');
  const drives=add(box,'div');drives.id='volumeDrivesGS';
+ const registration=add(box,'div');registration.id='volumeRegistrationGS';
+ const targetDisk=add(registration,'p');
+ const register=button(registration,'登记这只 U 盘',()=>submit('register'));register.id='volumeRegisterGS';register.className='primaryGS';
  const manual=button(box,'高级 · 手动填写',()=>setManual(!manualMode));
  manual.id='volumeManualGS';manual.hidden=!picker;
  const fields=add(box,'div');fields.id='volumeFieldsGS';
@@ -388,7 +402,6 @@ function volumeControls(panel,toggle,usbAction){
  const label=field(fields,'卷名','Label','仅填卷名'),number=field(fields,'设备号','Device','如 8:1');
  const marker=field(fields,'卷标识','Marker','离线记录中的 16–64 位标识');
  marker.type='password';marker.autocomplete='new-password';marker.parentElement.className='wideGS';
- const result=add(box,'output');result.id='volumeFindResultGS';result.setAttribute('role','status');
  const section=add(box,'div','','row');
  const step=add(section,'span');
  const refresh=button(section,'读取状态',()=>submit('status'));
@@ -459,12 +472,17 @@ function volumeControls(panel,toggle,usbAction){
  manage.hidden=true;
  const inputs=[label,number,marker,plugin];
  const wipe=()=>{for(const input of inputs)input.value=''};
- const initial='请只使用自己准备并登记的专用 U 盘。';
+ const initial=setup?'已登记过？查找后选择你的专用盘。':'请只使用自己准备并登记的专用 U 盘。';
+ const repeat='请重新查找空白 U 盘，再选择要准备的盘。';
+ const uncertain='登记结果未确认。请勿拔盘或重复提交。先点「查找 U 盘」检查结果。确认未登记后，'+repeat;
  const free=item=>item.freeKiB>=1048576?(item.freeKiB/1048576).toFixed(1)+' GiB':Math.floor(item.freeKiB/1024)+' MiB';
  const identity=item=>'可用 '+free(item)+' · 核对码 '+item.marker.slice(-4);
- let selected,manualMode=!picker,action,pending,closed=false;
+ let selected,candidate,expires=0,manualMode=!picker,action,pending,closed=false;
  function forget(){
-  selected=null;tasks.hidden=!manualMode;drives.replaceChildren();found.textContent=initial;
+  selected=null;candidate=null;expires=0;
+  registration.hidden=true;targetDisk.textContent='';newDisk.hidden=!setup||manualMode;
+  tasks.hidden=!manualMode;drives.replaceChildren();found.textContent=initial;
+  result.classList.remove('note');
   title.hidden=false;manual.hidden=!picker;step.textContent=manualMode?'2　选择操作':'路由器内存';
   result.textContent='';wipe();
  }
@@ -476,21 +494,42 @@ function volumeControls(panel,toggle,usbAction){
   manual.setAttribute('aria-expanded',String(value));
   report('');manage.hidden=true;
  }
- function listDrives(items){
+ function expired(){
+  if(performance.now()<expires)return false;
+  forget();result.classList.add('note');result.textContent='列表已过期。'+repeat;
+  return true;
+ }
+ function listDrives(items,blank){
   if(!Array.isArray(items)||items.length>8)throw Error();
   for(const item of items){
    if(!item||typeof item.label!=='string'||!valid.test(item.label)||
       typeof item.device!=='string'||!validDevice(item.device)||
-      typeof item.marker!=='string'||item.marker.length<16||!valid.test(item.marker)||
       !Number.isSafeInteger(item.freeKiB)||item.freeKiB<0)throw Error();
+   if(blank){
+    if('marker' in item||!Number.isSafeInteger(item.mountId)||item.mountId<1||item.mountId>4294967295)throw Error();
+   }else if('mountId' in item||typeof item.marker!=='string'||item.marker.length<16||!valid.test(item.marker))throw Error();
   }
-  for(const key of ['device','label','marker'])if(new Set(items.map(item=>item[key])).size!==items.length)throw Error();
-  found.textContent=items.length?'只选自己准备的专用盘。请核对登记时记录的标识末四位。':'未找到已登记的 U 盘。';
-  result.textContent=items.length?'':'请检查连接，按首次使用指南准备专用盘，或展开高级选项手动填写。';
+  for(const key of ['device','label',blank?'mountId':'marker'])
+   if(new Set(items.map(item=>item[key])).size!==items.length)throw Error();
+  if(blank){
+   found.textContent='已有专用盘？点这里返回查找。';
+   result.textContent=items.length?'请在查找开始后 60 秒内，按盘名和可用空间选择并登记。':'未找到可登记的空盘。请检查连接并按首次使用指南准备。已登记的盘请点「查找 U 盘」。';
+  }else{
+   found.textContent=items.length?'只选自己准备的专用盘。请核对登记时记录的标识末四位。':'未找到已登记的 U 盘。';
+   result.textContent=items.length?'':setup?'请检查连接。第一次使用请先看首次使用指南，再点「准备新 U 盘」。':'请检查连接，按首次使用指南准备专用盘，或展开高级选项手动填写。';
+  }
   for(const item of items){
    const drive=button(drives,'',()=>{
+    if(blank){
+     if(expired())return;
+     candidate=item;
+     for(const choice of drives.children)choice.setAttribute('aria-pressed',String(choice===drive));
+     targetDisk.textContent='已选 '+item.label+' · 可用 '+free(item)+'。登记只会在这只 U 盘上新建一个识别文件。';
+     registration.hidden=false;
+     return;
+    }
     selected=item;tasks.hidden=false;step.textContent='2　选择操作';
-    title.hidden=true;manual.hidden=true;drives.replaceChildren();
+    title.hidden=true;manual.hidden=true;newDisk.hidden=true;drives.replaceChildren();
     found.replaceChildren();
     add(found,'b','✓ '+item.label);
     add(found,'span',identity(item));
@@ -499,7 +538,10 @@ function volumeControls(panel,toggle,usbAction){
    });
    add(drive,'b',item.label);
    add(drive,'small','可用 '+free(item));
-   add(drive,'small','核对码 '+item.marker.slice(-4));
+   if(blank){
+    drive.setAttribute('aria-pressed','false');
+    add(drive,'small','空盘 · 未登记');
+   }else add(drive,'small','核对码 '+item.marker.slice(-4));
   }
  }
  closeVolume=()=>{closed=true;pending?.abort();forget()};
@@ -543,12 +585,22 @@ function volumeControls(panel,toggle,usbAction){
  };
  async function submit(op){
   if(pending||closed||!modal.open||box.hidden||location.protocol!=='https:'||device?.volumeControl!==true)return;
-  const statusOnly=op==='status',searching=op==='devices',swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
+  const blank=op==='candidates',registering=op==='register';
+  const statusOnly=op==='status',searching=op==='devices'||blank,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
   const preparing=op==='prepare'&&['ddns-install','ddns-export'].includes(action);
   let parameter,body='volume:'+op;
-  if(searching){
+  if((blank||registering)&&(!setup||device.volumeSetup!==true))return;
+  if(searching||registering){
    if(manualMode||device.volumePicker!==true)return;
+   if(registering){
+    if(!candidate||selected||expired())return;
+    const target='U 盘 '+candidate.label+' · 可用 '+free(candidate);
+    if(!confirm('登记这只 U 盘？\n'+target+'\n请核对盘名和容量。只会新建一个识别文件，不格式化，不更改权限。\n提交后请勿拔盘，关闭窗口不会取消操作。'))return;
+    if(expired())return;
+    body+=' '+candidate.label+' '+candidate.device+' '+candidate.mountId;
+   }
    forget();
+   if(blank)expires=performance.now()+60000;
   }else if(!statusOnly){
    if(!Object.hasOwn(options,op)||((ddns||preparing)&&device.volumeDdns!==true)||(op==='ddns-install'&&!canInstallDdnsUsb()))return;
    if(!manualMode&&(!selected||device.volumePicker!==true)){
@@ -569,10 +621,11 @@ function volumeControls(panel,toggle,usbAction){
   pending=controller;
   const installing=op==='ddns-install';
   const timer=setTimeout(()=>controller.abort(),installing?105000:40000);
-  const controls=[...inputs,...Object.values(buttons),...Object.values(groupButtons),...drives.children,manual,discover,size,internal,refresh,execute,toggle,prepare,manage];
+  const controls=[...inputs,...Object.values(buttons),...Object.values(groupButtons),...drives.children,manual,discover,candidates,register,size,internal,refresh,execute,toggle,prepare,manage];
   if(!statusOnly)manage.hidden=true;
   controls.forEach(el=>el.disabled=true);
-  if(searching){found.textContent='正在查找 U 盘…';report('')}
+  if(registering){found.textContent='正在登记，请勿拔盘…';newDisk.hidden=true}
+  else if(searching){found.textContent=blank?'正在查找可登记的空盘…':'正在查找 U 盘…';report('')}
   else if(statusOnly){stats.hidden=false;stats.replaceChildren();add(stats,'small','正在读取全系统状态…')}
   else report('已提交，正在查询。关窗不会取消操作。',false);
   try{
@@ -598,7 +651,20 @@ function volumeControls(panel,toggle,usbAction){
     if(answer.state==='running')continue;
     if(searching){
      if(answer.state!=='ready')throw Error();
-     return listDrives(answer.devices);
+     return listDrives(answer.devices,blank);
+    }
+    if(registering){
+     if(answer.state==='ready'){
+      found.textContent='已登记。请重新查找 U 盘。';
+      result.textContent='请按盘名和可用空间找到刚登记的 U 盘，记下核对码，方便下次确认。';
+      return;
+     }
+     if(answer.state==='failed'&&['denied','busy','not_empty'].includes(answer.error)){
+      forget();result.classList.add('note');
+      result.textContent='未能登记。确认连接正常且 U 盘为空后，'+repeat;
+      return;
+     }
+     throw Error();
     }
     if(answer.state==='failed')return report(Object.hasOwn(failures,answer.error)?failures[answer.error]:unknown);
     if(answer.state!==options[op][1])throw Error();
@@ -610,7 +676,12 @@ function volumeControls(panel,toggle,usbAction){
    }
   }catch(e){
    if(!closed){
-    if(searching){forget();found.textContent='未能读取 U 盘，请检查连接后重试。'}
+    if(registering&&e?.registrationRejected){
+     forget();result.classList.add('note');result.textContent='登记请求被拒绝。'+repeat;
+    }else if(registering){
+     forget();newDisk.hidden=true;result.classList.add('note');
+     result.textContent=(signal.aborted?'查询超时。':'')+uncertain;
+    }else if(searching){forget();found.textContent=signal.aborted?'查找超时，请检查连接后重试。':'未能读取 U 盘，请检查连接后重试。'}
     else if(statusOnly){stats.replaceChildren();add(stats,'small','无法读取全系统状态。')}
     else report((signal.aborted?'查询超时。':'')+unknown);
    }

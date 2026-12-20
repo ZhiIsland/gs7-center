@@ -73,6 +73,29 @@ static int mock_stat(int fd,struct statvfs *s){
     if (flag("overflow")) s->f_bavail=s->f_blocks=(unsigned long long)-1;
     return 0;
 }
+#ifdef REGISTRATION_TEST
+static int registration_link(int oldfd,const char *from,int dir,const char *to,int flags) {
+    if (flag("racing_marker")) {
+        FILE *f=fopen("/tmp/mnt/fixture/.gs7-volume-id","wx");
+        if (!f || fputs("concurrent-token-123456\n",f)<0 || fclose(f)) abort();
+    }
+    return linkat(oldfd,from,dir,to,flags);
+}
+static int registration_sync(int fd) {
+    static int n;
+    n++;
+    if (flag("crash")) _exit(3);
+    if (flag("sync_fail") || (flag("late_fail") && n==2)) return -1;
+    if (flag("remove_mount") && n==1) unlink("mountinfo");
+    if (flag("late_data") && n==1) {
+        FILE *f=fopen("/tmp/mnt/fixture/private","wx");
+        if (!f || fputs("preserve me",f)<0 || fclose(f)) abort();
+    }
+    return fsync(fd);
+}
+#define linkat registration_link
+#define fsync registration_sync
+#endif
 #define fstatvfs mock_stat
 #define fopen mock_fopen
 #define readlink mock_link
@@ -100,6 +123,8 @@ run() {
 if [ "$(id -u)" != 0 ]; then
     expect 1 status
     expect 1 devices
+    expect 1 candidates
+    expect 1 register "$mnt" "$dev" 1
     run 1 swap-prepare 16
     run 1 prepare demo 1 1
     echo 'PASS unprivileged operations refused'
@@ -247,6 +272,102 @@ rmdir "$base"
 touch fixed
 single 123456
 test ! -e "$base"
+# Only a private, empty root with the selected mount ID may be registered.
+id=$(awk '{print $1}' ext4)
+enroll() { expect "$1" register "$mnt" "$dev" "$id"; }
+unlisted() {
+    expect 0 candidates
+    test "$result" = "$empty"
+}
+eligible() {
+    ./fixture candidates >actual
+    printf '{"ok":true,"state":"ready","devices":[{"label":"fixture","device":"%s","mountId":%s,"freeKiB":123456}]}\n' "$dev" "$id" >expected
+    cmp expected actual
+}
+expect 2 candidates ignored
+for invalid in 0 01 4294967296 +-1 15/0; do expect 2 register "$mnt" "$dev" "$invalid"; done
+expect 2 register "/tmp/mnt/../fixture" "$dev" "$id"
+unlisted
+enroll 1
+test "$(cat "$marker")" = "$token"
+rm "$marker"
+eligible
+none
+test -z "$(ls -A "$mnt")"
+expect 1 register "$mnt" "$dev" "$((id+1))"
+expect 1 register "$mnt" '8:99999' "$id"
+(
+    exec 9<"$mnt"; flock -n 9
+    unlisted
+    enroll 4
+)
+for fault in internal readonly overflow; do
+    touch "$fault"
+    unlisted
+    enroll 1
+    rm "$fault"
+done
+for variant in 's| - ext4 | - tmpfs |' 's| rw,| ro,|g' 's| / /tmp| /other /tmp|'; do
+    sed "$variant" ext4 >mountinfo
+    unlisted
+    enroll 1
+done
+for cover in /tmp/mnt/fixture /tmp/mnt/fixture/nested /tmp/mnt/alias; do
+    cp ext4 mountinfo
+    sed "s|/tmp/mnt/fixture |$cover |" ext4 >>mountinfo
+    unlisted
+    enroll 1
+done
+cp ext4 mountinfo
+chmod 0755 "$mnt"; unlisted; enroll 1; test "$(stat -c %a "$mnt")" = 755; chmod 0700 "$mnt"
+touch "$mnt/.hidden"; unlisted; enroll 1; rm "$mnt/.hidden"
+ln -s /work "$mnt/lost+found"; unlisted; enroll 1; rm "$mnt/lost+found"
+mkdir "$mnt/lost+found"
+touch "$mnt/lost+found/data"; unlisted; enroll 1; rm "$mnt/lost+found/data"
+chmod 0755 "$mnt/lost+found"; unlisted; enroll 1; chmod 0700 "$mnt/lost+found"
+eligible
+for fault in drop remove_mount sync_fail crash; do
+    touch "$fault"
+    if [ "$fault" = crash ]; then enroll 3; else enroll 1; fi
+    rm "$fault"
+    cp ext4 mountinfo
+    test "$(ls -A "$mnt")" = lost+found
+done
+touch late_data; enroll 1; rm late_data
+test "$(cat "$mnt/private")" = 'preserve me'
+rm "$mnt/private"
+touch racing_marker; enroll 1; rm racing_marker
+test "$(cat "$marker")" = concurrent-token-123456
+rm "$marker"
+touch late_fail; enroll 6; rm late_fail
+test "$result" = '{"ok":false,"error":"uncertain"}'
+grep -Eq '^[a-f0-9]{32}$' "$marker"
+before=$(cat "$marker")
+enroll 1
+test "$(cat "$marker")" = "$before"
+rm "$marker"
+enroll 0
+test "$result" = '{"ok":true,"state":"ready"}'
+grep -Eq '^[a-f0-9]{32}$' "$marker"
+test "$(stat -c '%u:%a:%s:%h' "$marker")" = 0:600:33:1
+test "$(cat "$marker")" != "$before"
+unlisted
+oldtoken=$token; token=$(cat "$marker")
+single 123456
+token=$oldtoken
+rm "$marker"
+rmdir "$mnt/lost+found"
+# Simultaneous requests must publish exactly once.
+(./fixture register "$mnt" "$dev" "$id" >one || :) &
+worker=$!
+./fixture register "$mnt" "$dev" "$id" >two || :
+wait "$worker"
+test "$(cat one two | grep -c '"ok":true')" = 1
+test "$(cat one two | grep -c '"ok":false')" = 1
+grep -Eq '^[a-f0-9]{32}$' "$marker"
+test "$(ls -A "$mnt")" = .gs7-volume-id
+rm "$marker"; printf '%s\n' "$token" >"$marker"
+echo 'PASS candidates and explicit registration: empty private root, identity, exclusive lock, races, atomicity, fsync, anonymous cleanup'
 for fault in internal readonly overflow; do
     touch "$fault"
     none
@@ -339,7 +460,9 @@ def run(uid):
     args.extend(['gs7-dev:arm64', 'sh', '-s'])
     cid = subprocess.check_output(args, text=True, timeout=180).strip()
     try:
-        subprocess.run(['docker', 'start', '-ai', cid], input=SCRIPT.replace('dir=$base/gs7-swap',DEVICES+'dir=$base/gs7-swap'), text=True, check=True, timeout=60)
+        script=SCRIPT.replace('dir=$base/gs7-swap',DEVICES+'dir=$base/gs7-swap')
+        script=script.replace(' -I/src test.c ', ' -DREGISTRATION_TEST -I/src test.c ')
+        subprocess.run(['docker', 'start', '-ai', cid], input=script, text=True, check=True, timeout=60)
     finally:
         subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=180, stdout=subprocess.DEVNULL)
 

@@ -1,6 +1,6 @@
 /* Linux-only P6 probe. GS_VOLUME_CLI adds explicit manual operations.
- * No automatic registration, fallback or boot hooks. Only the explicit
- * devices command lists already mounted, marked USB volumes.
+ * No automatic registration, fallback or boot hooks. Only explicit commands
+ * list mounted disks or register an empty, preformatted USB volume.
  * Inputs are an explicit trusted registration and a capacity budget in bytes.
  * A volume marker distinguishes mistakes; it is not authentication. */
 #define _GNU_SOURCE
@@ -20,13 +20,14 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, DEVICES, CANDIDATES, REGISTER, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
     enum action action;
 #ifdef GS_VOLUME_CLI
     char *devices;
+    unsigned int requested_mount;
 #endif
 };
 struct sample {
@@ -99,6 +100,7 @@ static int has_rw(const char *options) {
 static int covers_target(const char *path, const struct request *r) {
     size_t len=strlen(r->mount);
     if (strncmp(path,r->mount,len) || path[len]!='/') return 0;
+    if (r->action==CANDIDATES || r->action==REGISTER) return 1;
     path+=len+1;
     if (!strcmp(path,".gs7-volume-id") || !strcmp(path,"gs7-plugins")) return 1;
     if (strncmp(path,"gs7-plugins/",12)) return 0;
@@ -127,7 +129,11 @@ static unsigned int mount_id(const struct request *r) {
         options=strtok_r(NULL," ",&cursor);
         if (!dev || !root || !path || !options) goto bad;
         if (covers_target(path,r)) goto bad;
-        if (strcmp(path,r->mount)) continue;
+        if (strcmp(path,r->mount)) {
+            if ((r->action==CANDIDATES || r->action==REGISTER) && !strcmp(dev,r->device))
+                goto bad; /* Do not register an alias of another mount. */
+            continue;
+        }
         if (found || strcmp(dev,r->device) || strcmp(root,"/") || !has_rw(options) ||
             !decimal(id,&parsed) || !parsed || parsed>UINT_MAX) goto bad;
         do { field=strtok_r(NULL," ",&cursor); } while (field && strcmp(field,"-"));
@@ -297,13 +303,13 @@ static int isolated(const struct request *r) {
         if(nullfd<0)_exit(UNAVAILABLE);
         for(int i=0;i<3;i++)if(dup2(nullfd,i)<0)_exit(UNAVAILABLE);
         if(nullfd>2)close(nullfd);
-        if (r->action==DEVICES) _exit(list_devices(r->devices));
+        if (r->action==DEVICES || r->action==CANDIDATES) _exit(list_devices(r->devices,r->action));
         _exit(manage(r));
 #else
         _exit(inspect(r)?ELIGIBLE:DENIED);
 #endif
     }
-    int limit=r->action==DEVICES ? 3000 : r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
+    int limit=(r->action==DEVICES || r->action==CANDIDATES || r->action==REGISTER) ? 3000 : r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
     while ((now=now_ms())>=0 && now-start<limit) {
         pid_t result=waitpid(pid,&status,WNOHANG);
         if (result==pid)

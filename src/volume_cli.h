@@ -33,6 +33,7 @@ static int same_tree(const struct sample *a,const struct sample *b) {
 /* The worker exits immediately after this function, releasing all pinned fds.
  * Never walk a path after a slow operation without rechecking the binding. */
 static int manage(const struct request *r) {
+    if (r->action==REGISTER) return register_volume(r);
     struct sample a,b,c;
     if (!sample_volume(r,&a,1)) return DENIED;
     if (flock(a.held[0],(r->action==CHECK?LOCK_SH:LOCK_EX)|LOCK_NB)) return BUSY;
@@ -76,12 +77,17 @@ static int failure(int rc) {
 int main(int argc,char **argv) {
     if (getuid()!=0 || geteuid()!=0) return failure(DENIED);
     if (argc==2 && !strcmp(argv[1],"status")) return volume_status();
-    if (argc==2 && !strcmp(argv[1],"devices")) {
-        int rc=devices_command();
+    if (argc==2 && (!strcmp(argv[1],"devices") || !strcmp(argv[1],"candidates"))) {
+        int rc=devices_command(!strcmp(argv[1],"devices")?DEVICES:CANDIDATES);
         return rc?failure(rc):0;
     }
     struct request r={0};
-    if (argc==6 && !strcmp(argv[1],"remove-empty")) r.action=REMOVE_EMPTY;
+    if (argc==5 && !strcmp(argv[1],"register")) {
+        uint64_t id;
+        if (argv[4][0]=='0' || !decimal(argv[4],&id) || id>UINT_MAX) return failure(INVALID);
+        r.action=REGISTER;
+        r.requested_mount=(unsigned int)id;
+    } else if (argc==6 && !strcmp(argv[1],"remove-empty")) r.action=REMOVE_EMPTY;
     else if (argc==8 && (!strcmp(argv[1],"check") || !strcmp(argv[1],"prepare"))) {
         uint64_t bytes,reserve;
         r.action=!strcmp(argv[1],"check")?CHECK:PREPARE;
@@ -110,11 +116,15 @@ int main(int argc,char **argv) {
         r.swap_bytes=mib*1024*1024;
         if (r.action==SWAP_PREPARE) r.budget=r.swap_bytes+SWAP_RESERVE;
     } else return failure(INVALID);
-    r.mount=argv[2]; r.device=argv[3]; r.marker=argv[4];
-    r.plugin=r.action>=SWAP_PREPARE && r.action<=SWAP_REMOVE?"gs7-swap":argv[5];
+    r.mount=argv[2]; r.device=argv[3];
     if (strncmp(r.mount,"/tmp/mnt/",9) || !component(r.mount+9) || !path_ok(r.mount) ||
-        !device_ok(r.device) || !component(r.marker) || strlen(r.marker)<16 ||
-        !component(r.plugin) || (r.action<SWAP_PREPARE && !strcmp(r.plugin,"gs7-swap"))) return failure(INVALID);
+        !device_ok(r.device)) return failure(INVALID);
+    if (r.action!=REGISTER) {
+        r.marker=argv[4];
+        r.plugin=r.action>=SWAP_PREPARE && r.action<=SWAP_REMOVE?"gs7-swap":argv[5];
+        if (!component(r.marker) || strlen(r.marker)<16 || !component(r.plugin) ||
+            (r.action<SWAP_PREPARE && !strcmp(r.plugin,"gs7-swap"))) return failure(INVALID);
+    }
     int rc=isolated(&r);
     if (rc) return failure(rc);
     const char *state=r.action==DDNS_CHECK?"verified":r.action==DDNS_START?"running_usb":
