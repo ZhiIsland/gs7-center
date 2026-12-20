@@ -2,7 +2,7 @@
 
 The caller opens a private temporary fixture directory. All mount information
 is synthetic. probe is read-only. migration_fixture writes only synthetic
-memcheck data inside its own temporary directory. Never run on a router.
+memcheck data. package_fixture copies reviewed archives only within its temporary directory. Never run on a router.
 An "eligible" result describes two samples only; it grants no future path access.
 The single-threaded POSIX test harness owns its child and its SIGCHLD handling.
 """
@@ -161,15 +161,15 @@ def probe(root_fd: int, registration: Registration, before: Optional[Snapshot],
 _SAMPLE = 'sample.json'
 
 
-def _read_sample(directory, name):
+def _read_sample(directory, name, limit=128, *, links=1):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_dev != os.fstat(directory).st_dev
-                or info.st_uid != os.geteuid() or info.st_nlink != 1
-                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= 128):
+                or info.st_uid != os.geteuid() or info.st_nlink != links
+                or stat.S_IMODE(info.st_mode) != 0o600 or not 0 < info.st_size <= limit):
             raise OSError('unsafe sample')
-        data = os.read(fd, 129)
+        data = os.read(fd, info.st_size + 1)
         if len(data) != info.st_size:
             raise OSError('partial read')
         return info.st_ino, data
@@ -269,6 +269,152 @@ def migration_fixture():
 
         try:
             yield folder, migrate
+        finally:
+            os.close(root)
+            root = None
+
+
+@dataclass(frozen=True)
+class PackagePlan:
+    registration: Registration
+    generation: int
+    version: str
+    digest: str
+    size: int
+    reserve: int
+    returning: bool
+
+
+@contextmanager
+def package_fixture():
+    """D1/D2. Copy one verified v2 archive within a disposable tree, never activate it."""
+    import hashlib
+    import plugin_sdk as sdk
+    from contextlib import ExitStack
+    filename = 'package.tar.gz'
+    # Parent keeps the pending name across worker exits. Unknown files are never reclaimed.
+    pending = {}
+
+    def archive(directory, plugin):
+        _, data = _read_sample(directory, filename, sdk.V2_PACKAGE_LIMIT)
+        meta = sdk.verify_v2(data)
+        if meta['id'] != plugin:
+            raise ValueError('插件与所选目录不匹配')
+        return meta['version'], hashlib.sha256(data).hexdigest(), data
+
+    def check(reg, first, now, size, reserve):
+        if root is None:
+            raise ValueError('模拟目录已关闭')
+        status = _inspect(root, reg, first, now, size, reserve, False)
+        if status != 'eligible':
+            raise ValueError(status)
+
+    @contextmanager
+    def endpoints(reg, returning):
+        with ExitStack() as stack:
+            internal = stack.enter_context(_walk(root, (('internal', None), (reg.plugin, None))))
+            external = stack.enter_context(_plugin_tree(root, reg))
+            for directory in (internal, external):
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield (external, internal) if returning else (internal, external)
+
+    def preview(reg, first, reserve, *, returning=False):
+        check(reg, first, first, 1, 0)
+        if type(returning) is not bool or not _number(reserve):
+            raise ValueError('invalid')
+        with endpoints(reg, returning) as (source, dest):
+            version, digest, data = archive(source, reg.plugin)
+            if os.listdir(dest):
+                raise ValueError('目标目录不是空目录')
+            required = len(data)
+            if returning:
+                space = os.fstatvfs(dest)
+                if space.f_bavail * space.f_frsize < required + reserve:
+                    raise ValueError('capacity')
+            else:
+                check(reg, first, first, required, reserve)
+            plan = PackagePlan(reg, first.generation, version, digest, required, reserve, returning)
+            pending.setdefault(plan, '.copy-' + secrets.token_hex(12))
+            return plan
+
+    def copy(plan, first, resample, *, stopped):
+        if stopped is not True:
+            raise ValueError('busy')
+        if not isinstance(plan, PackagePlan) or plan not in pending:
+            raise ValueError('缺少已确认的预览')
+        reg = plan.registration
+        check(reg, first, first, 1, 0)
+        if first.generation != plan.generation:
+            raise ValueError('预览已过期')
+        with endpoints(reg, plan.returning) as (source, dest):
+            version, digest, data = archive(source, reg.plugin)
+            if (version, digest, len(data)) != (plan.version, plan.digest, plan.size):
+                raise ValueError('内容已变化')
+            name = pending[plan]
+            entries = set(os.listdir(dest))
+            if entries:
+                if entries not in ({name}, {name, filename}):
+                    raise ValueError('目标目录不是空目录')
+                # A crash after link() leaves two names for the same verified file.
+                info = os.stat(name, dir_fd=dest, follow_symlinks=False)
+                if filename in entries and not os.path.samestat(
+                        info, os.stat(filename, dir_fd=dest, follow_symlinks=False)):
+                    raise ValueError('目标目录不是空目录')
+                if _read_sample(dest, name, plan.size, links=len(entries))[1] != data:
+                    raise ValueError('暂存内容已变化')
+                check(reg, first, resample(), 1, 0 if plan.returning else plan.reserve)
+                if not os.path.samestat(info, os.stat(name, dir_fd=dest, follow_symlinks=False)):
+                    raise ValueError('暂存文件已替换')
+                os.unlink(name, dir_fd=dest)
+                if filename in entries:
+                    return verify_dest(dest, plan)
+            if not plan.returning:
+                check(reg, first, first, plan.size, plan.reserve)
+            space = os.fstatvfs(dest)
+            if space.f_bavail * space.f_frsize < plan.size + plan.reserve:
+                raise ValueError('capacity')
+            # Opening the final name exclusively would expose incomplete bytes.
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=dest)
+            try:
+                identity = os.fstat(fd)
+                if os.write(fd, data) != len(data):
+                    raise OSError('short copy')
+                os.fsync(fd)
+                now = resample()
+                check(reg, first, now, 1, 0 if plan.returning else plan.reserve)
+                with _walk(root, (('internal', None), (reg.plugin, None))) as current:
+                    pinned = dest if plan.returning else source
+                    if not os.path.samestat(os.fstat(pinned), os.fstat(current)):
+                        raise ValueError('内置目录已变化')
+                space = os.fstatvfs(dest)
+                if space.f_bavail * space.f_frsize < plan.reserve:
+                    raise ValueError('capacity')
+                if (os.listdir(dest) != [name] or archive(source, reg.plugin)[1] != digest or
+                        _read_sample(dest, name, plan.size) != (identity.st_ino, data)):
+                    raise ValueError('复制内容已变化')
+                os.link(name, filename, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
+            finally:
+                try:
+                    if os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=dest, follow_symlinks=False)):
+                        os.unlink(name, dir_fd=dest)
+                finally:
+                    os.close(fd)
+            return verify_dest(dest, plan)
+
+    def verify_dest(dest, plan):
+        try:
+            os.fsync(dest)
+            if archive(dest, plan.registration.plugin)[1] != plan.digest:
+                return 'uncertain'
+        except (OSError, ValueError):
+            return 'uncertain'
+        return 'verified'
+
+    with tempfile.TemporaryDirectory(prefix='gs7-copy-') as folder:
+        root = os.open(folder, _OPEN)
+        try:
+            yield folder, preview, copy
         finally:
             os.close(root)
             root = None

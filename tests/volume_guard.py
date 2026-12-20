@@ -220,3 +220,92 @@ with migration_fixture() as (folder, migrate):
 assert not Path(folder).exists()
 print('PASS P6-08 synthetic memcheck sample: scope, identity, reserve, links, copy verification, '
       'interrupted publication, retry, no overwrite and source retention')
+
+
+def test_archive_copy():
+    import plugin_sdk as sdk
+    from volume_guard import package_fixture
+
+    def reject(reason, fn):
+        try:
+            fn()
+        except (ValueError, OSError) as exc:
+            assert reason in str(exc), (reason, exc)
+        else:
+            raise AssertionError('unexpected success')
+
+    for plugin in ('memcheck', 'uptime'):
+        with package_fixture() as (directory, preview, copy):
+            root = Path(directory)
+            mount = root / 'disk'
+            internal = root / 'internal' / plugin
+            external = mount / 'gs7-plugins' / plugin
+            for folder in (internal, external):
+                folder.mkdir(mode=0o700, parents=True)
+            source = internal / 'package.tar.gz'
+            target = external / source.name
+            raw = (Path(__file__).resolve().parents[1] / 'docs/plugins/memcheck.sh').read_bytes()
+            mem = sdk.pack_v2(raw, 'memcheck', '1.0')
+            uptime = sdk.pack_v2(sdk.UPTIME_V11, 'uptime', '1.1')
+            data, other = (mem, uptime) if plugin == 'memcheck' else (uptime, mem)
+            reg = Registration('pool', 'disk', 'dev1', plugin, mount.stat().st_ino, external.stat().st_ino)
+            snap = Snapshot('pool', 'disk', 'dev1', 21, True, len(data)+8192)
+            source.write_bytes(other)
+            source.chmod(0o600)
+            reject('不匹配', lambda: preview(reg, snap, 8192))
+            source.write_bytes(data)
+            reject('capacity', lambda: preview(reg, snap, 8193))
+            plan = preview(reg, snap, 8192)
+            def execute(after=snap):
+                return copy(plan, snap, lambda: after, stopped=True)
+            reject('busy', lambda: copy(plan, snap, lambda: snap, stopped=False))
+            reject('过期', lambda: copy(plan, replace(snap, generation=22), lambda: snap, stopped=True))
+            reject('absent', lambda: execute(None))
+            reject('readonly', lambda: execute(replace(snap, writable=False)))
+            reject('mismatch', lambda: execute(replace(snap, volume_id='other')))
+            reject('capacity', lambda: execute(replace(snap, available=8191)))
+            with patch('volume_guard.os.write', return_value=1):
+                reject('short copy', execute)
+            with patch('volume_guard.os.fsync', side_effect=OSError('sync')):
+                reject('sync', execute)
+            assert not list(external.iterdir()) and source.read_bytes() == data
+            target.write_bytes(b'keep')
+            reject('空目录', execute)
+            assert target.read_bytes() == b'keep'
+            target.unlink()
+            def change():
+                source.write_bytes(other)
+                return snap
+            reject('不匹配', lambda: copy(plan, snap, change, stopped=True))
+            source.write_bytes(data)
+            # Kill a worker before publication and between link and unlink.
+            for after_link in (False, True):
+                child = os.fork()
+                if child == 0:
+                    try:
+                        if after_link:
+                            with patch('volume_guard.os.unlink', side_effect=lambda *a, **kw: os._exit(38)):
+                                execute()
+                        else:
+                            copy(plan, snap, lambda: os._exit(38), stopped=True)
+                    finally:
+                        os._exit(1)
+                assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 38
+                assert target.exists() == after_link and source.read_bytes() == data
+                assert execute() == 'verified'
+                assert list(external.iterdir()) == [target] and target.read_bytes() == data
+                target.unlink()
+            assert execute() == 'verified'
+            assert target.read_bytes() == source.read_bytes() == data and not target.samefile(source)
+            reject('空目录', lambda: preview(reg, snap, 8192, returning=True))
+            source.unlink()  # Simulate a separately confirmed removal in the disposable fixture.
+            back = preview(reg, snap, 8192, returning=True)
+            with patch('volume_guard.os.fsync', side_effect=[None, OSError('sync')]):
+                assert copy(back, snap, lambda: snap, stopped=True) == 'uncertain'
+            assert target.read_bytes() == source.read_bytes() == data
+            reject('空目录', lambda: copy(back, snap, lambda: snap, stopped=True))
+        assert not root.exists()
+
+
+test_archive_copy()
+print('PASS D1/D2 two v2 archives, capacity, stale preview, interruption, no overwrite, return')
