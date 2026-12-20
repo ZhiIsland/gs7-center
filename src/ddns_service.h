@@ -245,6 +245,28 @@ static pid_t launch_service(int app,int config,int logfd){
     fexecve(app,args,env);
     _exit(126);
 }
+/* Block SIGCHLD before checking the child. ppoll atomically unmasks it
+ * while asleep, even if the last log writer closed before the child exited.
+ * The handler never touches client state or reaps unrelated children. */
+static void child_changed(int signum){(void)signum;}
+static int await_service(pid_t child,struct pollfd fds[2],const sigset_t *mask){
+    for(;;){
+        pid_t got=waitpid(child,NULL,WNOHANG);
+        if(got==child)return 0;
+        if(got<0){
+            if(errno==EINTR)continue;
+            return -1;
+        }
+#ifdef GS_TEST_DDNS_LEGACY_WAIT
+        (void)mask;
+        int result=poll(fds,2,250);
+#else
+        int result=ppoll(fds,2,NULL,mask);
+#endif
+        if(result<0&&errno!=EINTR)return -1;
+        if(result>0)return 1;
+    }
+}
 static void supervise(int dir,int sock,int app,int config,int ready){
     if(setsid()<0||chdir("/"))_exit(1);
     int null=open("/dev/null",O_RDWR);
@@ -259,10 +281,21 @@ static void supervise(int dir,int sock,int app,int config,int ready){
         pid_t child=launch_service(app,config,logs[1]);
         close(logs[1]);
         if(child<0)_exit(1);
+        sigset_t blocked,original,waiting;
+        struct sigaction action={.sa_handler=child_changed,.sa_flags=SA_NOCLDSTOP};
+        sigemptyset(&blocked);
+        sigaddset(&blocked,SIGCHLD);
+        sigemptyset(&action.sa_mask);
+        if(sigprocmask(SIG_BLOCK,&blocked,&original)||sigaction(SIGCHLD,&action,NULL)){
+            terminate_child(child);
+            _exit(1);
+        }
+        waiting=original;
+        sigdelset(&waiting,SIGCHLD);
         usleep(350000);
         if(waitpid(child,NULL,WNOHANG)!=0){
             close(logs[0]);
-            if(!attempt)_exit(1);
+            if(!attempt||sigprocmask(SIG_SETMASK,&original,NULL))_exit(1);
             usleep(150000);
             continue;
         }
@@ -270,11 +303,15 @@ static void supervise(int dir,int sock,int app,int config,int ready){
             if(write(ready,"R",1)!=1){terminate_child(child);_exit(1);}
             close(ready);
         }
-        while(waitpid(child,NULL,WNOHANG)==0){
-            struct pollfd fds[2]={{sock,POLLIN,0},{logs[0],POLLIN,0}};
-            if(poll(fds,2,250)<=0)continue;
+        struct pollfd fds[2]={{sock,POLLIN,0},{logs[0],POLLIN,0}};
+        int state;
+        while((state=await_service(child,fds,&waiting))>0){
+            if(fds[0].revents&(POLLERR|POLLHUP|POLLNVAL)){
+                terminate_child(child);
+                _exit(1);
+            }
             if(fds[1].revents&POLLIN)consume_output(logs[0],&reader,&event);
-            else if(fds[1].revents&POLLHUP)usleep(50000);
+            else if(fds[1].revents&(POLLHUP|POLLERR|POLLNVAL))fds[1].fd=-1;
             if(!(fds[0].revents&POLLIN))continue;
             int peer=accept4(sock,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
             if(peer<0)continue;
@@ -295,6 +332,7 @@ static void supervise(int dir,int sock,int app,int config,int ready){
             close(peer);
         }
         close(logs[0]);
+        if(state<0||sigprocmask(SIG_SETMASK,&original,NULL))_exit(1);
         if(attempt<2)usleep(150000);
     }
     _exit(1);

@@ -10,6 +10,7 @@ umask 077
 cd /tmp
 test "$(awk -F: 'NR>2{gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo
 cc -Wall -Wextra -Werror -std=c11 -Os -I/src '-DGS_HOME="/tmp/test-center"' /installer.c -lcrypto -o ctl
+cc -Wall -Wextra -Werror -std=c11 -Os -I/src '-DGS_HOME="/tmp/test-center"' -DGS_TEST_DDNS_LEGACY_WAIT /installer.c -lcrypto -o legacy-wait
 cat > payload
 # Simulate space disappearing after the temporary configuration is synced.
 cat > low.c <<'C'
@@ -310,6 +311,56 @@ expect configured configure <good
 test ! -e "/proc/$pid"
 settings ready
 expect stopped stop
+# P9-07: keep the same official program, settings, container and privileges.
+# Observe only the supervisor's procfs counters during the quiet interval.
+# Voluntary context switches are a proxy for wakeups, not energy readings.
+switches(){
+    awk '$1=="voluntary_ctxt_switches:" && $2~/^[0-9]+$/ {n++;value=$2}
+         END {if(n!=1)exit 1;print value}' "/proc/$watcher/status"
+}
+cpu_ticks(){
+    awk 'NF>=22 && $14~/^[0-9]+$/ && $15~/^[0-9]+$/ {n++;value=$14+$15}
+         END {if(n!=1)exit 1;print value}' "/proc/$watcher/stat"
+}
+idle(){
+    cmp -s good "$conf"
+    cmp -s payload "$dir/client"
+    test "$("./$1" start)" = '{"ok":true,"state":"running","dnsVerified":false}'
+    check
+    client=$pid
+    watcher=$(awk '$1=="PPid:"{print $2}' "/proc/$client/status")
+    test "$(readlink "/proc/$watcher/exe")" = "/tmp/$1"
+    sleep 1
+    cpu_before=$(cpu_ticks)
+    idle_before=$(switches)
+    sleep 4
+    idle_after=$(switches)
+    cpu_after=$(cpu_ticks)
+    delta=$((idle_after-idle_before))
+    ticks=$((cpu_after-cpu_before))
+    check
+    test "$client" = "$pid"
+    test "$(awk '$1=="PPid:"{print $2}' "/proc/$client/status")" = "$watcher"
+    test "$("./$1" stop)" = '{"ok":true,"state":"stopped","dnsVerified":false}'
+    test ! -e "/proc/$client"
+    for attempt in $(seq 1 40); do
+        test -e "/proc/$watcher" || break
+        sleep .05
+    done
+    test ! -e "/proc/$watcher"
+    settings ready
+    printf 'idle path=%s seconds=4 voluntary_switches=%s cpu_ticks=%s\n' "$1" "$delta" "$ticks"
+    # A busy loop can also have few voluntary switches. Reject it separately.
+    test "$ticks" -ge 0
+    test "$ticks" -le 2
+    test "$delta" -ge 0
+}
+idle legacy-wait
+legacy_switches=$delta
+idle ctl
+test "$legacy_switches" -ge 12
+test "$((delta*2))" -lt "$legacy_switches"
+echo 'PASS P9-07 lower idle supervisor context switches, no busy loop, both services stopped cleanly'
 printf ddns:start | ./web | grep -q '"state":"queued"'
 sleep 1
 printf ddns:status | ./web | grep -q '"state":"running"'
