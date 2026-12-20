@@ -1,5 +1,6 @@
 """Offline UDP chain: AdGuard Home -> test relay -> SmartDNS -> stock stub."""
 from contextlib import contextmanager
+import errno
 import os
 from pathlib import Path
 import platform
@@ -20,6 +21,61 @@ STOCK = (guard.HOST, 53)
 RELAY = (guard.HOST, 15553)
 WAIT = 0.12
 HEALTH = 'check{:06d}.gs7.test'
+
+
+FILTER = (guard.HOST, guard.PORT)
+
+
+def validate_routes(routes):
+    """Both the primary and the fallback path must terminate at the isolated stub."""
+    def visit(node, seen):
+        if node == STOCK:
+            return
+        if node in seen or node not in routes or not routes[node]:
+            raise ValueError('upstream loop or unapproved resolver')
+        for target in routes[node]:
+            visit(target, seen | {node})
+
+    if set(routes) != {FILTER, RELAY, smart.BIND} or len({FILTER, RELAY, smart.BIND, STOCK}) != 4:
+        raise ValueError('endpoint conflict')
+    for node in routes:
+        visit(node, set())
+    if routes != {FILTER: (RELAY,), RELAY: (smart.BIND, STOCK), smart.BIND: (STOCK,)}:
+        raise ValueError('unexpected forwarding chain')
+
+
+def require_free_endpoints():
+    for address in (FILTER, RELAY, smart.BIND):
+        for protocol in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            with socket.socket(type=protocol) as probe:
+                probe.bind(address)
+
+
+def preflight():
+    routes = {FILTER: (RELAY,), RELAY: (smart.BIND, STOCK), smart.BIND: (STOCK,)}
+    validate_routes(routes)
+    for change in ({smart.BIND: (FILTER,)}, {RELAY: (smart.BIND, RELAY)},
+                   {FILTER: (FILTER,)}, {FILTER: (STOCK,)}, {smart.BIND: ((guard.HOST, 10053),)}):
+        try:
+            validate_routes({**routes, **change})
+        except ValueError:
+            continue
+        raise AssertionError('invalid route accepted')
+    for address in (FILTER, RELAY, smart.BIND):
+        for protocol in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            with socket.socket(type=protocol) as owner:
+                owner.bind(address)
+                try:
+                    require_free_endpoints()
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                else:
+                    raise AssertionError('occupied port accepted')
+                guard.require(owner.getsockname() == address, 'original owner changed')
+    require_free_endpoints()
+    print('PASS primary and fallback loops, unknown upstream, bypass and port conflicts rejected')
+    return routes
 
 
 class Stock(guard.Resolver):
@@ -72,7 +128,7 @@ class Relay(threading.Thread):
     def handle(self, packet):
         if self.route == 'cache':
             try:
-                answer = exchange(smart.BIND, packet)
+                answer = exchange(self.routes[RELAY][0], packet)
                 self.cache_count += 1
                 return answer
             except OSError:
@@ -80,7 +136,7 @@ class Relay(threading.Thread):
                 self.probes = 0
                 self.next_check = time.monotonic() + WAIT
         try:
-            answer = exchange(STOCK, packet)
+            answer = exchange(self.routes[RELAY][1], packet)
             self.stock_count += 1
             return answer
         except OSError:
@@ -196,8 +252,10 @@ def run(root, server, relay):
 
 
 def exercise(root, server, relay, cache, program):
-    smart.UPSTREAM = STOCK
-    guard.CONFIG = guard.CONFIG.replace('127.0.0.1:53"', f'127.0.0.1:{RELAY[1]}"')
+    smart.UPSTREAM, = relay.routes[smart.BIND]
+    target, = relay.routes[FILTER]
+    guard.require(guard.CONFIG.count('127.0.0.1:53"') == 1, 'unexpected upstream setting')
+    guard.CONFIG = guard.CONFIG.replace('127.0.0.1:53"', f'{target[0]}:{target[1]}"')
     rule = (guard.AD + '\n').encode()
     guard.apply_rules(program, rule, guard.sha(rule), work=root)
     config = root / 'config.yaml'
@@ -269,6 +327,7 @@ def main():
                   and Path('/.dockerenv').exists() and socket.if_nameindex() == [(1, 'lo')],
                   'use tests/dns_pair.sh')
     os.umask(0o077)
+    routes = preflight()
     with socketserver.UDPServer(STOCK, Stock) as server, socket.socket(type=socket.SOCK_DGRAM) as sock:
         server.queries = []
         server.offline = threading.Event()
@@ -277,6 +336,7 @@ def main():
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         relay = Relay(sock)
+        relay.routes = routes
         relay.start()
         try:
             with tempfile.TemporaryDirectory() as directory:

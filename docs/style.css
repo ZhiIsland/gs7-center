@@ -102,3 +102,5 @@ article,dialog{padding:20px}
 article .unavailable{color:#8c4713;font-size:14px;font-weight:600}
 .compat .only{gap:8px;margin-top:12px;color:#21283e}
 .only input{width:16px;height:16px;accent-color:var(--accent)}
+
+#packageTerms a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}

@@ -17,6 +17,9 @@ import plugin_sdk as sdk
 
 def check(root):
     docs = root / 'docs'
+    terms = (docs/'GS7-LICENSE.txt').read_text()
+    assert terms.endswith((root/'LICENSE').read_text() + '\n' + (root/'NOTICE.md').read_text())
+    assert 'https://github.com/ZhiIsland/gs7-center/tree/70786f5f4c16000b5bf5fb836cf3304894a03610' in terms
     package = docs / DEVICE
     assert not docs.is_symlink() and not (docs/'plugins').is_symlink()
     bundle = docs/'plugins/memcheck.gs7.json'

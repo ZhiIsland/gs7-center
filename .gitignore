@@ -18,6 +18,7 @@
 !/tests/*.sh
 !/docs/
 !/docs/*.html
+!/docs/GS7-LICENSE.txt
 !/docs/*.css
 !/docs/*.js
 !/docs/.nojekyll

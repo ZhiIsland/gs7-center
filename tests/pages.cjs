@@ -14,10 +14,10 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     if(process.argv.includes('--offline')){
       // Browser-managed downloads can bypass Playwright request interception.
       // Use a real loopback origin with a fixed set of published files.
-      const files=new Set(['index.html','style.css','market.js','logo.svg','catalog.json','compatibility.json',
+      const files=new Set(['GS7-LICENSE.txt','index.html','style.css','market.js','logo.svg','catalog.json','compatibility.json',
         'plugins/memcheck-1.0.tar.gz','plugins/memcheck-1.1.tar.gz',
         'plugins/uptime-1.0.tar.gz','plugins/uptime-1.1.tar.gz',...catalog.plugins.map(p=>'panels/'+p.id+'.tar.gz')]);
-      const types={gz:'application/gzip',html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',svg:'image/svg+xml',sh:'text/plain'};
+      const types={txt:'text/plain; charset=utf-8',gz:'application/gzip',html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',svg:'image/svg+xml',sh:'text/plain'};
       server=require('node:http').createServer((req,res)=>{
         const name=req.url.slice(1).split('?')[0]||'index.html';
         if(req.method!=='GET'||!files.has(name)){res.writeHead(404);res.end();return}
@@ -44,6 +44,12 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     await shot('pages');
     const downloads=[];
     async function download(name){
+      assert.ok(await page.isVisible('#packageTerms'));
+      assert.equal(await page.getAttribute('#packageSource','href'), 'https://github.com/ZhiIsland/gs7-center/tree/70786f5f4c16000b5bf5fb836cf3304894a03610');
+      if(!downloads.length){
+        const [terms]=await Promise.all([page.waitForEvent('download'),page.click('#packageLicense')]);
+        assert.deepEqual(fs.readFileSync(await terms.path()),fs.readFileSync('docs/GS7-LICENSE.txt'));
+      }
       const buffer=fs.readFileSync('docs/'+name);
       const [pkg]=await Promise.all([page.waitForEvent('download'),page.click('#download')]);
       assert.equal(pkg.suggestedFilename(),name.split('/')[1]);

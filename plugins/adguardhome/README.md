@@ -23,6 +23,21 @@ sh plugins/adguardhome/check.sh /path/to/AdGuardHome_linux_arm64.tar.gz
 
 仍需 M15 复核实机原厂 DNS、规则订阅失败、长时间内存占用、存储不足和撤销恢复。当前没有替换原厂 DNS、自动接管网络、开机自启或自动重启功能。测试程序未接入设备插件安装器。
 
+## 为什么还不能上架
+
+**官方 v1.0.2 仍会单独打开管理端口。** 把入口放进华硕后台也无法关闭这个额外的管理服务。当前只允许在隔离实验中运行，不能将这份免登录配置直接用于路由器。
+
+在与上面相同的断网 ARM64 容器中，用已校验的官方包分别更改测试配置的 `http` 段。每次使用新的临时工作目录。启动成功后，先检查广告域名被拦截，再核对容器中除 DNS 之外的 TCP 监听和管理接口 `GET /control/status`。
+
+| 单独尝试的设置 | 实测结果 |
+| --- | --- |
+| 添加 `enabled: false`，保留原地址 | 仍监听 `127.0.0.1:19882`，管理接口返回 HTTP 200 |
+| `address: 127.0.0.1:0` | 系统分配了临时端口（本次为 38029），管理接口返回 HTTP 200 |
+| `address: "unix:///tmp/agh.sock"` | 配置解析失败，提示端口无效，退出码 1 |
+| `address: /tmp/agh.sock` | 配置解析失败，提示需要 IP 和端口，退出码 1 |
+
+这些是单独的兼容性实验，常规 `check.sh` 仍使用固定的容器回环端口。官方程序的 `--help` 只提供 `--web-addr` 设置管理地址，格式为 `host:port`。在该版本源码中，[主流程启动管理服务](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.2/internal/home/home.go#L918)，[管理服务使用 HTTP Server 的 ListenAndServe](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.2/internal/home/web.go#L357-L393)。正式接入前需另行验证能关闭该服务或只使用受限本地套接字的实现，并确认管理操作经过华硕后台认证。
+
 ## 上游许可
 
 [上游源代码](https://github.com/AdguardTeam/AdGuardHome/tree/v1.0.2)按 [GNU GPL v3](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.2/LICENSE.txt) 发布。此目录只提供独立测试程序和文档，不分发上游二进制、源码或规则。中心仓自研代码的许可不适用于上游软件。正式分发前应另行复核许可与源码提供要求。

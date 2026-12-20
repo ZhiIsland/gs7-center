@@ -17,8 +17,9 @@ jobs:
         run: |
           for f in src/*.js docs/*.js tests/*.cjs; do node --check "$f"; done
           for f in *.sh src/*.sh tests/*.sh; do bash -n "$f"; done
-          python3 -m py_compile plugins/*/*.py tests/dns_pair.py
+          python3 -m py_compile plugins/*/*.py tests/dns_pair.py tests/dns_identity.py
           sh -n tests/dns_pair.sh
+          sh -n tests/dns_identity.sh
           sh -n plugins/adguardhome/check.sh
           sh -n docs/plugins/memcheck.sh
           sh -n docs/plugins/memcheck-1.1.sh
