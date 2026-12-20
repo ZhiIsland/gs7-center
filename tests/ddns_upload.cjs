@@ -254,6 +254,10 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    assert.ok(await loc('#ddnsControlGS button:text-is("保存配置")').isEnabled());
    assert.equal(await loc('#ddnsDomainGS').inputValue(),'');
    assert.equal(await loc('#ddnsSecretGS').inputValue(),'');
+   if(value==='missing'){
+    await loc('#ddnsDomainGS').evaluate(el=>el.closest('.ddnsEditGS').scrollIntoView({block:'start'}));
+    await page.screenshot({path:path.join(root,'out/ddns-settings-mobile.png')});
+   }
   }
   await page.clock.install();
   mode='active';activity=0;await open();

@@ -58,7 +58,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P8-01 Koolshare 兼容清单 | 待逐包评估，待 M10 | 基于[现有调查](../../COMPATIBILITY.md)逐版记录 mtksoft、ABI、动态库、内核和配置接口依赖，区分可独立适配、需兼容接口和不支持 |
 | P8-02 兼容样例 | 待选型，待 M10 | 按 Q07 选择许可和依赖明确的样例，验证安装、配置、启停、升级与卸载。不直接执行未经审核的第三方安装脚本 |
 | P9-04 MTK 网络性能对照 | 已增加[中文性能简报](https://github.com/ZhiIsland/gs7-firmware/blob/2351d1e/docs/benchmark.md)。原厂 BusyBox 合成采样与离线 CPU、温度、接口增量分析通过，待 M11 | 先核对 HNAT、WED 和无线驱动实际状态，再分有线、无线与并发负载对照吞吐、延迟、丢包、CPU 和温度。候选改动逐项可撤销 |
-| P9-05 内存与长期稳定性 | 交换区容量、占用和换页采样通过合成测试。四版共 16 次断网启动，启动一秒后读取的 DDNS-Go 客户端常驻内存峰值为 8,280 至 8,988 KiB，见[测试记录](https://github.com/ZhiIsland/gs7-firmware/blob/2351d1e/docs/validation.md)，待 M08、M11 | 比较无插件、常驻服务、并发任务和可选交换区。记录可用内存、进程峰值、换页、OOM、JFFS 写入、断线和后台响应。未经测量不改变默认参数 |
+| P9-05 内存与长期稳定性 | 交换区容量、占用和换页采样通过合成测试。四版共 16 次断网启动，启动一秒后读取的 DDNS-Go 客户端常驻内存峰值为 8,280 至 8,752 KiB，见[测试记录](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)，待 M08、M11 | 比较无插件、常驻服务、并发任务和可选交换区。记录可用内存、进程峰值、换页、OOM、JFFS 写入、断线和后台响应。未经测量不改变默认参数 |
 
 ### 已有离线证据
 
@@ -79,8 +79,8 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P6-03 外置插件目录保护 | 仅主机模拟，待 M07 | tests/volume_guard.py 对照两次采样，拒绝掉盘、错盘和目录替换，不接入启动 |
 | P6-04 外置卷只读探测 | ARM64 容器原型通过，待 M07 | tests/volume_probe.py 在 tmpfs 上核对挂载表、卷标记、权限与余量，验证目录替换及模拟超时后重试。未接入启动或测试真实掉盘 |
 | P6-05 挂载变化 | ARM64 模拟通过，待 M07 | tests/volume_probe.py 覆盖挂载 ID 变化、叠加挂载和最后一次容量查询中目录丢失 |
-| P6-06 外置卷与交换文件 | ARM64 容器和[虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/db2cf0b/docs/validation.md)通过，待 M07、M08 | tests/volume_cli.py 模拟系统调用。标准版和紧凑版的工具在 Alpine 6.12 虚拟机实际换页，验证 16、32、64、128 MiB 交换文件的状态和容量及活动时禁止删除。未验证 GS7 内核 |
-| P6-07 HTTPS 存储弹窗 | 隔离测试通过，待 M03、M07、M08 | [含单盘虚拟内存检查的手动操作](../reference/usb.md#在-https-后台操作)沿用原厂会话。tests/volume_web.py 和 tests/responsive.cjs 的接口与布局模拟验证通过。另有[虚拟机管理接口验证](https://github.com/ZhiIsland/gs7-firmware/blob/db2cf0b/docs/validation.md)。检查单任务、查询不重复执行、关窗和 40 秒轮询超时 |
+| P6-06 外置卷与交换文件 | ARM64 容器和[虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)通过，待 M07、M08 | tests/volume_cli.py 模拟系统调用。标准版和紧凑版的工具在 Alpine 6.12 虚拟机实际换页，验证 16、32、64、128 MiB 交换文件的状态和容量及活动时禁止删除。未验证 GS7 内核 |
+| P6-07 HTTPS 存储弹窗 | 隔离测试通过，待 M03、M07、M08 | [含单盘虚拟内存检查的手动操作](../reference/usb.md#在-https-后台操作)沿用原厂会话。tests/volume_web.py 和 tests/responsive.cjs 的接口与布局模拟验证通过。另有[虚拟机管理接口验证](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)。检查单任务、查询不重复执行、关窗和 40 秒轮询超时 |
 | P7-01 ddns-go 启停 | 隔离容器通过，待 M09 | tests/ddns_runtime.py 验证 v6.18.2 的 -noweb 参数，十次采样未见 TCP 监听，SIGTERM 停止退出码 143。未验证真实解析或接入设备 |
 | P7-02 实例监管 | 断网容器原型通过，待 M09 | tests/ddns_lifecycle.py 和 tests/ddns_supervisor.py 验证重复启动、限次重启及停止隔离。该原型仅支持测试配置 |
 | P7-03 回环服务验证 | 隔离容器通过，待 M09 | tests/ddns_mock.py 断网对照组无请求。仅在测试容器内映射联网探测域名后，原版客户端向本地模拟服务提交 A 记录请求并识别 HTTP 200 与 503。未更新真实域名 |
@@ -92,7 +92,7 @@ P1 独立构建对照固定使用中心 c1907f9。后续有独立集成批次，
 | P7-09 停止时释放目录锁 | 断网测试通过，待 M09 | 监管进程先回收客户端并解锁，再确认停止。断网测试覆盖立即清除和重新配置 |
 | P7-10 默认轮询间隔 | 断网 ARM64 回环通过，待 M09 | tests/ddns_provider.py --sustained 分别使用内置程序和 --usb 模拟外置卷（启动时已移除内置程序），验证同一客户端在约 300 秒后重试 DNSPod 503、地址不变不重复提交和地址变更更新。未验证公网解析 |
 | P9-01 紧凑布局与性能采样 | 离线测试，待 M11 | 固件仓可选 compact、回读核验与 router_benchmark.py 对比。未证明设备提速 |
-| P9-06 DDNS-Go 运行状态查询 | ARM64 断网对照通过，待 M09、M11 | 对照每次启动辅助程序与直接读取监管进程。检查响应相同、无额外监听、重复查询不增加打开文件数。停用时沿用原配置检查，异常对端不回退。比较相同负载下的进程创建次数、CPU 与耗时 |
+| P9-06 DDNS-Go 运行状态查询 | ARM64 断网对照和[四版共 512 次查询](https://github.com/ZhiIsland/gs7-firmware/blob/f3087bb/docs/validation.md)通过，待 M09、M11 | 对照每次启动辅助程序与直接读取监管进程。检查响应相同、无额外监听、重复查询不增加打开文件数。停用时沿用原配置检查，异常对端不回退。比较相同负载下的进程创建次数、CPU 与耗时 |
 | P9-02 子进程启动 | Linux ARM64 隔离测试通过，待 M11 | tests/child_fds.c 对照已打开项和按上限关闭的 CPU 时间，验证保留任务锁及流。待实机测量 |
 
 P2-01 和 P3-01 共用[并行开发检查](../reference/build.md)。本地已验证原生 ARM64 Alpine 接口与原厂模板两个可选项，另行通过目标 SDK 容器回归。未更换 P1 的整机编译工具链。
