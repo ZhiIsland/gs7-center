@@ -100,6 +100,7 @@ async function postCenter(body,signal){
  if(signal.aborted||!result.ok)throw Error();
  if(info.ok!==true){
   const error=Error();
+  if(typeof body==='string'&&body.startsWith('filter:'))error.filter=info.error;
   if(typeof body==='string'&&/^(settings|preferences):restore /.test(body))error.restore=info.error;
   if(info.ok===false&&info.error==='volume_rejected'&&typeof body==='string'&&body.startsWith('volume:register '))error.registrationRejected=true;
   throw error;
@@ -1848,10 +1849,14 @@ function showDdnsCheck(notice=''){
  modal.showModal();
 }
 $('ddnsMarketGS').onclick=$('ddnsOpenGS').onclick=()=>showDdnsCheck();
+/*FILTER*/
+$('filterOpenGS').onclick=()=>showFilter();
 /*SMART*/
 $('smartOpenGS').onclick=()=>showSmart();
 /*SPACE*/
 function renderTools(){
+ $('filterGS').hidden=typeof canFilter!=='function'||!canFilter();
+ $('filterOpenGS').disabled=updating;
  $('smartGS').hidden=typeof canInstallSmart!=='function'||!canInstallSmart();
  $('smartOpenGS').disabled=updating;
  $('smartOpenGS').textContent=device?.smartTrial===true?'管理与试运行':'管理安装包';

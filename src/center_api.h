@@ -19,6 +19,7 @@
 #include "traffic.h"
 #if defined(__linux__) && defined(GS_DDNS_WEB)
 #include "schedule.h"
+#include "filter_rules.h"
 #endif
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
@@ -213,6 +214,12 @@ static void gs_reply(FILE *stream,const char *op){
    fputs("{\"ok\":false,\"error\":\"volume_rejected\"}",stream);
   return;
  }
+ if(!strncmp(op,"filter:",7)){
+  if(!GS_DDNS_WEB||geteuid()||access(GS_SMART_CTL,X_OK)||access(GS_TRIAL_CTL,X_OK))
+   fputs("{\"ok\":false,\"error\":\"filter_unavailable\"}",stream);
+  else gs_filter_rules(stream,op+7);
+  return;
+ }
  if(!strncmp(op,"sdns:",5)){
   if(gs_trial_command(stream,op+5)&&gs_package_transfer(stream,op+5,NULL,0,1))fputs("{\"ok\":false,\"error\":\"smart_rejected\"}",stream);
   return;
@@ -264,7 +271,7 @@ static void gs_reply(FILE *stream,const char *op){
  }
  if(GS_DDNS_WEB&&!access(GS_SMART_CTL,X_OK)){
   fputs(",\"smartInstall\":true",stream);
-  if(!access(GS_TRIAL_CTL,X_OK))fputs(",\"smartTrial\":true",stream);
+  if(!geteuid()&&!access(GS_TRIAL_CTL,X_OK))fputs(",\"smartTrial\":true,\"filterTrial\":true",stream);
  }
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true,\"volumeDiagnostics\":true",stream);
 #endif

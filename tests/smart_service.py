@@ -1,5 +1,6 @@
 """E3 root supervisor and real SmartDNS. Run with python3 -B tests/smart_service.py."""
 from pathlib import Path
+import fcntl
 import hashlib
 import json
 import os
@@ -42,12 +43,23 @@ def isolated():
             cc -std=c11 -Wall -Wextra -Werror -Os -I. -I/src -DGS_HOME='"/tmp/home"' \
                 -DGS_SMART_TRIAL_ONLY=1 /service.c -lcrypto "$@"
         }
+        cat >rules.c <<'C'
+#define _GNU_SOURCE
+#include "smart_files.h"
+#include "filter_rules.h"
+int main(void){
+ return gs_filter_rules(stdout,"set 00000000000000000000000000000000\nads.example.com\ntracker.example.org")!=0;
+}
+C
+        cc -std=c11 -Wall -Wextra -Werror -Os -I/src -DGS_HOME='"/tmp/home"' rules.c -lcrypto -o rules
+        sed 's|address /%s.invalid/#|address /%s.invalid/192.0.2.42|' /service.c >broken.c
+        cc -std=c11 -Wall -Wextra -Werror -Os -I/src -DGS_HOME='"/tmp/home"' broken.c -lcrypto -o broken
         build -o trial
         build -DSMART_TRIAL_SECONDS=3 -o short
         sed 's/cache-size 128/cache-size 0/' /src/smart_service.h >smart_service.h
         build -o uncached
         cp /lib/ld-musl-aarch64.so.1 /usr/lib/libcrypto.so.3 /usr/lib/libz.so.1 .
-        tar cf - install service trial short uncached ld-musl-aarch64.so.1 libcrypto.so.3 libz.so.1
+        tar cf - install service trial short uncached rules broken ld-musl-aarch64.so.1 libcrypto.so.3 libz.so.1
         """], input=headers, timeout=120)
     subprocess.run([*base, '-i', '--init', '--cap-add=CHOWN', '--cap-add=SETUID',
                     '--cap-add=SETGID', '--cap-add=KILL',
@@ -58,13 +70,19 @@ def isolated():
 
 def call(tool, args, expected, *, data=None, user=0):
     cmd = ['./ld-musl-aarch64.so.1', '--library-path', '.', './'+tool, *args]
-    proc = subprocess.run(cmd, input=data, capture_output=True, timeout=8, user=user)
+    # Apply limits only in the launcher after the mock server thread has exited.
+    controlled = tool in ('trial', 'short', 'uncached', 'broken')
+    if controlled:
+        assert threading.active_count() == 1
+    proc = subprocess.run(cmd, input=data, capture_output=True, timeout=8, user=user,
+                          preexec_fn=trial_limits if controlled else None)
     reply = json.loads(proc.stdout)
-    if tool in ('trial', 'short', 'uncached'):
-        assert proc.returncode == (2 if expected == 'usage' else 0 if expected in ('stopped', 'trial', 'degraded') else 1), (tool, args, expected, reply)
+    if controlled:
+        assert proc.returncode == (2 if expected == 'usage' else 0 if expected in ('stopped', 'trial', 'filter', 'degraded') else 1), (tool, args, expected, reply)
         assert proc.stdout == (json.dumps(reply, separators=(',', ':'))+'\n').encode()
-        if expected in ('trial', 'degraded'):
-            assert reply == {'ok': True, 'state': expected, 'cacheVerified': expected == 'trial'}, reply
+        if expected in ('trial', 'filter', 'degraded'):
+            key = 'filterVerified' if args[0].startswith('filter') else 'cacheVerified'
+            assert reply == {'ok': True, 'state': expected, key: expected != 'degraded'}, reply
             return
     ok = expected in ('running', 'stopped', 'installed', 'verified', 'absent', 'degraded')
     assert (proc.returncode == 0) == ok and reply == {
@@ -103,16 +121,19 @@ def verify_identity(uid=48733):
     for protocol in ('udp', 'tcp', 'udp6', 'tcp6'):
         rows = [line.split() for line in Path('/proc/net', protocol).read_text().splitlines()[1:]]
         actual = [r[1] for r in rows if r[7] == str(uid) and r[3] in ('07', '0A')]
-        port = BIND[1] if uid == 48733 else UPSTREAM[1]
-        expected = [] if '6' in protocol or (uid == 48735 and protocol == 'tcp') else [f'0100007F:{port:04X}']
+        port = {48733: 15453, 48735: 15454, 48734: 15455, 48736: 15456}[uid]
+        expected = [] if '6' in protocol or (uid in (48735, 48736) and protocol == 'tcp') else [f'0100007F:{port:04X}']
         assert actual == expected, (protocol, actual)
     return pids[0]
 
 
-def trial_checks():
+def trial_limits():
     # A launcher with tighter soft AND hard limits must continue to work.
     import resource
     resource.setrlimit(resource.RLIMIT_AS, (96 << 20, 100 << 20))
+
+
+def trial_checks():
     call('trial', ['start'], 'usage')
     call('trial', ['trial', 'example.invalid'], 'denied')
     for address in [BIND, UPSTREAM]:
@@ -163,6 +184,65 @@ def trial_checks():
             raise AssertionError('cache or fixture did not exit')
         call('short', ['status'], 'stopped')
     print('PASS E3c cache hit, no-cache refusal, fixture isolation, both child exits and bounded trial cleanup')
+
+
+def filter_checks():
+    call('trial', ['filter-status'], 'stopped')
+    call('trial', ['filter'], 'package')
+    call('trial', ['filter', 'ads.example.com'], 'denied')
+    subprocess.run(['./ld-musl-aarch64.so.1', '--library-path', '.', './rules'],
+                   check=True, capture_output=True, timeout=5)
+    for port in (15455, 15456):
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(type=kind) as owner:
+                owner.bind(('127.0.0.1', port))
+                if kind == socket.SOCK_STREAM:
+                    owner.listen()
+                call('trial', ['filter'], 'conflict')
+    call('broken', ['filter'], 'unavailable')
+    call('trial', ['trial'], 'trial')
+    call('trial', ['filter'], 'filter')
+    call('trial', ['filter'], 'conflict')
+    for uid in (48733, 48734, 48735, 48736):
+        verify_identity(uid)
+    stage, = Path('/tmp').glob('.gs7-filter.*')
+    config = (stage/'cache.conf').read_bytes()
+    assert b'example' not in config and len(set(re.findall(rb'address /([0-9a-f]{16})\.invalid/#', config))) == 2
+    with Path('/tmp/home/filter/lock').open('rb') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            raise AssertionError('filter rules unlocked during trial')
+        except BlockingIOError:
+            pass
+        call('trial', ['filter-status'], 'filter')
+        call('trial', ['status'], 'trial')
+        call('trial', ['stop'], 'stopped')
+        call('trial', ['filter-status'], 'filter')
+        call('install', ['remove'], 'busy')
+        responder = verify_identity(48736)
+        os.kill(responder, signal.SIGSTOP)
+        call('trial', ['filter-status'], 'degraded')
+        os.kill(responder, signal.SIGCONT)
+        call('trial', ['filter-status'], 'filter')
+        call('trial', ['filter-stop'], 'stopped')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    assert not stage.exists()
+    call('trial', ['trial'], 'trial')
+    for victim in (48734, 48736, None):
+        call('short', ['filter'], 'filter')
+        pids = {uid: verify_identity(uid) for uid in (48734, 48736)}
+        if victim:
+            os.kill(pids[victim], signal.SIGKILL)
+        for _ in range(110):
+            if not any(Path('/proc', str(pid)).exists() for pid in pids.values()) and not list(Path('/tmp').glob('.gs7-filter.*')):
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError('filter or fixture did not exit')
+        call('trial', ['filter-status'], 'stopped')
+        call('trial', ['status'], 'trial')
+    call('trial', ['stop'], 'stopped')
+    print('PASS E3c2 independent filter and cache, A/AAAA denial and pass, private rules, failures and cleanup')
 
 
 def guest():
@@ -236,6 +316,7 @@ def guest():
             stop.set()
             thread.join(timeout=1)
     trial_checks()
+    filter_checks()
     assert snapshot() == saved
     call('install', ['remove'], 'absent')
     assert Path('/etc/resolv.conf').read_bytes() == resolver

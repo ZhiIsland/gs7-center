@@ -55,15 +55,27 @@ static void poll_smart(const char *expected){
 static void trials(void){
  assert(!rename("trial.fake","trial"));
  tls=0;cmd("sdns:start","false");cmd("sdns:stop","false");cmd("sdns:status","false");
- tls=1;cmd("status","\"smartTrial\":true");
+ cmd("filter:list","filter_unavailable");cmd("sdns:filter","false");
+ tls=1;cmd("status","\"filterTrial\":true");
+ cmd("filter:list","\"rules\":[]");
+ cmd("filter:set " GS_FILTER_EMPTY "\n127.0.0.1","filter_invalid");
+ cmd("filter:set " GS_FILTER_EMPTY "\nads.example.com","\"ads.example.com\"");
+ cmd("filter:set " GS_FILTER_EMPTY "\nother.example.com","filter_conflict");
+ cmd("sdns:filter extra","false");cmd("sdns:filter status","false");
+ start("sdns:filter","running");poll_smart("filter_active");
+ start("sdns:filter-status","running");poll_smart("filter_degraded");
+ start("sdns:filter-stop","running");poll_smart("filter_stopped");
+ cmd("status","\"smartTrial\":true");
  cmd("sdns:trial","false");cmd("sdns:start host","false");
  start("sdns:start","running");poll_smart("trial_active");
  start("sdns:status","running");poll_smart("trial_degraded");
  start("sdns:stop","running");poll_smart("trial_stopped");
  assert(!close(creat("conflict",0600)));
+ start("sdns:filter","running");poll_smart("conflict");
  start("sdns:start","running");poll_smart("conflict");
  assert(!close(creat("invalid",0600)));
  start("sdns:start","running");poll_smart("failed");
+ start("sdns:filter","running");poll_smart("failed");
  start("sdns:stop","running");poll_smart("failed");
 }
 static void upload(int bad,const char *expected){
@@ -115,7 +127,9 @@ if test -f /tmp/conflict; then echo '{"ok":false,"error":"conflict"}'; exit 1; f
 case "$1" in
  trial) echo '{"ok":true,"state":"trial","cacheVerified":true}' ;;
  status) echo '{"ok":true,"state":"degraded","cacheVerified":false}' ;;
- stop) echo '{"ok":true,"state":"stopped"}' ;;
+ filter) echo '{"ok":true,"state":"filter","filterVerified":true}' ;;
+ filter-status) echo '{"ok":true,"state":"degraded","filterVerified":false}' ;;
+ stop|filter-stop) echo '{"ok":true,"state":"stopped"}' ;;
  *) exit 2 ;;
 esac
 SH

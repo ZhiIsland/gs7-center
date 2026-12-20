@@ -58,6 +58,7 @@ jobs:
           python3 -B tests/storage_snapshot.py
           python3 -B tests/volume_cli.py
           python3 -B tests/volume_web.py
+          python3 -B tests/filter_rules.py
       - name: Cache only npm downloads for browser checks
         if: matrix.os == 'ubuntu-24.04'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25

@@ -4,7 +4,7 @@ cd router/httpd
 cp -a "$PWD" /tmp/httpd
 cd /tmp/httpd
 ln -s "$SRCBASE/router/common.mak" ../common.mak
-cp /src/boot_check.h /src/preferences.h /src/schedule.h /src/traffic.h /src/child_fds.h /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h /src/ddns_upload.h /src/ddns_control.h /src/ddns_ipc.h /src/volume_web.h /src/volume_stats.h .
+cp /src/boot_check.h /src/preferences.h /src/schedule.h /src/traffic.h /src/child_fds.h /src/center_api.h /src/memrun.h /src/package.h /src/async_memory.h /src/ddns_status.h /src/ddns_spec.h /src/ddns_upload.h /src/filter_rules.h /src/smart_files.h /src/ddns_control.h /src/ddns_ipc.h /src/volume_web.h /src/volume_stats.h .
 python3 /src/httpd.py
 make -j2 web.o httpd.o
 make -n httpd |grep -E '^/opt/.*gcc -o httpd ' > /tmp/link

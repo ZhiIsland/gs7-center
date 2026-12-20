@@ -27,7 +27,7 @@ with (www/'index_style.css').open('a') as css:
 page=(www/'Main_RouteStatus_Content.asp').read_text()
 start=page.index('<div class="formfonttitle">')
 end=page.index('</td>',start)
-html=(src/'center.html').read_text().replace('/*SCRIPT*/',(src/'center.js').read_text().replace('/*BUNDLE*/',(src/'bundle.js').read_text()).replace('/*BACKUP*/',(src/'backup.js').read_text()).replace('/*SMART*/',(src/'smart.js').read_text()).replace('/*SPACE*/',(src/'space.js').read_text()).replace('/*SPEED*/',(src/'speed.js').read_text()).replace('/*TRAFFIC*/',(src/'traffic.js').read_text()).replace('/*CHART*/',(src/'plot.js').read_text()))
+html=(src/'center.html').read_text().replace('/*SCRIPT*/',(src/'center.js').read_text().replace('/*BUNDLE*/',(src/'bundle.js').read_text()).replace('/*BACKUP*/',(src/'backup.js').read_text()).replace('/*FILTER*/',(src/'filter.js').read_text()).replace('/*SMART*/',(src/'smart.js').read_text()).replace('/*SPACE*/',(src/'space.js').read_text()).replace('/*SPEED*/',(src/'speed.js').read_text()).replace('/*TRAFFIC*/',(src/'traffic.js').read_text()).replace('/*CHART*/',(src/'plot.js').read_text()))
 page=page[:start].replace('Main_RouteStatus_Content','GS7_Center')+html+page[end:]
 page=page.replace('<#1075#> - <#619#>','GS7 · 软件中心').replace('action="apply.cgi"','onsubmit="return false"')
 # Keep desktop layout and the native menu renderer. Only the center page receives

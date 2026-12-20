@@ -210,11 +210,21 @@ done:
 /* Trial jobs have a dedicated volatile slot. An upload cannot prevent stop.
  * Only the fixed helper receives a command, never a host, path or resolver. */
 enum gs_trial_state { GS_TRIAL_WAIT, GS_TRIAL_ACTIVE, GS_TRIAL_DEGRADED,
-                      GS_TRIAL_STOPPED, GS_TRIAL_CONFLICT, GS_TRIAL_FAILED };
+                      GS_TRIAL_STOPPED, GS_TRIAL_CONFLICT,
+                      GS_FILTER_ACTIVE, GS_FILTER_DEGRADED, GS_FILTER_STOPPED, GS_TRIAL_FAILED };
 struct gs_trial_job { char id[33]; long long started; unsigned char state; };
 
 static int gs_trial_result(const char *op,int code,const char *line,size_t len){
 #define GS_TRIAL_EXACT(str) (len==sizeof(str)-1&&!memcmp(line,str,len))
+ int filter=!strcmp(op,"filter"),query=!strcmp(op,"filter-status"),stop=!strcmp(op,"filter-stop");
+ if(filter||query||stop){
+  if(code==1&&filter&&GS_TRIAL_EXACT("{\"ok\":false,\"error\":\"conflict\"}\n"))return GS_TRIAL_CONFLICT;
+  if(code!=0)return GS_TRIAL_FAILED;
+  if(!filter&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"stopped\"}\n"))return GS_FILTER_STOPPED;
+  if(!stop&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"filter\",\"filterVerified\":true}\n"))return GS_FILTER_ACTIVE;
+  if(query&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"degraded\",\"filterVerified\":false}\n"))return GS_FILTER_DEGRADED;
+  return GS_TRIAL_FAILED;
+ }
  if(code==1&&!strcmp(op,"trial")&&GS_TRIAL_EXACT("{\"ok\":false,\"error\":\"conflict\"}\n"))return GS_TRIAL_CONFLICT;
  if(code!=0)return GS_TRIAL_FAILED;
  if(strcmp(op,"trial")&&GS_TRIAL_EXACT("{\"ok\":true,\"state\":\"stopped\"}\n"))return GS_TRIAL_STOPPED;
@@ -258,12 +268,14 @@ static void gs_trial_worker(int slot,struct gs_trial_job job,const char *op){
 }
 
 static int gs_trial_command(FILE *out,const char *op){
- static const char *const states[]={"running","trial_active","trial_degraded","trial_stopped","conflict","failed"};
+ static const char *const states[]={"running","trial_active","trial_degraded","trial_stopped","conflict","filter_active","filter_degraded","filter_stopped","failed"};
  int poll_job=!strncmp(op,"poll ",5);
- const char *verb=!strcmp(op,"start")?"trial":!strcmp(op,"status")?"status":!strcmp(op,"stop")?"stop":NULL;
+ const char *verb=!strcmp(op,"start")?"trial":!strcmp(op,"status")?"status":!strcmp(op,"stop")?"stop":
+                  !strcmp(op,"filter")?"filter":!strcmp(op,"filter-status")?"filter-status":
+                  !strcmp(op,"filter-stop")?"filter-stop":NULL;
  if(!GS_DDNS_WEB||geteuid()||(!poll_job&&!verb)||access(GS_TRIAL_CTL,X_OK)||access(GS_SMART_CTL,X_OK))return -1;
  if(poll_job&&(strlen(op+5)!=32||strspn(op+5,"0123456789abcdef")!=32))return -1;
- if(verb&&!strcmp(verb,"trial")&&gs_volume_memory(NULL,NULL)<65536)return -1;
+ if(verb&&(!strcmp(verb,"trial")||!strcmp(verb,"filter"))&&gs_volume_memory(NULL,NULL)<65536)return -1;
  int slot=gs_job_slot("smart-trial",poll_job?-1:1);
  if(slot<0)return -1;
  struct gs_trial_job job={0};
