@@ -102,7 +102,7 @@ upgrade_script = upgrade_path.read_bytes()
 upgrade_raw = sdk.pack(upgrade_script, version='1.1')
 upgrade_meta = sdk.verify(upgrade_raw)
 assert upgrade_meta['version'] == '1.1' and meta['version'] == '1.0'
-pin11 = re.search(r'pin11\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
+pin11 = re.search(r'\bpin11\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
 assert upgrade_meta['sha256'] == bytes(int(v, 16) for v in pin11.split(',')).hex()
 assert upgrade_meta['size'] == int(re.search(r'#define GS_BYTES11 (\d+)', header).group(1))
 assert upgrade_raw == upgrade_path.with_suffix('.gs7.json').read_bytes()
@@ -223,7 +223,7 @@ assert ddns['uid'] == ddns['gid'] == int(re.search(r'#define SERVICE_UID (\d+)',
 assert ddns['permissions'] == ['ddns.config.read', 'public-ipv4.read', 'dns-a.update']
 assert ddns['kind'] == 'service' and ddns['destination'] == 'ddns-go/client' and ddns['mode'] == '0500'
 assert set(sdk.V2_MANIFESTS) == {('memcheck', '1.0'), ('memcheck', '1.1'),
-                                 ('uptime', '1.0'), ('ddns-go', '6.18.2'),
+                                 ('uptime', '1.0'), ('uptime', '1.1'), ('ddns-go', '6.18.2'),
                                  ('smartdns', '48.5'), ('adguardhome', '1.0.2')}
 for key, document in sdk.V2_MANIFESTS.items():
     rule = sdk.verify_manifest_v2(document)
@@ -293,7 +293,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert len(changed) == len(uptime) and changed != uptime
     source.write_bytes(changed)
     for args in [(*opts, source), (*opts, SCRIPT), ('--id', 'memcheck', '--version', '1.0'),
-                 ('--id', 'uptime', '--version', '1.1'), ('--id', 'ddns-go', '--version', '6.18.2')]:
+                 ('--id', 'uptime', '--version', '1.2'), ('--id', 'ddns-go', '--version', '6.18.2')]:
         cli('pack-v2', *args, root/'bad', ok=False)
         assert not (root/'bad').exists()
     for rule, body in (
@@ -307,6 +307,39 @@ with tempfile.TemporaryDirectory() as folder:
         reject(sdk.verify_v2, sdk.compress(forged))
     reject(sdk.verify_v2, packed + sdk.pack_v2(script, 'memcheck', '1.0'))
     assert package.read_bytes() == packed
+uptime11 = sdk.UPTIME_V11
+uptime_rule11 = dict(uptime_rule, version='1.1', size=679,
+                     sha256='163daaefe55acfc7cd75b2d28fcd5c3fab84b39d8282b0fed4f5fb184516c8c8')
+assert len(uptime11) == uptime_rule11['size']
+assert hashlib.sha256(uptime11).hexdigest() == uptime_rule11['sha256']
+assert sdk.verify_manifest_v2(wire(uptime_rule11)) == uptime_rule11
+for version, rule in (('', uptime_rule), ('11', uptime_rule11)):
+    pin = re.search(r'uptime_pin' + version + r'\[32\]\s*=\s*\{([^}]+)\}', header)[1]
+    assert bytes(int(v, 16) for v in pin.split(',')).hex() == rule['sha256']
+    assert int(re.search(r'#define GS_UPTIME_BYTES' + version + r' (\d+)', header)[1]) == rule['size']
+for fixture, expected in (
+        (b'0\n', b'0\n'), (b'000.9\n', b'0\n'), (b'0000123.99999\n', b'123\n'),
+        (b'123.0 80\n', b'123\n'), (b'123.12 41.99\n', b'123\n'),
+        (b'9999999999.999999999 12345678901234567890.1\n', b'9999999999\n')):
+    sample(uptime11, fixture, expected, b'/proc/uptime')
+for invalid in (b'', b'.1\n', b'0.\n', b'1.2.3\n', b'1.1234567890\n', b'1.2 0.1234567890\n',
+                b'-123.12\n', b'1e12 2.1\n', b'1 2 3\n', b'1\n2\n', b'1\n\n', b'100 extra\n',
+                b'1  2\n', b'1 \n', b' 1\n', b'1 4.\n', b'12345678901\n', b'1 123456789012345678901\n'):
+    sample(uptime11, invalid, source_file=b'/proc/uptime')
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    package = root/'uptime-1.1.tar.gz'
+    options = ['--id', 'uptime', '--version', '1.1']
+    assert cli('pack-v2', *options, package) == uptime_rule11
+    assert cli('verify-v2', package) == uptime_rule11
+    check_v2_archive(package.read_bytes(), uptime_rule11, uptime11)
+    for body in (uptime, uptime11[:-1], b'X' + uptime11[1:]):
+        source = root/'unapproved'
+        source.write_bytes(body)
+        cli('pack-v2', *options, source, root/'bad', ok=False)
+        assert not (root/'bad').exists()
+    for rule, payload in ((uptime_rule11, uptime), (uptime_rule, uptime11)):
+        reject(sdk.verify_v2, sdk.compress(sdk.ustar([('manifest.json', wire(rule)), ('payload', payload)])))
 print('PASS SDK v2 uptime seconds, malformed input rejection, independent pins and cross-plugin isolation')
 
 

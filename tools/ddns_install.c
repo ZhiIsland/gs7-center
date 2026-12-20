@@ -1,5 +1,5 @@
 /* Local Linux installer and supervisor for the reviewed ddns-go v6.18.2 ARM64 executable.
- * Install from raw stdin or opt into a single fixed release download. No autostart. */
+ * Install from raw stdin or opt into a single fixed release download. Boot policy is opt-in. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -97,6 +97,9 @@ static int match(int fd,const unsigned char *data){
     return 1;
 }
 
+static int gs_auto_revoke(int dir);
+static int gs_auto_claim(int dir);
+
 static const char *replace_client(int dir,const unsigned char *data){
     if(!has_space(dir,1))return "space";
     int fd=openat(dir,STAGE,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
@@ -112,7 +115,9 @@ static const char *replace_client(int dir,const unsigned char *data){
     if(!has_space(dir,0)){error="space";goto fail;}
     int result=close(fd);
     fd=-1;
-    if(result||entry(dir,STAGE,0)!=1||renameat(dir,STAGE,dir,CLIENT))goto fail;
+    if(result||entry(dir,STAGE,0)!=1)goto fail;
+    if(gs_auto_revoke(dir)){error="auto_revoke";goto fail;}
+    if(renameat(dir,STAGE,dir,CLIENT))goto fail;
     return fsync(dir)?"commit_unknown":NULL;
 fail:
     if(fd>=0)close(fd);
@@ -126,6 +131,7 @@ static const char *apply(int dir,const unsigned char *payload,int *changed,int r
     if(restore&&present)return "exists";
     if(stale&&unlinkat(dir,STAGE,0))return "cleanup";
     if(!payload){
+        if(gs_auto_revoke(dir))return "auto_revoke";
         if(!present)return NULL;
         if(unlinkat(dir,CLIENT,0))return "remove";
         *changed=1;
@@ -144,6 +150,7 @@ static const char *apply(int dir,const unsigned char *payload,int *changed,int r
 }
 
 #include "ddns_service.h"
+#include "autostart.h"
 #if GS_DDNS_FETCH
 #include "ddns_fetch.h"
 #endif
@@ -175,13 +182,15 @@ int main(int argc,char **argv){
 #if GS_DDNS_FETCH
     if(argc==2&&!strcmp(argv[1],"download-anonymous"))return download_anonymous();
 #endif
-    if(argc==2&&(!strcmp(argv[1],"start-sealed")||!strcmp(argv[1],"start")||!strcmp(argv[1],"stop")||
+    if(argc==2&&(!strcmp(argv[1],"auto-status")||!strcmp(argv[1],"auto-enable")||
+       !strcmp(argv[1],"auto-disable")||!strcmp(argv[1],"auto-boot")||
+       !strcmp(argv[1],"start-sealed")||!strcmp(argv[1],"start")||!strcmp(argv[1],"stop")||
        !strcmp(argv[1],"status")||!strcmp(argv[1],"configure")||!strcmp(argv[1],"clear"))){
         umask(077);
         if(getuid()!=0||geteuid()!=0)return service_error("privilege");
         signal(SIGCHLD,SIG_DFL);
         signal(SIGPIPE,SIG_IGN);
-        return run_service(argv[1]);
+        return gs_auto_service(argv[1]);
     }
     int restore=argc==2&&!strcmp(argv[1],"restore");
     int install=restore||(argc==2&&!strcmp(argv[1],"install")),changed=0;

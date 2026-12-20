@@ -15,7 +15,8 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       // Browser-managed downloads can bypass Playwright request interception.
       // Use a real loopback origin with a fixed set of published files.
       const files=new Set(['index.html','style.css','market.js','logo.svg','catalog.json','compatibility.json',
-        'plugins/memcheck-1.0.tar.gz','plugins/memcheck-1.1.tar.gz',...catalog.plugins.map(p=>'panels/'+p.id+'.tar.gz')]);
+        'plugins/memcheck-1.0.tar.gz','plugins/memcheck-1.1.tar.gz',
+        'plugins/uptime-1.0.tar.gz','plugins/uptime-1.1.tar.gz',...catalog.plugins.map(p=>'panels/'+p.id+'.tar.gz')]);
       const types={gz:'application/gzip',html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',svg:'image/svg+xml',sh:'text/plain'};
       server=require('node:http').createServer((req,res)=>{
         const name=req.url.slice(1).split('?')[0]||'index.html';
@@ -35,7 +36,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     const response = await page.goto(base);
     assert.equal(response.status(),200);
     await page.waitForSelector('#cards article button');
-    assert.equal(await page.locator('#cards article').count(),2);
+    assert.equal(await page.locator('#cards article').count(),3);
     assert.equal(await page.locator('article').filter({hasText:'内存诊断'}).count(),1);
     assert.doesNotMatch(await page.innerText('body'),/JSON|memcheck.sh/i);
     fs.mkdirSync('out',{recursive:true});
@@ -56,6 +57,14 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     await page.selectOption('#version','1');
     await download('plugins/memcheck-1.1.tar.gz');
     await page.keyboard.press('Escape');
+    const uptime=page.locator('article').filter({hasText:'系统运行时间'}).locator('button');
+    await uptime.click();
+    assert.match(await page.innerText('#guide'),/选择本地安装包/);
+    await download('plugins/uptime-1.0.tar.gz');
+    await page.selectOption('#version','1');
+    assert.match(await page.innerText('#guide'),/选择本地更新包.*选择本地修复包/);
+    await download('plugins/uptime-1.1.tar.gz');
+    await page.keyboard.press('Escape');
     await page.click('#panels');
     assert.equal(await page.locator('article').count(),3);
     for(const panel of catalog.plugins){
@@ -69,6 +78,9 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.setViewportSize({width,height:844});
       if(width===390)await shot('pages-mobile');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await uptime.click();
+      assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
+      await page.keyboard.press('Escape');
       await page.click('article button');
       assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
       await page.keyboard.press('Escape');
@@ -117,7 +129,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
         assert.equal(await page.locator('a#asset[href],a#download[href]').count(),0);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
         await page.selectOption('#'+key,{index:0});
-        assert.equal(await page.locator('article button').count(),2);
+        assert.equal(await page.locator('article button').count(),3);
       }
       const published=JSON.parse(fs.readFileSync('docs/compatibility.json'));
       let scenario;
@@ -140,6 +152,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await simulate({...published,listed:{...published.listed,smartdns:['1.0']}},/不完整/);
       await simulate({...published,listed:{memcheck:['1.0','1.0']}},/不完整/);
       await simulate({...published,listed:{'ddns-go':['9.0']}},/不完整/);
+      await simulate({...published,listed:{uptime:['1.2']}},/不完整/);
       await simulate('{',/不完整/);
       await simulate(' '.repeat(4096)+JSON.stringify(published),/不完整/);
       await simulate('offline',/无法连接/);
@@ -152,8 +165,8 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.waitForFunction(()=>document.querySelector('#status').textContent==='');
       assert.equal(await page.locator('.unavailable').count(),3);
       await page.click('#devices');
-      assert.equal(await page.locator('.unavailable').count(),1);
-      assert.match(await page.innerText('.unavailable'),/已下架/);
+      assert.equal(await page.locator('.unavailable').count(),2);
+      assert.match(await page.locator('.unavailable').first().innerText(),/已下架/);
       await page.click('article button');
       assert.equal(await page.locator('#version option[value="1"]').evaluate(el=>el.disabled),true);
       assert.match(await page.innerText('#version'),/升级包已下架/);
@@ -170,10 +183,19 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       assert.match(await page.getAttribute('#download','href'),/memcheck-1\.1\.tar\.gz$/);
       assert.equal(await page.locator('#version option[value="0"]').evaluate(el=>el.disabled),true);
       await page.keyboard.press('Escape');
+      for(const version of ['1.0','1.1']){
+        scenario={...published,listed:{uptime:[version]}};
+        await page.reload();
+        await uptime.click();
+        assert.equal(await page.getAttribute('#download','href'),'plugins/uptime-'+version+'.tar.gz');
+        assert.equal(await page.locator('#version option:disabled').count(),1);
+        assert.equal(await page.inputValue('#version'),version.slice(-1));
+        await page.keyboard.press('Escape');
+      }
       scenario=published;
       await page.reload();
       await page.waitForSelector('article button');
-      assert.equal(await page.locator('article button').count(),2);
+      assert.equal(await page.locator('article button').count(),3);
       const now=new Date('2026-12-20T10:00:00Z');
       await page.clock.install({time:now});
       scenario={...published,expires:'2026-12-20T10:01:00Z'};

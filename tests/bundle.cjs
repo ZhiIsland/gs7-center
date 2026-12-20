@@ -21,9 +21,9 @@ for(let n=0;n<update.length;n++){
 }
 console.log('PASS cross-version rejection and upgrade bundle');
 const {gzipSync,gunzipSync}=require('node:zlib');
-const {decodeDeviceArchive:device,decodePanelArchive:panel,encodePanelArchive:pack}=vm.runInNewContext(
- fs.readFileSync('src/bundle.js','utf8')+'\n({decodeDeviceArchive,decodePanelArchive,encodePanelArchive})',
- {Uint8Array,TextEncoder,CompressionStream,DecompressionStream,Blob});
+const {decodeDeviceArchive:device,decodePanelArchive:panel,encodePanelArchive:pack,uptimeArchive,decodeUptime}=vm.runInNewContext(
+ fs.readFileSync('src/bundle.js','utf8')+'\n({decodeDeviceArchive,decodePanelArchive,encodePanelArchive,uptimeArchive,decodeUptime})',
+ {Uint8Array,TextEncoder,TextDecoder,atob,CompressionStream,DecompressionStream,Blob});
 (async()=>{
  for(const v of ['1.0','1.1']){
   const bytes=fs.readFileSync('docs/plugins/memcheck-'+v+'.tar.gz');
@@ -36,6 +36,33 @@ const {decodeDeviceArchive:device,decodePanelArchive:panel,encodePanelArchive:pa
   await assert.rejects(device(bytes.subarray(0,-1),v));
   await assert.rejects(panel(bytes));
  }
+ const pinned=JSON.parse(require('node:child_process').execFileSync('python3',['-B','-c',`
+import base64,json,sys
+sys.path.insert(0,'tools')
+import plugin_sdk as sdk
+print(json.dumps({v:[script.decode(),base64.b64encode(sdk.pack_v2(script,'uptime',v)).decode()]
+                  for v,script in [('1.0',sdk.UPTIME_V1),('1.1',sdk.UPTIME_V11)]}))
+`]));
+ assert.deepEqual(uptimeArchive(),uptimeArchive('1.0'));
+ assert.equal(await decodeUptime(uptimeArchive()),pinned['1.0'][0]);
+ for(const v of ['1.0','1.1']){
+  const [payload,archive]=pinned[v],bytes=Buffer.from(archive,'base64');
+  assert.deepEqual(gunzipSync(uptimeArchive(v)),gunzipSync(bytes));
+  assert.equal(await decodeUptime(bytes,v),payload);
+  await assert.rejects(decodeUptime(bytes,v==='1.0'?'1.1':'1.0'));
+  await assert.rejects(decodeUptime(bytes.subarray(0,-1),v));
+  await assert.rejects(decodeUptime(fs.readFileSync('docs/plugins/memcheck-'+v+'.tar.gz'),v));
+  await assert.rejects(device(bytes,v));
+  for(const offset of [0,512,1024,1536,1536+payload.length-1,10239]){
+   const tar=gunzipSync(bytes);tar[offset]^=1;
+   await assert.rejects(decodeUptime(gzipSync(tar),v));
+  }
+ }
+ for(const v of [null,'1.2',1.1,'constructor']){
+  assert.throws(()=>uptimeArchive(v));
+  await assert.rejects(decodeUptime(uptimeArchive(),v));
+ }
+ console.log('PASS SDK v2 uptime packages 1.0 and 1.1, version, payload and corruption checks');
  for(const {id} of require('../docs/catalog.json').plugins){
   const data=fs.readFileSync('docs/panels/'+id+'.json');
   const archive=fs.readFileSync('docs/panels/'+id+'.tar.gz');

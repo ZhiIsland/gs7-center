@@ -22,10 +22,17 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   page.setDefaultTimeout(5000);
   let state='absent',seconds=90061,samples=0,lose=false,bad=false;
   let cancel=false,wait=false,plan='absent';
+  let boot=false,format='detailed',unit='MiB',prefs=false;
   const jobId='6'.repeat(32);
   const script=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V1)'],{cwd:root}).toString();
+  const script11=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V11)'],{cwd:root}).toString();
+  let version='1.0',onlineBytes;
   await ctx.route('**/*',async route=>{
    const req=route.request(),uri=new URL(req.url());
+   if(uri.href==='https://zhiisland.github.io/gs7-center/plugins/uptime-1.1.tar.gz'){
+    assert.equal(req.headers().referer,undefined);
+    return route.fulfill({body:onlineBytes,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
    if(uri.origin+'/'!==base)return route.abort();
    if(uri.pathname==='/')return route.fulfill({body:html,contentType:'text/html'});
    if(uri.pathname.startsWith('/images/gs7-center/'))return route.fulfill({body:read('src/icons/'+path.basename(uri.pathname)),contentType:'image/png'});
@@ -34,6 +41,20 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
    assert.equal(req.headers()['x-gs7-center'],'1');
    const body=req.postData();calls.push(body);
    const extra={};
+   if(body.startsWith('preferences:')){
+    if(body==='preferences:set uptime compact')format='compact';
+    else if(body==='preferences:set memcheck GiB')unit='GiB';
+    else if(body==='preferences:reset memcheck')unit='MiB';
+    else assert.equal(body,'preferences:status');
+    return route.fulfill({json:{ok:true,preferences:{memcheck:{unit},uptime:{format}}}});
+   }
+   if(body==='ddns:status')return route.fulfill({json:{ok:true,state:'stopped',settings:'ready',dnsVerified:false}});
+   if(body.startsWith('ddns:auto-')){
+    if(body==='ddns:auto-enable')boot=true;
+    else if(body==='ddns:auto-disable')boot=false;
+    else assert.equal(body,'ddns:auto-status');
+    return route.fulfill({json:{ok:true,autoEnabled:boot}});
+   }
    if(body.startsWith('schedule:')){
     if(body==='schedule:set memory 09:00')plan='disabled';
     else if(body==='schedule:enable')plan='waiting';
@@ -43,6 +64,9 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     return route.fulfill({json:{ok:true,at:'09:00',action:plan==='absent'?'none':'memory',state:plan,enabled:plan==='waiting',value:null}});
    }
    if(body==='install:uptime\n'+script)state='installed';
+   else if(body==='upgrade:uptime\n'+script11)version='1.1';
+   else if(body==='rollback:uptime')version='1.0';
+   else if(body==='repair:uptime\n'+script11)state='installed';
    else if(body==='remove:uptime')state='absent';
    else if(body==='start:uptime')Object.assign(extra,{jobId,jobState:'running'});
    else if(body==='cancel:uptime:'+jobId){cancel=true;Object.assign(extra,{jobId,jobState:'running'})}
@@ -55,7 +79,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
    if(lose){lose=false;return route.abort()}
    return route.fulfill({json:{ok:true,enabled:{monitor:1,storage:1,tools:1,accel:1,subnet:1},
     jffs:[20480,32768],trafficAvailable:true,memcheck:'installed',memcheckVersion:'1.1',
-    uptime:state,uptimeVersion:state==='installed'?'1.0':'',uptimeAsync:1,dailyCheck:true,diagnosticCancel:true,...extra}});
+    uptime:state,uptimeVersion:state==='installed'?version:'',uptimeRollback:Number(version==='1.1'),uptimeRepairVersion:state==='invalid'?version:'',uptimeAsync:1,pluginPreferences:prefs,ddnsGo:{control:true,state:"present",upload:true,download:true},ddnsAuto:true,dailyCheck:true,diagnosticCancel:true,...extra}});
   });
   await page.goto(base);
   const click=selector=>page.locator(selector).click();
@@ -80,6 +104,24 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   assert.deepEqual(calls.splice(0),['status','install:uptime\n'+script]);
   await press('查看运行时间');await result('1 天 1 小时 1 分 1 秒');
   assert.equal(await page.evaluate(()=>document.querySelector('#gsModal').scrollWidth<=document.querySelector('#gsModal').clientWidth+1),true);
+  page.once('dialog',d=>d.dismiss());await press('更新到 1.1');assert.equal(version,'1.0');
+  page.once('dialog',d=>d.accept());await upload(bytes);await result('未更改');assert.equal(version,'1.0');
+  const update=page.waitForEvent('download');await press('保存更新包');
+  const newer=await update;assert.equal(newer.suggestedFilename(),'uptime-1.1.tar.gz');
+  page.once('dialog',d=>d.accept());await upload(fs.readFileSync(await newer.path()));await result('已更新到 1.1');
+  await press('查看运行时间');await result('1 天 1 小时');
+  await click('#gsClose');state='invalid';await click('#homeGS');await click('#refreshgs');
+  await page.waitForSelector('[data-device=uptime]:has-text("校验异常")');
+  await click('[data-device=uptime]');await press('修复插件');await result('已修复');
+  await page.setViewportSize({width:1280,height:850});
+  page.once('dialog',d=>d.accept());await press('回退到 1.0');await result('已恢复到 1.0');
+  onlineBytes=bytes;await click('#gsBody summary');
+  page.once('dialog',d=>d.accept());await press('从市场下载更新');await result('下载或校验失败');
+  assert.equal(version,'1.0');onlineBytes=fs.readFileSync(await newer.path());
+  page.once('dialog',d=>d.accept());await press('从市场下载更新');await result('已更新到 1.1');
+  page.once('dialog',d=>d.accept());await press('回退到 1.0');await result('已恢复到 1.0');
+  assert.equal(version,'1.0');assert.ok(await page.locator('[data-device=memcheck]').innerText().then(t=>t.includes('1.1')));
+  await page.setViewportSize({width:320,height:680});
   seconds=0;await press('查看运行时间');await result('已连续运行 0 秒');
   wait=true;await press('查看运行时间');await press('取消检查');await result('已取消检查');wait=false;
   assert.equal(calls.filter(c=>c.startsWith('cancel:')).length,1);
@@ -99,7 +141,28 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   await press('查看实时流量');
   await page.waitForSelector('#ratesGS output:has-text("接收")',{timeout:7500});
   await click('#gsClose');
-  const done=samples;await page.waitForTimeout(4300);
+  const done=samples;prefs=true;await click('#refreshgs');await click('#toolsGS');
+  await click('#preferencesOpenGS');
+  await page.locator('#pref-uptime').selectOption('compact');
+  await click('#gsBody .row:has(#pref-uptime) .primaryGS');
+  await page.waitForSelector('#prefResultGS:has-text("系统运行时间显示设置已保存")');
+  await page.locator('#pref-memcheck').selectOption('GiB');
+  await click('#gsBody .row:has(#pref-memcheck) .primaryGS');
+  await page.waitForSelector('#prefResultGS:has-text("内存诊断显示设置已保存")');
+  await page.locator('#gsBody .row:has(#pref-memcheck)').getByText('恢复默认').click();
+  await page.waitForFunction(()=>document.querySelector('#pref-memcheck').value==='MiB');
+  assert.equal(format,'compact');bad=false;seconds=90061;
+  await click('#gsClose');await click('#uptimeOpenGS');await press('查看运行时间');await result('1 天 01:01:01');
+  await click('#gsClose');await click('#ddnsOpenGS');
+  await page.waitForSelector('#ddnsBootGS:enabled');
+  page.once('dialog',d=>d.dismiss());await click('#ddnsBootGS');assert.equal(boot,false);
+  page.once('dialog',d=>d.accept());await click('#ddnsBootGS');
+  await page.waitForSelector('#ddnsBootGS:has-text("关闭开机自启")');assert.equal(boot,true);
+  await click('#ddnsBootGS');
+  await page.waitForSelector('#ddnsBootGS:has-text("开启开机自启")');assert.equal(boot,false);
+  assert.deepEqual(calls.filter(c=>c.startsWith('ddns:')),['ddns:status','ddns:auto-status','ddns:auto-enable','ddns:auto-disable']);
+  await click('#gsClose');
+  await page.waitForTimeout(4300);
   assert.equal(samples,done);assert.deepEqual(errors,[]);
   console.log(session,'PASS embedded SDK package, import, rejection, elapsed time, lost receipt, remove, traffic sampling and close');
  }finally{try{await ctx?.close()}finally{await browser.close()}}

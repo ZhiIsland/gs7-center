@@ -2,7 +2,7 @@
 
 **GS7 暂不直接安装 Koolshare 插件包。** 想用虚拟内存或把 DDNS-Go 装到 U 盘，可在软件中心打开「存储空间」，参考[操作指南](handbook/reference/usb.md)。没有 U 盘时仍可使用内置功能。
 
-以下为对 [rogsoft 固定版本](https://github.com/koolshare/rogsoft/tree/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6) 和 GS7 58624 GPL 构建目录的静态核对。未在路由器上运行第三方插件。
+以下为对 [rogsoft 固定版本](https://github.com/koolshare/rogsoft/tree/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6)、mtksoft 实际发行包和 GS7 58624 GPL 构建目录的静态核对。未执行第三方安装脚本或程序。
 
 ## 插件范围
 
@@ -18,7 +18,7 @@
 
 ## P8-01 逐包核对
 
-固定 [rogsoft a5d6c35](https://github.com/koolshare/rogsoft/tree/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6) 的两个目录共 38 个 Git 文件。版本来自各自的 `config.json.js`、外层和内层 `version`，三处相符。两份内层 `.valid` 均为 `hnd`，而[开发指南第 164 行](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/华硕路由器软件中心开发指南.md#L164)将 GS7 列在 `mtksoft`。本次未取得该平台的对应发行包，不能把以下版本、文件或 ABI 直接套用到 MTK 发行物。
+固定 [rogsoft a5d6c35](https://github.com/koolshare/rogsoft/tree/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6) 的两个目录共 38 个 Git 文件。版本来自各自的 `config.json.js`、外层和内层 `version`，三处相符。两份内层 `.valid` 均为 `hnd`，而[开发指南第 164 行](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/华硕路由器软件中心开发指南.md#L164)将 GS7 列在 `mtksoft`。以下先列 Git 源码，再对照实际发行包。
 
 | 模块与版本 | 平台、二进制和依赖 | GS7 处理方式 |
 |---|---|---|
@@ -29,18 +29,35 @@
 
 USB2JFFS 内的 [ws](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/usb2jffs/usb2jffs/bin/ws) 为 3,159,552 字节，小端 ELF32 ARM，SHA-256 为 `a8de08934c4d274327a395e48bc5dd824a68ffabe22440a4bf9a30b36c2cd049`。外层程序头没有 PT_INTERP 和 PT_DYNAMIC，文件内有 UPX 标记。未解包或执行，不能认定运行时无需动态库。58624 目标根文件系统使用 `ld-musl-aarch64.so.1`，内核虽有 CONFIG_COMPAT，仍需核实芯片对 32 位用户态的支持和实际运行库。
 
+### GS7 平台实际发行包
+
+[平台选择脚本](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/softcenter/softcenter/bin/sc-endpoint#L34) 将 GS7 映射到 mtksoft。[分发地址](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/softcenter/softcenter/bin/sc-endpoint#L168-L169)和[市场目录路径](https://github.com/koolshare/rogsoft/blob/a5d6c35907d14ac5af20e4cdf02b6ddb15e689c6/softcenter/softcenter/webs/Module_Softcenter.asp#L450)指向[KoolCenter 平台目录](https://asusgo.koolcenter.com/mtksoft/softcenter/app.json.js)。2026-12-20 查到 49 项，目录 SHA-256 为 `8acbf39fe9484a1879f6172575ac2e718283d85e1b121a90c221a4caa73ad0a3`。本次仅核查下表两项。公开目录会随上游更新。
+
+| 模块 | 版本化地址，相对 `https://asusgo.koolcenter.com/mtksoft/` | 压缩字节数 | SHA-256 |
+|---|---|---:|---|
+| 虚拟内存 3.1 | `swap/swap-f66f73bb7dd8.ver.tar.gz` | 35,580 | `62f810c06e96ce7bc653a38d279d9fcf83350f615782cda9cd0e74e16540e54d` |
+| USB2JFFS 2.2.1 | `usb2jffs/usb2jffs-bfb3fb2716d5.ver.tar.gz` | 3,200,132 | `dd6ca211b58c48ba7583c21df3542b3c48f3db6fd94a598c0eb3ff843349cbe3` |
+
+按包内路径、长度和 Git 文件对象逐一比较，共 10 和 19 个普通文件。每包只有 `.valid` 的内容从 `hnd` 变成 `mtk`，其余 27 个文件与固定源码相同。没有比较归档时间和权限。两个安装脚本仍检查 `/koolshare` 和 `/usr/bin/skipd`，MTK 包内的 ws 仍为上文所列 32 位 ARM 文件。平台标记不能证明安装依赖已满足。
+
 ### 来源与许可
 
-固定快照的根目录和这两个模块目录未发现独立的 LICENSE 或 COPYING。可公开浏览源码不代表已获得复制、修改或分发脚本、图标以及 ws 的授权。本项目仅记录接口和行为，不打包这两个模块。后续若取得 mtksoft 包，需记录其下载来源、独立摘要、许可、平台标识、实际 ELF 依赖和启停钩子，通过[插件审核](PLUGIN_POLICY.md)及人工验收后再决定是否适配。上游清单里的 MD5 仅用于版本对应，不能作为安装授权。
+固定快照的根目录、这两个模块目录和两份 MTK 发行包均未发现独立的 LICENSE 或 COPYING。可公开浏览源码不代表已获得复制、修改或分发脚本、图标以及 ws 的授权。本项目仅记录接口和行为，不打包这两个模块。上游清单里的 MD5 仅用于版本对应，不能作为安装授权。
+
+**P8-02 选型。** 两个原包均未通过[插件审核](PLUGIN_POLICY.md)，未加入在线市场。虚拟内存继续使用独立实现。USB2JFFS 涉及整卷替换、停服与挂载钩子，当前保留原有 JFFS。若后续提出兼容样例，需要先确认许可、可执行程序依赖和必要的接口范围，再按 [M10](handbook/planning/pending-manual-tests.md) 验证安装、配置、启停、升级、卸载与恢复。
 
 ### 如何复核
 
-以下命令在电脑上执行。第一条需要已配置的 GitHub CLI，只读获取固定版本目录树和两个模块的文件，内容只在内存中解析。第二条适用于已有本地源码和相同版本的 GitHub 递归目录树 JSON 的情况。两种方式都不会调用上游脚本、程序、构建器或路由器。
+以下命令在电脑上执行。前两条分别核查 Git 源码和 MTK 发行包，需要 GitHub CLI，第二条另需 curl。后两条使用已保存的递归 Git 目录树与对应文件离线核查。MTK 目录下保留 `softcenter/app.json.js` 及上表的相对路径。所有检查都不执行上游脚本和程序，不连接路由器。
 
 ```sh
 python3 -B tests/compat_inventory.py --github
+python3 -B tests/compat_inventory.py --mtk
 python3 -B tests/compat_inventory.py --source /path/to/rogsoft --tree /path/to/rog-tree.json
+python3 -B tests/compat_inventory.py --mtk-dir /path/to/mtksoft --tree /path/to/rog-tree.json
 ```
+
+MTK 模式只读取固定网址，不执行目录中的 JavaScript，也不使用目录下发的地址下载。先核对版本和压缩包 SHA-256，再在内存读取 tar 成员。若版本或文件已变动，需重新审查。
 
 [核对工具](tests/compat_inventory.py)检查固定文件清单、每份文件的长度及 Git 对象编号，列出版本、平台标识、ELF 信息和首次命中依赖关键字的行号。快照清单 SHA-256 为 `f6daab92e949c1fd39bb0c151383b3b55431aad7843493466af7d098eb0b1e20`。行号是供人工复查的线索，动态命令和运行分支需要另外验证。原厂目标树的对照位置为 `linux/linux-5.4.x/.config` 和 `router/aarch64-musl/target`。
 

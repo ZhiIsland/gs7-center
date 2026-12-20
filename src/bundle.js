@@ -75,13 +75,18 @@ async function encodePanelArchive(bytes){
  return archiveStream(canonicalTar([['panel.json',bytes]]),true);
 }
 
-// SDK v2, pinned uptime 1.0. Only submit the built-in payload after a complete tar comparison.
-function uptimeArchive(){
- return Uint8Array.from(atob('H4sIAAAAAAAC/+2UzW7TQBCAc/ZTTLdFbUTqrH+TRgoSKggOVYUAiUMJ1cZeN0sTO+w6tNCGJ+DArUfEM4C49MDb0PIWzDppKAjBqeXAfLa8M7M7M571jkciV5k0pfvcFHntauBIHIbViPw68ph7C7myezwMgxrw2jUwMaXQmL72f3LETDKQI8E6foOplHXYZFyqkWQNlgscOuzs4+nZ6fvzL+/OP7z9evL528knnHsptVFFjtOey1EfFakconbvUQs1oZMBKsKOcYiGTOnRgdA2XOByvGLX4/5u1I59O72vcps5VWIvL0ypErQZ9RqXh14bxYHwo9j6RomP9IMgkEGUea3E4ylPI95PxUYUiDSScbsdtZK4lfC2iFNcnoReEvMwTYLMw7BjqUfK2Hc3rLMzL9bVUqSs12ATuwNhuxXgZuxdklPsEJWLclby3MkM5oWjCc+w3QYxKQt7nkrWycTQyAbT8sVEaVklqxzEwb59DV0kmWG9qfOPv/9YvBoWIr3SHH/t/9D/uf85bjr1/7WwvNTsq7xpBs4yYPPCpsxLqWF2xAGb24Ung2IowcikyFMDRuWJhH5RlK7z4Pbj+13r32lOjJ4JZqFaydna3L29tdXddOThuNAlWBeYGdEkE8B+gFXnyAFEZbC2/RCWuuDB8TGscFh6A81nO3x9o3dzx+1VQvWA39hWmuhUxbEMZb5XDtZWvDrcAi+w8S5MvjX5QR2OFqv7IgXMutDloSrn6rR6XpTfBTPpm1Jj4AbgfSnNOgR1Z+rc3b4DP8qxgTH1vKr65cBjrfIyA3bDPM1Z4yKDM12Fpv09NGffwKkRBEEQBEEQBEEQBEEQBEEQBEEQBEEQBEH8ke9LUVp3ACgAAA=='),c=>c.charCodeAt(0));
+// SDK v2, pinned uptime 1.0 and 1.1. Only submit the built-in payload after a complete tar comparison.
+function uptimeArchive(version='1.0'){
+ const encoded=version==='1.1'?'H4sIAAAAAAAC/+2UT4/bRBTAc/aneDsNbUyNPXZsxxs1VNXy77BaIUDisKTV2B5vhibj4Bl3F9rwCThw6xHxGUBceuDb0PIteGM72aUS4tRyYH4r7byZ93ee52XDpKi40v7XqpajNwNF0jjuVuT1laY0PMjdeUjjeDoCOnoLtEqzBtOP/p88JapY8Q0j88gjoiRz0m612HDiEclwmZOXv7x4+eKnV7//+OrnH/54/tufz39F3RPeKFFLVId+iPtNXfI17j7+fIY71hQr3DCzpjEeVKLZXLLGhJv6FP9SP6TRoyRLI6N+LKTJXAp2IWulRYFnSnyH5unsGMUVi5LU5EqnJWO84knCiqqYFeUsyaMyyqqiTIppxfIszqfHZRZlUU4rXsZVUuVhFidhWmRFhmG3vNkIZWpXZH4+XNZvOCvJ0iOt6UCczabYjIsbcokTIiTT/ZUHJ7UaLo5H+IapuXira/OeNJlXbK24Rxr+TSsa3iXrHNjlY1NGUxeVIsud8x9//y37dl2z8o3m+Jf5D6N49vf5p9j0xM7/2+DWUZALGaiVcwtweOGES80b6J844HD78OWqXnNQvKhlqUAJWXDI61r7zqcPvvhkYfznQauaXlCHrZGc05NHD05PFycOv9rWjQbjAv0hHvECcB7gjlO1sjDTBU/YWpQTza+0B5ei1CsPmAdF3UrtwlMHEFFBZwBH30Pw8Jy+d7y8Ozn3l73k3h8HLjRct40E2jl03rAAtV0LPcTGoAR9iNtZDOZrLi/0asLOw6UL9xZ9AXD7NkyGEAsI4dmza7uotzt2nZ1zXdzZZ3A0WJ59BPcO0vsQGWlMryv3sXQYBFM56rswhqO+F+PQg5C6xnOCQbCGyJS010YeRNR1980x5KzE24aHPb8Setjuuv/7b7mAcX+s2nwSYDv8d8cBNoZ4exP3Wv2Q3n1dt3M+PPvgxlcxic1V+/u7NxNvGyF1BeQd9ZXEEEMH95Hg/qGmORBKnN0dCMxvZNA/RGdksVgsFovFYrFYLBaLxWKxWCwWi8VisVgsFovln/kLPK0sdwAoAAA=':
+  version==='1.0'?'H4sIAAAAAAAC/+2UzW7TQBCAc/ZTTLdFbUTqrH+TRgoSKggOVYUAiUMJ1cZeN0sTO+w6tNCGJ+DArUfEM4C49MDb0PIWzDppKAjBqeXAfLa8M7M7M571jkciV5k0pfvcFHntauBIHIbViPw68ph7C7myezwMgxrw2jUwMaXQmL72f3LETDKQI8E6foOplHXYZFyqkWQNlgscOuzs4+nZ6fvzL+/OP7z9evL528knnHsptVFFjtOey1EfFakconbvUQs1oZMBKsKOcYiGTOnRgdA2XOByvGLX4/5u1I59O72vcps5VWIvL0ypErQZ9RqXh14bxYHwo9j6RomP9IMgkEGUea3E4ylPI95PxUYUiDSScbsdtZK4lfC2iFNcnoReEvMwTYLMw7BjqUfK2Hc3rLMzL9bVUqSs12ATuwNhuxXgZuxdklPsEJWLclby3MkM5oWjCc+w3QYxKQt7nkrWycTQyAbT8sVEaVklqxzEwb59DV0kmWG9qfOPv/9YvBoWIr3SHH/t/9D/uf85bjr1/7WwvNTsq7xpBs4yYPPCpsxLqWF2xAGb24Ung2IowcikyFMDRuWJhH5RlK7z4Pbj+13r32lOjJ4JZqFaydna3L29tdXddOThuNAlWBeYGdEkE8B+gFXnyAFEZbC2/RCWuuDB8TGscFh6A81nO3x9o3dzx+1VQvWA39hWmuhUxbEMZb5XDtZWvDrcAi+w8S5MvjX5QR2OFqv7IgXMutDloSrn6rR6XpTfBTPpm1Jj4AbgfSnNOgR1Z+rc3b4DP8qxgTH1vKr65cBjrfIyA3bDPM1Z4yKDM12Fpv09NGffwKkRBEEQBEEQBEEQBEEQBEEQBEEQBEEQBEH8ke9LUVp3ACgAAA==':null;
+ if(!encoded)throw Error('不支持的插件版本');
+ return Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
 }
-async function decodeUptime(bytes){
- if([31,139,8,0,0,0,0,0].some((b,i)=>bytes[i]!==b))throw Error();
- const expected=await archiveStream(uptimeArchive(),false),actual=await archiveStream(bytes,false);
+async function decodeUptime(bytes,version='1.0'){
+ if(!(bytes instanceof Uint8Array)||[31,139,8,0,0,0,0,0].some((b,i)=>bytes[i]!==b))throw Error();
+ const expected=await archiveStream(uptimeArchive(version),false),actual=await archiveStream(bytes,false);
  if(actual.some((b,i)=>b!==expected[i]))throw Error();
- return new TextDecoder('utf-8',{fatal:true}).decode(expected.slice(1536,1536+418));
+ // The pinned tar contains a one-block manifest, then the payload header.
+ const size=parseInt(String.fromCharCode(...expected.subarray(1024+124,1024+135)),8);
+ return new TextDecoder('utf-8',{fatal:true}).decode(expected.subarray(1536,1536+size));
 }

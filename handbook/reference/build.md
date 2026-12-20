@@ -34,7 +34,7 @@ Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归�
 
 - P6-09 使用本地 `gs7-dev:arm64` 镜像运行 `python3 -B tests/settings_restore.py`。在断网容器的临时文件系统内模拟内置卷类型，检查开关原值冲突、空间不足、并发写入及替换前后的故障。用 `node tests/backup.cjs` 检查模拟后台的备份、预览和恢复。真实 UBIFS 恢复另见 [M14](../planning/pending-manual-tests.md)。
 - P3-04、P4-04 运行 `python3 -B tests/sdk.py`，核对独立包的固定脚本、摘要、权限和交叉替换拒绝。具体范围见 [SDK 说明](plugin-sdk.md)。这一步不安装设备插件。
-- P8-01 按[兼容性清单](../../COMPATIBILITY.md)复核固定 rogsoft 快照。可用本地源码和对应的 Git 目录树记录离线核对，或通过 GitHub CLI 只读获取。虚拟内存 3.1 和 USB2JFFS 2.2.1 的平台标识均为 HND，不能将检查结果外推至 mtksoft。
+- P8-01 按[兼容性清单](../../COMPATIBILITY.md)复核固定 rogsoft 快照。可用本地源码和对应的 Git 目录树记录离线核对，或通过 GitHub CLI 只读获取。另用 `python3 -B tests/compat_inventory.py --mtk` 只读核对虚拟内存 3.1 和 USB2JFFS 2.2.1 的 MTK 包。共 29 个普通文件，仅两个平台标识与 HND 源码不同。许可与实际兼容性未确认。
 
 ## 外置卷原型检查
 

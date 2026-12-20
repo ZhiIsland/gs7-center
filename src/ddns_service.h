@@ -91,6 +91,7 @@ static const char *configure(int clear){
     if(present<0||stage<0)return "unsafe_config";
     if(stage&&unlinkat(dir,CONFIG_STAGE,0))return "cleanup";
     if(clear){
+        if(gs_auto_revoke(dir))return "auto_revoke";
         if(present&&unlinkat(dir,CONFIG_FILE,0))return "remove";
     }else{
         if(!has_space(dir,0))return "space";
@@ -100,6 +101,7 @@ static const char *configure(int clear){
         const char *error=NULL;
         if(close(fd)||bad)error="write";
         else if(!has_space(dir,0))error="space";
+        else if(gs_auto_revoke(dir))error="auto_revoke";
         else if(renameat(dir,CONFIG_STAGE,dir,CONFIG_FILE))error="write";
         if(error){
             unlinkat(dir,CONFIG_STAGE,0);
@@ -346,7 +348,7 @@ static int run_service(const char *cmd){
         if(seals<0||(seals&required)!=required||fstat(0,&st)||!S_ISREG(st.st_mode)||
            st.st_size!=GS_DDNS_BYTES||lseek(0,0,SEEK_SET)!=0)return service_error("invalid_payload");
     }
-    if(external||!strcmp(cmd,"start")){
+    if(external||!strcmp(cmd,"start")||!strcmp(cmd,"auto-boot")){
         /* In particular, do not leak a calling shell's extra FDs to the client. */
         long limit=sysconf(_SC_OPEN_MAX);
         if(limit<3||limit>1048576)return service_error("descriptor_limit");
@@ -363,6 +365,7 @@ static int run_service(const char *cmd){
     int sock=gs_ddns_socket(1);
     if(sock<0)return service_error(errno==EADDRINUSE?"busy":"control");
     if(flock(dir,LOCK_SH|LOCK_NB))return service_error("busy");
+    if(!strcmp(cmd,"auto-boot")&&gs_auto_claim(dir))return service_error("auto_skipped");
     if((!external&&entry(dir,CLIENT,0)!=1)||check_private(dir,CONFIG_FILE)!=1)return service_error("missing_or_unsafe");
     int config=snapshot(dir,0);
     if(config<0)return service_error("invalid_config");

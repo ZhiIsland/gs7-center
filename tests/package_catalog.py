@@ -23,7 +23,8 @@ def check(root):
     update = docs/'plugins/memcheck-1.1.gs7.json'
     newer = docs/'plugins/memcheck-1.1.sh'
     archives = {v: docs/'plugins'/f'memcheck-{v}.tar.gz' for v in ('1.0', '1.1')}
-    files = {package, bundle, newer, update, *archives.values()}
+    uptime = {v: docs/'plugins'/f'uptime-{v}.tar.gz' for v in ('1.0', '1.1')}
+    files = {package, bundle, newer, update, *archives.values(), *uptime.values()}
     assert all(f.is_file() and not f.is_symlink() for f in files)
     assert set((docs/'plugins').iterdir()) == files, 'unexpected device package'
     assert not package.is_symlink() and package.is_file(), 'expected a regular package'
@@ -50,6 +51,13 @@ def check(root):
         assert sdk.verify(packed) == sdk.verify(legacy.read_bytes())
         assert gzip.decompress(packed) == sdk.device_tar(data, 'memcheck', release)
 
+    for version, body in [('1.0', sdk.UPTIME_V1), ('1.1', sdk.UPTIME_V11)]:
+        raw = uptime[version].read_bytes()
+        meta, payload = sdk.verified_files_v2(raw)
+        assert (meta['id'], meta['version']) == ('uptime', version)
+        assert payload == {'uptime.sh': (0o600, body)}
+        assert gzip.decompress(raw) == gzip.decompress(sdk.pack_v2(body, 'uptime', version))
+
     center = (root/'src/center.js').read_text(encoding='utf-8')
     assert "const upgradeURL='https://zhiisland.github.io/gs7-center/plugins/"+archives['1.1'].name+"';" in center
     urls = re.findall(r"""\bconst\s+packageURL\s*=\s*['"]([^'"]+)['"]""", center)
@@ -58,4 +66,4 @@ def check(root):
 
 if __name__ == '__main__':
     check(ROOT)
-    print('PASS memcheck 1.0/1.1 firmware pin, canonical JSON and USTAR, installer paths')
+    print('PASS memcheck 1.0/1.1 firmware pin, canonical JSON and USTAR, installer paths, uptime 1.0/1.1 SDK packages')

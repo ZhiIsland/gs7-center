@@ -9,6 +9,7 @@
   },
   "listed": {
     "memcheck": ["1.0", "1.1"],
+    "uptime": ["1.0", "1.1"],
     "ddns-go": ["6.18.2"],
     "cpu-pulse": ["1.0"],
     "ram-balance": ["1.0"],

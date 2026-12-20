@@ -1,16 +1,23 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const packages=[
- ['plugins/memcheck-1.0.tar.gz',634,'09fe37c620b21452159497dcd68e46d07214822f3f2f900a1f68e7e95a088baa'],
- ['plugins/memcheck-1.1.tar.gz',730,'7322848a417ac9b0eaa2bfade83150e583d2cdc1e6cd18bc6d24bee45d52fc8c'],
- ['panels/cpu-pulse.tar.gz',182,'9bcd0d57007151053ec302dcc02a0b328179c50e80692f1efa3d1315bb44ad0f'],
- ['panels/ram-balance.tar.gz',195,'11cd2a2120c207c882c07540be4186b8be9e386c5cc2dc820261fc61280f24c5'],
- ['panels/system-pair.tar.gz',197,'0351149e637caf5eee5e8b0c5771c7deb1c446e381a9c6fd1d897fb206c10155']
-];
+const packages={
+ memcheck:[
+  ['plugins/memcheck-1.0.tar.gz',634,'09fe37c620b21452159497dcd68e46d07214822f3f2f900a1f68e7e95a088baa'],
+  ['plugins/memcheck-1.1.tar.gz',730,'7322848a417ac9b0eaa2bfade83150e583d2cdc1e6cd18bc6d24bee45d52fc8c']
+ ],
+ uptime:[
+  ['plugins/uptime-1.0.tar.gz',658,'411bf8ced7b295e85d903e3cc0b45568e8f5a9813742b88b5370a8f03394a620'],
+  ['plugins/uptime-1.1.tar.gz',797,'184fe6eaabf66a4954c4de66ea1dd69bd632b7c42261df6372fcfd4588993d22']
+ ],
+ 'cpu-pulse':[['panels/cpu-pulse.tar.gz',182,'9bcd0d57007151053ec302dcc02a0b328179c50e80692f1efa3d1315bb44ad0f']],
+ 'ram-balance':[['panels/ram-balance.tar.gz',195,'11cd2a2120c207c882c07540be4186b8be9e386c5cc2dc820261fc61280f24c5']],
+ 'system-pair':[['panels/system-pair.tar.gz',197,'0351149e637caf5eee5e8b0c5771c7deb1c446e381a9c6fd1d897fb206c10155']]
+};
 const official=['https://github.com/jeessy2/ddns-go/releases/download/v6.18.2/ddns-go_6.18.2_linux_arm64.tar.gz',4319464,'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173'];
 $('assetHash').textContent=official[1]+' 字节\n'+official[2];
 const products=[
  ['memcheck','内存诊断','系统工具 · 只读','查看可用内存和交换空间占用，诊断过程中不会启用交换空间。','#4a80fa','M3 6h18v12H3z M6 12h3l2-3 3 6 2-3h2'],
+ ['uptime','系统运行时间','系统工具 · 只读','查看路由器从上次开机到现在运行了多久，无需联网。','#ed8b37','M12 3a9 9 0 1 0 .01 0M12 7v5l4 2'],
  ['ddns-go','DDNS-Go','动态域名 · v6.18.2','离线安装后，在路由器 HTTPS 后台管理 DNSPod 或 Cloudflare 的 IPv4 动态解析。','#12baa7','M12 2a10 10 0 1 0 .01 0M2 12h20M12 2q-9 10 0 20 9-10 0-20'],
  ['cpu-pulse','CPU 负载','个人面板 · v1.0','对比服务开启前后的处理器使用率。','#875aff','M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 19v3m6-3v3'],
  ['ram-balance','内存余量','个人面板 · v1.0','同时查看内存占用比例和空闲容量。','#497af8','M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M5 17v2m5-2v2m4-2v2m5-2v2'],
@@ -18,7 +25,7 @@ const products=[
 ];
 const target={model:'GS7',architecture:'arm64',firmware:'3.0.0.6.102_58624',center:'0.1.0-dev'};
 const limits={model:'仅适用于 GS7 标准版。',architecture:'需要 ARM 64 位处理器。',firmware:'需要 3.0.0.6.102_58624 测试固件。',center:'需要已集成的软件中心 0.1.0-dev。'};
-const reviewed={'memcheck':['1.0','1.1'],'ddns-go':['6.18.2'],'cpu-pulse':['1.0'],'ram-balance':['1.0'],'system-pair':['1.0']};
+const reviewed={'memcheck':['1.0','1.1'],'uptime':['1.0','1.1'],'ddns-go':['6.18.2'],'cpu-pulse':['1.0'],'ram-balance':['1.0'],'system-pair':['1.0']};
 let policy=null,error='',loading=false,active=-1,expiryTimer;
 const exact=(obj,keys)=>obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===keys.length&&keys.every(k=>Object.hasOwn(obj,k));
 function validate(raw){
@@ -42,7 +49,7 @@ function listed(i,version=0){
  const id=products[i][0];
  return !reason()&&policy.listed[id]?.includes(reviewed[id][version]);
 }
-function available(i){return listed(i)||(i===0&&listed(0,1))}
+function available(i){return reviewed[products[i][0]].some((_,v)=>listed(i,v))}
 function refresh(){
  const message=reason();
  $('selection').textContent=Object.keys(target).map(k=>$(k).selectedOptions[0].textContent).join(' · ');
@@ -99,35 +106,47 @@ $('details').onclose=()=>{
  }
 };
 for(const id of ['download','asset'])$(id).onclick=e=>{
- if(active<0||!listed(active,active===0?Number($('version').value):0)){e.preventDefault();refresh()}
+ const key=products[active]?.[0],v=Number($('version').value);
+ const expected=key==='ddns-go'?official:packages[key]?.[v];
+ if(!expected||!listed(active,v)||id!==(key==='ddns-go'?'asset':'download')||$(id).getAttribute('href')!==expected[0]){
+  e.preventDefault();refresh();
+ }
 };
 let panels=false;
+const isPanel=id=>packages[id]?.[0][0].startsWith('panels/')===true;
 function showPackage(i){
- if(!listed(active,active===0?i:0)){refresh();return}
- const [url,size,hash]=packages[i],name=url.split('/')[1];
+ const key=products[active]?.[0],pkg=packages[key]?.[i];
+ if(!pkg||!listed(active,i)){refresh();return}
+ const [url,size,hash]=pkg,name=url.split('/')[1];
  $('download').href=url;$('download').download=name;
  $('download').textContent='下载 '+name;
  $('hash').textContent=size+' 字节\n'+hash;
- $('guide').textContent=i>1?'在「中心工具 → 导入面板」选择下载的压缩包。面板仅保存在当前浏览器。':
+ $('guide').textContent=key==='uptime'?
+ '在路由器的「软件中心 → 中心工具 → 系统运行时间」打开「管理插件」。'+
+ (i?'已安装 1.0 时点「选择本地更新包」。':'首次安装请点「选择本地安装包」。')+
+ '修复时请下载与已装版本相同的包，点「选择本地修复包」。无需解压。若找不到入口，请先确认测试固件已支持此插件。':
+ isPanel(key)?'在「中心工具 → 导入面板」选择下载的压缩包。面板仅保存在当前浏览器。':
  '打开路由器的「软件中心 → 中心工具 → 设备插件管理」，'+(i?'在已安装的 v1.0 中选择离线升级。v1.1 兼容不提供交换空间统计的系统。':'选择离线安装或修复，再选择下载的压缩包。')+' 请直接使用压缩包，无需解压。';
 }
 function detail(i){
  if(i>=0&&!available(i)){refresh();return}
  active=i;
- if(i===1)$('asset').href=official[0];
- if(i===0){
-  $('version').options[0].disabled=!listed(0,0);
-  $('version').options[0].textContent=listed(0,0)?'首次安装或修复 · v1.0':'首次安装包已下架';
-  $('version').options[1].disabled=!listed(0,1);
-  $('version').options[1].textContent=listed(0,1)?'从 v1.0 升级 · v1.1':'升级包已下架';
+ const key=products[i]?.[0],external=key==='ddns-go',versions=packages[key]?.length>1;
+ for(const id of ['download','asset'])$(id).removeAttribute('href');
+ if(external)$('asset').href=official[0];
+ if(versions){
+  $('version').options[0].disabled=!listed(i,0);
+  $('version').options[0].textContent=listed(i,0)?'首次安装或修复 · v1.0':'首次安装包已下架';
+  $('version').options[1].disabled=!listed(i,1);
+  $('version').options[1].textContent=listed(i,1)?'从 v1.0 升级 · v1.1':'升级包已下架';
  }
  $('title').textContent=i<0?'校验本地压缩包':products[i][1];
  $('intro').textContent=i<0?'选择从本页下载的文件，浏览器将在本地比对 SHA-256，不会上传文件。':products[i][3];
- $('package').hidden=i<0||i===1;$('versions').hidden=i!==0;
- $('official').hidden=i!==1;$('check').hidden=i>=0&&i!==1;
- $('version').value=i===0&&!listed(0)?'1':'0';$('localPackage').value='';$('verdict').textContent='';
+ $('package').hidden=i<0||external;$('versions').hidden=!versions;
+ $('official').hidden=!external;$('check').hidden=i>=0&&!external;
+ $('version').value=versions&&!listed(i)?'1':'0';$('localPackage').value='';$('verdict').textContent='';
  for(const section of document.querySelectorAll('dialog details'))section.open=false;
- if(i>=0&&i!==1)showPackage(i===0?Number($('version').value):i);
+ if(i>=0&&!external)showPackage(Number($('version').value));
  $('details').showModal();
 }
 function add(parent,tag,text,style){
@@ -139,7 +158,7 @@ function render(){
  const query=$('search').value.trim().toLowerCase();
  $('cards').replaceChildren();
  products.forEach(([id,name,type,description,color,path],i)=>{
-  if((i>=2)!==panels||![id,name,type,description].join(' ').toLowerCase().includes(query))return;
+  if(isPanel(id)!==panels||![id,name,type,description].join(' ').toLowerCase().includes(query))return;
   if($('onlyAvailable').checked&&!available(i))return;
   const card=add($('cards'),'article',''),info=add(card,'div','','info');
   const icon=add(info,'span','','icon');icon.style.setProperty('--color',color);
@@ -150,7 +169,7 @@ function render(){
    add(card,'span',reason()?'暂不提供下载':'该版本已下架','unavailable');
    return;
   }
-  add(card,'button',i===1?'官方包与校验':'详情与下载',i===1?'':'primary').onclick=()=>detail(i);
+  add(card,'button',id==='ddns-go'?'官方包与校验':'详情与下载',id==='ddns-go'?'':'primary').onclick=()=>detail(i);
  });
  $('notice').textContent=$('cards').childElementCount?'':($('onlyAvailable').checked?'没有可下载的匹配项，请检查设备选择和搜索条件。':'当前分类没有匹配项，请换个关键词。');
 }
@@ -166,7 +185,7 @@ $('localPackage').onchange=async e=>{
  const file=e.target.files[0],out=$('verdict');
  out.dataset.ok='false';out.textContent='';
  if(!file)return;
- const candidates=($('official').hidden?[...packages,official]:[official]).filter(p=>p[1]===file.size);
+ const candidates=($('official').hidden?[...Object.values(packages).flat(),official]:[official]).filter(p=>p[1]===file.size);
  if(!candidates.length){out.textContent='文件大小不符，请重新下载。';return}
  try{
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('');

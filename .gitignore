@@ -82,3 +82,6 @@
 !/plugins/adguardhome/*.sh
 !/tools/plugin_store.py
 !/docs/compatibility.json
+
+!/docs/plugins/uptime-1.0.tar.gz
+!/docs/plugins/uptime-1.1.tar.gz

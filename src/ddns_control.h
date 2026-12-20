@@ -32,7 +32,9 @@ static int gs_ddns_command(FILE *out,const char *request){
   if(errno!=ECONNREFUSED)return -1;
  }
 #endif
- if(!strcmp(request,"start")||!strcmp(request,"stop")){
+ if(!strcmp(request,"auto-status")||!strcmp(request,"auto-enable")||!strcmp(request,"auto-disable"))
+  action=request;
+ else if(!strcmp(request,"start")||!strcmp(request,"stop")){
   action=request;async=1;
  }else if(!strcmp(request,"status")||!strcmp(request,"clear")||!strcmp(request,"remove"))action=request;
  else if(!strncmp(request,"configure\n",10)&&request[10]&&strlen(request+10)<768){
@@ -87,6 +89,15 @@ static int gs_ddns_command(FILE *out,const char *request){
  close(pair[0]);
  waitpid(child,NULL,WNOHANG);
  if(n<=0||reply[n-1]!='\n'||memchr(reply,0,n))return -1;
+ if(!strncmp(action,"auto-",5)){
+  if(strcmp(action,"auto-disable")&&!strcmp(reply,"{\"ok\":true,\"autoEnabled\":true}\n")){
+   fputs("{\"ok\":true,\"autoEnabled\":true}",out);return 0;
+  }
+  if(strcmp(action,"auto-enable")&&!strcmp(reply,"{\"ok\":true,\"autoEnabled\":false}\n")){
+   fputs("{\"ok\":true,\"autoEnabled\":false}",out);return 0;
+  }
+  return -1;
+ }
  if(!strcmp(action,"remove")){
   if(strcmp(reply,"{\"ok\":true,\"state\":\"absent\",\"changed\":true}\n")&&
      strcmp(reply,"{\"ok\":true,\"state\":\"absent\",\"changed\":false}\n"))return -1;

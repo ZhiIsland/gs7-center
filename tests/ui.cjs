@@ -3,7 +3,9 @@ const [input='out',report='out']=process.argv.slice(2);
 const read=n=>fs.readFileSync(input+'/'+n,'utf8');
 const session='gs7-center-shell-'+process.pid;
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ // On macOS a Chrome updater can keep the browser's stderr open after exit.
+ const executablePath=process.env.GS7_HEADLESS_SHELL;
+ const browser=await chromium.launch(executablePath?{executablePath,headless:true}:{channel:'chrome',headless:true});
  let ctx,container;
  const docker=(...args)=>require('node:child_process').execFileSync('docker',args,{encoding:'utf8',timeout:15000}).trim();
  const nativeOps=[];

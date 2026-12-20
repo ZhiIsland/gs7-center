@@ -209,6 +209,36 @@ V2_MANIFESTS['uptime', '1.0'] = wire({
     'destination': 'uptime.sh', 'mode': '0600', 'autostart': False,
     'requires': ['sh', 'awk', 'procfs'],
 })
+UPTIME_V11 = br"""#!/bin/sh
+# GS7 Center uptime 1.1. Whole seconds since boot.
+PATH=/bin:/usr/bin:/sbin:/usr/sbin
+LC_ALL=C
+export PATH LC_ALL
+exec awk '
+function valid(text, width, a, count) {
+    if (text !~ /^[0-9]+([.][0-9]+)?$/) return 0
+    count = split(text, a, "[.]")
+    return length(a[1]) <= width && (count == 1 || length(a[2]) <= 9)
+}
+{
+    if (NR != 1 || NF < 1 || NF > 2 || $0 !~ /^[0-9.]+( [0-9.]+)?$/ ||
+        !valid($1, 10) || (NF == 2 && !valid($2, 20))) {
+        bad = 1
+        exit 1
+    }
+    seconds = $1
+    sub(/[.].*$/, "", seconds)
+    sub(/^0+/, "", seconds)
+}
+END {
+    if (bad || NR != 1) exit 1
+    printf "%s\n", length(seconds) ? seconds : "0"
+}' /proc/uptime
+"""
+V2_MANIFESTS['uptime', '1.1'] = wire({
+    **json.loads(V2_MANIFESTS['uptime', '1.0']), 'version': '1.1', 'size': 679,
+    'sha256': '163daaefe55acfc7cd75b2d28fcd5c3fab84b39d8282b0fed4f5fb184516c8c8',
+})
 V2_MANIFESTS['ddns-go', '6.18.2'] = wire({
     'schema': 2, 'id': 'ddns-go', 'name': 'DDNS-Go', 'version': '6.18.2',
     'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
@@ -416,7 +446,7 @@ def main():
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
     build2 = commands.add_parser('pack-v2', help='按本地策略封装 v2 离线测试包')
-    build2.add_argument('payload', type=Path, nargs='?', help='两个 DNS 服务使用上游原始压缩包，其余为程序文件。仅 uptime 1.0 可省略')
+    build2.add_argument('payload', type=Path, nargs='?', help='两个 DNS 服务使用上游原始压缩包，其余为程序文件。仅 uptime 1.0 和 1.1 可省略')
     build2.add_argument('output', type=Path)
     build2.add_argument('--id', required=True)
     build2.add_argument('--version', required=True)
@@ -428,9 +458,9 @@ def main():
             policy = V2_MANIFESTS.get((args.id, args.version))
             meta = verify_manifest_v2(policy)
             if args.payload is None:
-                if (args.id, args.version) != ('uptime', '1.0'):
+                if args.id != 'uptime':
                     raise ValueError('此版本必须指定已审核的程序文件')
-                payload = UPTIME_V1
+                payload = {'1.0': UPTIME_V1, '1.1': UPTIME_V11}[args.version]
             else:
                 upstream = V2_UPSTREAM.get((args.id, args.version))
                 payload = read_file(args.payload, upstream['compressed'] if upstream else meta['size'])

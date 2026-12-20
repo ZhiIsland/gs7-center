@@ -16,7 +16,39 @@ static int delayed(int fd,unsigned long values[4],int uptime,const struct gs_dia
 }
 #define gs_diag_supervise delayed
 #endif
+/* Inject storage faults into this disposable binary only. */
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static int fault, syncs;
+static int test_sync(int fd){
+ syncs++;
+ return fault<=3&&fault==syncs?-1:fsync(fd);
+}
+static int test_rename(const char *a,const char *b){
+ if(fault==4)return -1;
+ if(fault==5)_exit(88);
+ int rc=rename(a,b);
+ if(!rc&&fault==6)_exit(88);
+ return rc;
+}
+static ssize_t test_write(int fd,const void *data,size_t size){
+ return write(fd,data,fault==7?size-1:size);
+}
+static ssize_t test_readback(int fd,void *dest,size_t size,off_t offset){
+ ssize_t n=pread(fd,dest,size,offset);
+ if(n>0&&fault==8)((char *)dest)[0]^=1;
+ return n;
+}
+#define fsync test_sync
+#define rename test_rename
+#define write test_write
+#define pread test_readback
 #include "../src/center_api.h"
+#undef fsync
+#undef rename
+#undef write
+#undef pread
 
 static char output[8192];
 
@@ -38,8 +70,12 @@ static void deny(const char *op){
  assert(!strcmp(request(op),"{\"ok\":false}"));
 }
 
+static int latest;
 static void installed(const char *op){
- assert(strstr(request(op),"\"uptime\":\"installed\",\"uptimeVersion\":\"1.0\""));
+ assert(strstr(request(op),"\"uptime\":\"installed\""));
+ assert(strstr(output,latest?"\"uptimeVersion\":\"1.1\"":"\"uptimeVersion\":\"1.0\""));
+ assert(strstr(output,latest?"\"uptimeRollback\":1":"\"uptimeRollback\":0"));
+ assert(strstr(output,"\"uptimeRepairVersion\":\"\""));
 }
 
 #ifdef __linux__
@@ -139,11 +175,94 @@ static void async_test(void){
 }
 #endif
 
+static void interrupted(const char *op,int point){
+ pid_t pid=fork();
+ assert(pid>=0);
+ if(!pid){fault=point;request(op);_exit(89);}
+ int status;
+ assert(waitpid(pid,&status,0)==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==88);
+}
+
+static void recover(const char *op,int point){
+ fault=point;syncs=0;deny(op);fault=0;
+ assert(access(GS_UPTIME_STAGE,F_OK));
+}
+
+static void damaged(void){
+ int fd=open(GS_UPTIME_FILE,O_WRONLY);
+ assert(fd>=0&&write(fd,"X",1)==1);
+ close(fd);
+ assert(strstr(request("status"),"\"uptime\":\"invalid\""));
+ assert(strstr(output,"\"uptimeVersion\":\"\"")&&strstr(output,"\"uptimeRollback\":0"));
+ assert(strstr(output,latest?"\"uptimeRepairVersion\":\"1.1\"":"\"uptimeRepairVersion\":\"1.0\""));
+ deny(GS_UPTIME_START);
+}
+
+static void transitions(const char *old,const char *next){
+ char upgrade[1024],repair[1024],fix[1024],wrong[1024];
+ snprintf(upgrade,sizeof(upgrade),GS_UPTIME_UPGRADE "%s",next);
+ snprintf(repair,sizeof(repair),GS_UPTIME_REPAIR "%s",old);
+ snprintf(fix,sizeof(fix),GS_UPTIME_REPAIR "%s",next);
+ snprintf(wrong,sizeof(wrong),GS_UPTIME_INSTALL "%s",next);deny(wrong);
+ snprintf(wrong,sizeof(wrong),GS_UPTIME_UPGRADE "%s",old);deny(wrong);
+ snprintf(wrong,sizeof(wrong),GS_UPTIME_UPGRADE "%s",gs_original);deny(wrong);
+ snprintf(wrong,sizeof(wrong),GS_UPGRADE "%s",next);deny(wrong);
+ snprintf(wrong,sizeof(wrong),GS_UPTIME_UPGRADE "%s",next);
+ wrong[strlen(wrong)-2]^=1;deny(wrong);
+ int stale=open(GS_STAGE,O_WRONLY|O_CREAT|O_EXCL,0600);
+ assert(stale>=0);close(stale);
+ const int errors[]={1,2,4,7,8};
+ for(latest=0;latest<2;latest++){
+  const char *op=latest?GS_UPTIME_ROLLBACK:upgrade;
+  const char *same=latest?fix:repair;
+  const char *mismatch=latest?repair:fix;
+  installed("status");
+  deny(same);deny(mismatch);deny(latest?upgrade:GS_UPTIME_ROLLBACK);
+  int locked=open(GS_UPTIME_FILE,O_RDONLY);
+  assert(locked>=0&&!flock(locked,LOCK_EX|LOCK_NB));
+  deny(op);close(locked);
+  for(size_t i=0;i<sizeof(errors)/sizeof(errors[0]);i++){
+   recover(op,errors[i]);installed("status");
+  }
+  damaged();deny(mismatch);deny(op);
+  for(int i=1;i<=8;i++){
+   if(i==5||i==6)continue;
+   recover(same,i);
+   assert(strstr(request("status"),"\"uptime\":\"invalid\""));
+  }
+  installed(same);
+  interrupted(op,5);
+  assert(!access(GS_UPTIME_STAGE,F_OK));installed("status");
+  interrupted(op,6);
+  assert(access(GS_UPTIME_STAGE,F_OK));
+  assert(!access(GS_STAGE,F_OK));
+ }
+ latest=0;
+ installed("status");
+ assert(!unlink(GS_STAGE));
+ latest=1;
+ installed(upgrade);
+ assert(strstr(output,"\"memcheckVersion\":\"1.0\""));
+#ifdef __linux__
+ async_test();
+ latest=0;
+ snprintf(wrong,sizeof(wrong),GS_UPTIME_INSTALL "%s",old);
+ installed(wrong);
+ latest=1;installed(upgrade);
+#endif
+ latest=0;
+ installed(GS_UPTIME_ROLLBACK);
+ assert(!strcmp(old,gs_uptime_original));
+ puts("PASS uptime 1.1 upgrade, matched repairs, interruption recovery, stage isolation and offline rollback");
+}
+
 int main(void){
- char script[GS_UPTIME_BYTES+1]={0},install[512],other[1024];
+ char script[GS_UPTIME_BYTES+1]={0},next[GS_UPTIME_BYTES11+1]={0},install[512],other[1024];
  struct stat st;
  unsigned long values[4]={0};
- assert(fread(script,1,sizeof(script),stdin)==GS_UPTIME_BYTES);
+ assert(fread(script,1,GS_UPTIME_BYTES,stdin)==GS_UPTIME_BYTES);
+ assert(fread(next,1,sizeof(next),stdin)==GS_UPTIME_BYTES11);
+ assert(gs_uptime_version(next,GS_UPTIME_BYTES11)==11);
  assert(gs_uptime_version(script,GS_UPTIME_BYTES)==10);
  assert(!gs_mem_parse("0\n",2,values,1)&&values[0]==0);
  const char *invalid[]={"","1","1 2 3 4\n","-1\n","01.2\n","1\n2\n","12345678901\n"};
@@ -174,6 +293,7 @@ int main(void){
 #else
  deny(GS_UPTIME_START);
 #endif
+ transitions(script,next);
  assert(!chmod(GS_UPTIME_FILE,0644));
  assert(strstr(request("status"),"\"uptime\":\"invalid\""));
  deny(GS_UPTIME_START);deny(install);
@@ -182,6 +302,10 @@ int main(void){
  assert(fd>=0&&write(fd,"X",1)==1);close(fd);
  assert(strstr(request("status"),"\"uptime\":\"invalid\""));
  deny(GS_UPTIME_START);deny(install);
+ assert(!truncate(GS_UPTIME_FILE,1));
+ assert(strstr(request("status"),"\"uptimeRepairVersion\":\"\""));
+ snprintf(other,sizeof(other),GS_UPTIME_REPAIR "%s",script);
+ deny(other);
  assert(strstr(request(GS_UPTIME_REMOVE),"\"uptime\":\"absent\""));
  assert(!symlink("memcheck.sh",GS_UPTIME_FILE));
  assert(strstr(request("status"),"\"uptime\":\"invalid\""));

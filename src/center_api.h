@@ -88,6 +88,7 @@ static int gs_settings_room(int fd,int staging){
     fs.f_frsize>UINT_MAX||fs.f_blocks>LLONG_MAX/fs.f_frsize)return 0;
  return fs.f_bavail>=gs_settings_blocks(fs.f_frsize,staging);
 }
+#include "preferences.h"
 static void gs_settings_status(FILE *stream,const struct gs_capacity *space){
  long long available=-1,required=-1;
  int valid=space->unit!=0;
@@ -189,6 +190,7 @@ static void gs_reply(FILE *stream,const char *op){
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
 #if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(!strncmp(op,"preferences:",12)){gs_preferences_reply(stream,op+12);return;}
  if(!strncmp(op,"schedule:",9)){
   if(!GS_DDNS_WEB||!strcmp(op+9,"tick"))fputs("{\"ok\":false}",stream);
   else gs_schedule_reply(stream,op+9);
@@ -233,7 +235,10 @@ static void gs_reply(FILE *stream,const char *op){
  for(i=0;i<GS_COUNT;i++)fprintf(stream,"%s\"%s\":%c",i?",":"",gs_names[i],bits[i]);
  fprintf(stream,"},\"memcheck\":\"%s\"",state);
  fprintf(stream,",\"memcheckVersion\":\"%s\",\"memcheckRollback\":%d",version,rollback);
- fprintf(stream,",\"uptime\":\"%s\",\"uptimeVersion\":\"%s\"",uptime_state,uptime_version);
+ fprintf(stream,",\"uptime\":\"%s\",\"uptimeVersion\":\"%s\",\"uptimeRollback\":%d,"
+                "\"uptimeRepairVersion\":\"%s\"",uptime_state,
+         !strcmp(uptime_state,"installed")?uptime_version:"",uptime_rollback,
+         !strcmp(uptime_state,"invalid")?uptime_version:"");
 #ifdef __linux__
  fputs(",\"memcheckAsync\":1,\"uptimeAsync\":1,\"diagnosticCancel\":true",stream);
  if(job.state)fprintf(stream,",\"jobId\":\"%s\",\"jobState\":\"%s\"",job.id,job.state);
@@ -245,7 +250,7 @@ static void gs_reply(FILE *stream,const char *op){
 #if defined(__linux__) && defined(GS_DDNS_WEB)
  if(GS_DDNS_WEB){
   gs_settings_status(stream,&space);
-  fputs(",\"dailyCheck\":true",stream);
+  fputs(",\"dailyCheck\":true,\"pluginPreferences\":true,\"ddnsAuto\":true",stream);
  }
  if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true,\"volumeDdnsImport\":true,\"volumePicker\":true,\"volumeSetup\":true,\"volumeSwapInfo\":true",stream);
 #endif

@@ -15,6 +15,7 @@ import plugin_store as store
 A = sdk.pack_v2((ROOT / 'docs/plugins/memcheck.sh').read_bytes(), 'memcheck', '1.0')
 B = sdk.pack_v2((ROOT / 'docs/plugins/memcheck-1.1.sh').read_bytes(), 'memcheck', '1.1')
 U = sdk.pack_v2(sdk.UPTIME_V1, 'uptime', '1.0')
+U11 = sdk.pack_v2(sdk.UPTIME_V11, 'uptime', '1.1')
 
 
 class Transactions(unittest.TestCase):
@@ -45,6 +46,32 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.op('remove'), [])
         self.assertFalse(list(self.home.glob('build-*')))
         self.assertEqual(self.op(plugin='uptime'), ['1.0'])
+
+    def test_uptime_lifecycle(self):
+        self.op('install', A)
+        home = self.root/'uptime'
+
+        def act(action, data=None):
+            return self.op(action, data, 'uptime')
+
+        self.assertEqual(act('install', U), ['1.0'])
+        with patch('plugin_store.os.replace', side_effect=OSError('interrupted switch')):
+            with self.assertRaises(OSError):
+                act('upgrade', U11)
+        self.assertEqual(act('status'), ['1.0'])
+        self.assertEqual(act('upgrade', U11), ['1.1', '1.0'])
+        current = json.loads((home/'current').read_bytes())
+        active = home/current[0][1]/'uptime.sh'
+        active.write_bytes(b'X' + sdk.UPTIME_V11[1:])
+        for wrong in (U, A, B, U11[:-1]):
+            with self.assertRaises(ValueError):
+                act('repair', wrong)
+        self.assertEqual(act('repair', U11), ['1.1', '1.0'])
+        self.assertEqual(act('rollback'), ['1.0'])
+        previous = json.loads((home/'current').read_bytes())
+        self.assertEqual((home/previous[0][1]/'uptime.sh').read_bytes(), sdk.UPTIME_V1)
+        self.assertEqual(act('remove'), [])
+        self.assertEqual(self.op(), ['1.0'])
 
     def test_interruption(self):
         self.op('install', A)

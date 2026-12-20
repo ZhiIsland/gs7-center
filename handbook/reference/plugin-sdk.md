@@ -2,7 +2,7 @@
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖内存诊断、系统运行时间、DDNS-Go、SmartDNS 和 AdGuard Home。运行时间的 v2 压缩包已有后台专用入口，其余 v2 包未接入市场或路由器。
+SDK 只在本机打包和校验，不下载、安装或执行内容。**内存诊断使用 v1 包，系统运行时间使用 v2 包，DDNS-Go 沿用专用安装流程。** P4-04 的 v2 离线实验覆盖内存诊断、系统运行时间、DDNS-Go、SmartDNS 和 AdGuard Home。运行时间的 v2 压缩包已有后台专用入口，其余 v2 包未接入市场或路由器。
 
 ## P4-04 · v2 离线测试包
 
@@ -17,12 +17,12 @@ python3 -B tools/plugin_sdk.py pack-v2 --id ddns-go --version 6.18.2 ../ddns-go.
 python3 -B tools/plugin_sdk.py verify-v2 ../ddns-go.v2.tar.gz
 ```
 
-`pack-v2` 必须明确选择插件 ID 和版本。内存诊断和 DDNS-Go 必须提供本机普通文件，分别使用审核脚本和解压后的原始程序。仅 uptime 1.0 可省略输入文件，此时使用工具内置的固定脚本。显式输入也必须与审核版本的长度和摘要完全匹配。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
+`pack-v2` 必须明确选择插件 ID 和版本。内存诊断和 DDNS-Go 必须提供本机普通文件，分别使用审核脚本和解压后的原始程序。仅 uptime 1.0 和 1.1 可省略输入文件，此时使用工具内置的固定脚本。显式输入也必须与审核版本的长度和摘要完全匹配。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
 
 | 本地审核项 | 运行身份 UID/GID | 声明权限与依赖 | 目标和文件权限 |
 |---|---|---|---|
 | memcheck 1.0、1.1 | 65534 / 65534 | `meminfo.read`，依赖 sh、awk、procfs | `memcheck.sh`，0600 |
-| uptime 1.0 | 48732 / 48732（拟用） | `uptime.read`，依赖 sh、awk、procfs | `uptime.sh`，0600 |
+| uptime 1.0、1.1 | 48732 / 48732（拟用） | `uptime.read`，依赖 sh、awk、procfs | `uptime.sh`，0600 |
 | ddns-go 6.18.2 | 48731 / 48731 | `ddns.config.read`、`public-ipv4.read`、`dns-a.update`，依赖专用监管器和 CA 证书 | `ddns-go/client`，0500 |
 | smartdns 48.5 | 48733 / 48733（拟用） | 回环 DNS 监听与查询，依赖候选监管器 | `smartdns/smartdns` 和 `smartdns/libc.so` 均为 0500，`smartdns/libgcc_s.so.1` 为 0400 |
 | adguardhome 1.0.2 | 48734 / 48734（拟用） | 回环 DNS 监听与查询、读取规则，依赖候选监管器 | `adguardhome/AdGuardHome`，0500 |
@@ -57,9 +57,9 @@ python3 -B tools/plugin_sdk.py verify-v2 ../adguardhome.v2.tar.gz
 
 ### P3-04 · 两个独立的只读诊断包
 
-内存诊断读取 `/proc/meminfo`，返回内存与交换空间数据。系统运行时间读取 `/proc/uptime`，只输出本次开机以来的整秒数和一个换行符。例如输入 `123.99 449.51` 时输出 `123`，丢弃小数和所有处理器累计的空闲时间。输入为空、字段缺失、多行或数值格式异常时，脚本应以失败状态退出且无输出。脚本不查询网络、地址、设备名或配置。
+内存诊断读取 `/proc/meminfo`，返回内存与交换空间数据。系统运行时间读取 `/proc/uptime`，只输出本次开机以来的整秒数和一个换行符。例如输入 `123.99 449.51` 时输出 `123`，丢弃小数和所有处理器累计的空闲时间。1.1 允许省略第二列，支持整数和 1 至 9 位小数。输入为空、首列缺失、多行或数值格式异常时，脚本应以失败状态退出且无输出。脚本不查询网络、地址、设备名或配置。
 
-运行时间脚本位于 [SDK](../../tools/plugin_sdk.py) 的 `UPTIME_V1`，共 418 字节，SHA-256 为 `35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1`。两个诊断包分别打包，分别校验。交换程序、权限、目标路径或运行身份都会被拒绝。即使同时改写程序和包内摘要，也无法通过本地审核表。
+1.1 使用 `UPTIME_V11`，共 679 字节。1.0 运行时间脚本位于 [SDK](../../tools/plugin_sdk.py) 的 `UPTIME_V1`，共 418 字节，SHA-256 为 `35c2222b333e35f17c10d0d50bda953ad5e68857c67c08a6dc22c41c604dc3f1`。两个诊断包分别打包，分别校验。交换程序、权限、目标路径或运行身份都会被拒绝。即使同时改写程序和包内摘要，也无法通过本地审核表。
 
 [离线回归](../../tests/sdk.py) 使用模拟输入验证已核对摘要的 awk 表达式，不执行包内内容。[设备处理程序](../architecture/plugin-system.md#p3-04-内存和运行时间)已在 ARM64 容器验证 UID/GID 48732、互斥与跨插件隔离，仍需在实机核对身份冲突和原厂认证。
 

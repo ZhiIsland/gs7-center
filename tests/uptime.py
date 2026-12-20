@@ -23,7 +23,11 @@ def main():
     assert meta['uid'] == meta['gid'] == int(re.search(r'#define GS_UPTIME_UID (\d+)', runner)[1])
     assert meta['size'] == int(re.search(r'#define GS_UPTIME_BYTES (\d+)', header)[1])
     assert files == {'uptime.sh': (0o600, sdk.UPTIME_V1)}
-    body = files['uptime.sh'][1]
+    newer = sdk.pack_v2(sdk.UPTIME_V11, 'uptime', '1.1')
+    meta11, files11 = sdk.verified_files_v2(newer)
+    assert meta11['size'] == int(re.search(r'#define GS_UPTIME_BYTES11 (\d+)', header)[1])
+    assert files11 == {'uptime.sh': (0o600, sdk.UPTIME_V11)}
+    body = files['uptime.sh'][1] + files11['uptime.sh'][1]
     if args.arm64:
         subprocess.run([
             'docker', 'run', '--rm', '--pull=never', '--platform', 'linux/arm64', '-i',

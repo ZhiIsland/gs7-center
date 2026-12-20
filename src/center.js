@@ -36,7 +36,9 @@ try{
 function save(next,msg){
  try{const raw=JSON.stringify(next);localStorage.setItem(key,raw);storedPanels=raw;}
  catch(e){$('msgGS').textContent='无法保存，请检查浏览器存储权限。';return;}
- state=next;record(msg);$('msgGS').textContent=msg;render();return true;
+ state=next;
+ // User-chosen panel names can contain private text. Never put them in exports.
+ record(msg.startsWith('已导入 ')?'已导入个人面板':'个人面板已更改');$('msgGS').textContent=msg;render();return true;
 }
 function add(el,tag,label,cls){
  const n=document.createElement(tag);if(cls)n.className=cls;
@@ -98,7 +100,7 @@ async function postCenter(body,signal){
  if(signal.aborted||!result.ok)throw Error();
  if(info.ok!==true){
   const error=Error();
-  if(typeof body==='string'&&body.startsWith('settings:restore '))error.restore=info.error;
+  if(typeof body==='string'&&/^(settings|preferences):restore /.test(body))error.restore=info.error;
   if(info.ok===false&&info.error==='volume_rejected'&&typeof body==='string'&&body.startsWith('volume:register '))error.registrationRejected=true;
   throw error;
  }
@@ -142,6 +144,10 @@ async function runDiagnostic(signal,idType='memcheck'){
  }
  if(info.jobState==='cancelled')throw Object.assign(Error(),{cancelled:true});
  if(info.jobState!=='done')throw Error();
+ if(canPrefer()){
+  try{info.display=await preferences('status',signal)}
+  catch(e){if(signal.aborted)throw e;info.displayFailed=true}
+ }
  return memory?{...info,memcheckAsync:1}:info;
  }finally{cancel?.remove()}
 }
@@ -238,8 +244,10 @@ function showMemory(){
   if(!result){add(panel,'p',$('msgGS').textContent).setAttribute('role','alert');return}
   ['物理内存','可用内存','交换空间','空闲交换空间'].forEach((label,i)=>{
    const item=add(panel,'div','','memoryGS');add(item,'small',label);
-   add(item,'b',(result.memory[i]/1024).toFixed(1)+' MiB');
+   const gib=result.display?.memcheck.unit==='GiB';
+   add(item,'b',gib?(result.memory[i]/1048576).toFixed(3)+' GiB':(result.memory[i]/1024).toFixed(1)+' MiB');
   });
+  if(result.displayFailed)add(panel,'small','未能读取显示设置，暂用 MiB。');
   add(panel,'p',result.memory[2]?'当前已启用交换空间。':'当前未启用交换空间。');
  });
  run.className='primaryGS';run.disabled=!valid;
@@ -320,12 +328,13 @@ let generation=0,interval,closeDdns,closeVolume;
 const uptimePlugin={id:'uptime',name:'系统运行时间',version:'1.0'};
 function uptimeState(){
  if(device?.uptimeAsync!==1)return null;
- if(device.uptime==='installed')return device.uptimeVersion==='1.0'?'installed':null;
+ if(device.uptime==='installed')return ['1.0','1.1'].includes(device.uptimeVersion)?'installed':null;
  return ['absent','invalid'].includes(device.uptime)?device.uptime:null;
 }
-function elapsedText(seconds){
+function elapsedText(seconds,compact=false){
  if(!Number.isSafeInteger(seconds)||seconds<0)throw Error();
  const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);
+ if(compact)return (days?days+' 天 ':'')+[hours,minutes,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
  return (days?days+' 天 ':'')+(days||hours?hours+' 小时 ':'')+(days||hours||minutes?minutes+' 分 ':'')+seconds%60+' 秒';
 }
 function showUptime(){
@@ -334,8 +343,12 @@ function showUptime(){
  const panel=$('gsBody'),buttons=$('gsActions'),stamp=generation;
  const mode=uptimeState(),installed=mode==='installed',missing=mode==='absent';
  const alive=()=>modal.open&&generation===stamp;
+ const version=installed?device.uptimeVersion:missing?'1.0':device.uptimeRepairVersion;
+ const upgrade=installed&&version==='1.0'&&device.uptimeRollback===0;
+ const repair=mode==='invalid'&&['1.0','1.1'].includes(version);
+ const target=upgrade?'1.1':version;
  $('gsTitle').textContent=uptimePlugin.name;
- $('gsMeta').textContent='设备插件 · v1.0 · '+(missing?'未安装':installed?'已安装':'需要重新安装');
+ $('gsMeta').textContent='设备插件 · 内置空间 · '+(installed||missing||repair?'v'+version+' · ':'')+(missing?'未安装':installed?'已安装':'文件损坏');
  icon($('gsIcon'),uptimePlugin);
  add(panel,'p','查看路由器从上次开机到现在运行了多久。仅在点击查看时读取，不会重启路由器。');
  const result=add(panel,'output');result.id='uptimeResultGS';result.setAttribute('role','status');
@@ -344,8 +357,10 @@ function showUptime(){
  const controls=[];
  const control=(label,fn)=>{const b=button(buttons,label,fn);controls.push(b);return b};
  const lock=value=>{for(const b of controls)b.disabled=value};
- async function act(op,local){
+ async function act(op,local,online=false){
   if(updating||!alive()||mode!==uptimeState())return;
+  if(op==='upgrade'&&!confirm('更新到 1.1？新版能识别更多开机时间格式，显示设置会保留。'))return;
+  if(op==='rollback'&&!confirm('恢复到随附的 1.0 版？显示设置会保留。'))return;
   if(op==='remove'&&!confirm('卸载「系统运行时间」？不会影响路由器运行或其他插件。'))return;
   const abort=new AbortController(),signal=abort.signal,timer=setTimeout(()=>abort.abort(),10000);
   let sent=false;
@@ -357,25 +372,34 @@ function showUptime(){
     say('正在读取开机时间…');
     info=await runDiagnostic(signal,'uptime');
     if(!alive()||signal.aborted)return;
-    if(info.uptime!=='installed'||info.uptimeVersion!=='1.0')throw Error();
-    say('已连续运行 '+elapsedText(info.uptimeSeconds));
+    if(info.uptime!=='installed'||info.uptimeVersion!==version)throw Error();
+    say('已连续运行 '+elapsedText(info.uptimeSeconds,info.display?.uptime.format==='compact')+(info.displayFailed?'。暂用详细格式。':''));
     record('已查看系统运行时间');
    }else{
     let body=op+':uptime';
-    if(op==='install'){
+    if(['install','upgrade','repair'].includes(op)){
      say('正在核对安装包…');
      if(local&&(!/\.tar\.gz$/i.test(local.name)||!local.size||local.size>4096))throw Error();
-     const bytes=local?new Uint8Array(await local.arrayBuffer()):uptimeArchive();
-     body+='\n'+await decodeUptime(bytes);
+     let bytes;
+     if(online){
+      say('正在下载系统运行时间 '+target+'…');
+      const url=new URL('plugins/uptime-'+target+'.tar.gz',marketURL);
+      const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
+      if(!response.ok)throw Error();
+      bytes=await readBytes(response,4096);
+     }else bytes=local?new Uint8Array(await local.arrayBuffer()):uptimeArchive(target);
+     body+='\n'+await decodeUptime(bytes,target);
      if(!alive()||signal.aborted)return;
     }
-    say(op==='install'?'正在安装到路由器…':'正在卸载…');
+    say({install:'正在安装到路由器…',remove:'正在卸载…',upgrade:'正在更新…',repair:'正在修复…',rollback:'正在恢复旧版…'}[op]);
     sent=true;
     info=await postDevice(body,signal);
+    const expected=op==='rollback'?'1.0':target;
     if(info.uptime!==(op==='remove'?'absent':'installed')||info.uptimeAsync!==1||
-       (op==='install'&&info.uptimeVersion!=='1.0'))throw Error();
+       (op!=='remove'&&info.uptimeVersion!==expected))throw Error();
     device=info;
-    const msg=op==='remove'?'已卸载系统运行时间':'系统运行时间已安装，点击「查看运行时间」即可查看。';
+    const msg={remove:'已卸载系统运行时间',install:'系统运行时间已安装，点击「查看运行时间」即可查看。',
+      repair:'系统运行时间已修复',upgrade:'已更新到 1.1',rollback:'已恢复到 1.0'}[op];
     record(msg);$('msgGS').textContent=msg;
     if(alive()){
      if(op==='remove')modal.close();
@@ -387,7 +411,7 @@ function showUptime(){
     device=null;
     $('msgGS').textContent='操作结果尚未确认，请先刷新设备状态。';
     if(alive())say($('msgGS').textContent,true);
-   }else if(alive())say(e.cancelled?'已取消检查。':op==='run'?'暂时无法读取运行时间，请稍后再试。':'未安装。请选择系统运行时间 1.0 的压缩包，或直接安装随附版本。',true);
+   }else if(alive())say(e.cancelled?'已取消检查。':op==='run'?'暂时无法读取运行时间，请稍后再试。':online?'下载或校验失败。可直接使用随附版本，或选择本地压缩包。':(missing?'未安装。':'未更改。')+'请选择系统运行时间 '+target+' 的压缩包。',true);
   }finally{
    if(diagnosis===abort)diagnosis=null;
    clearTimeout(timer);updating=false;render();
@@ -397,14 +421,27 @@ function showUptime(){
  if(missing){
   add(panel,'p','随附安装包小于 1 KB，保存到内置空间。无需联网或 U 盘。');
   control('安装到路由器',()=>act('install')).className='primaryGS';
-  control('选择本地安装包',()=>file.click());
-  file.onchange=()=>{const f=file.files[0];file.value='';if(f)act('install',f)};
-  control('保存安装包',()=>download('uptime-1.0.tar.gz',uptimeArchive(),'application/gzip'));
- }else{
-  if(installed)control('查看运行时间',()=>act('run')).className='primaryGS';
-  else say('插件文件已损坏。请卸载后重新安装。',true);
-  control('卸载插件',()=>act('remove')).className='dangerGS';
+ }else if(installed){
+  control('查看运行时间',()=>act('run')).className='primaryGS';
+  if(upgrade){
+   add(panel,'p','1.1 版能识别更多开机时间格式。可离线更新，保留显示设置。');
+   control('更新到 1.1',()=>act('upgrade'));
+  }else if(device.uptimeRollback===1&&version==='1.1')control('回退到 1.0',()=>act('rollback'));
+ }else if(repair){
+  say('可用相同版本修复，保留显示设置。',true);
+  control('修复插件',()=>act('repair')).className='primaryGS';
+ }else say('无法识别损坏的版本。请卸载后重新安装。',true);
+ if(missing||upgrade||repair){
+  const op=missing?'install':upgrade?'upgrade':'repair';
+  const more=add(panel,'details');
+  add(more,'summary','更多安装方式');
+  const remote=button(more,missing?'从市场下载安装':upgrade?'从市场下载更新':'从市场下载修复',()=>act(op,null,true));
+  controls.push(remote);
+  control(missing?'选择本地安装包':upgrade?'选择本地更新包':'选择本地修复包',()=>file.click());
+  file.onchange=()=>{const f=file.files[0];file.value='';if(f)act(op,f)};
+  control(upgrade?'保存更新包':'保存安装包',()=>download('uptime-'+target+'.tar.gz',uptimeArchive(target),'application/gzip'));
  }
+ if(!missing)control('卸载插件',()=>act('remove')).className='dangerGS';
  button(buttons,'关闭',()=>modal.close());
  if(!modal.open)modal.showModal();
 }
@@ -475,6 +512,61 @@ function networkView(panel){
   }
  }
 }
+let closePreferences;
+const canPrefer=()=>location.protocol==='https:'&&device?.pluginPreferences===true;
+async function preferences(command,signal){
+ const {preferences:p}=await postCenter('preferences:'+command,signal);
+ if(!['MiB','GiB'].includes(p?.memcheck?.unit)||!['compact','detailed'].includes(p?.uptime?.format))throw Error();
+ return p;
+}
+function showPreferences(){
+ if(!canPrefer()||updating)return;
+ resetDialog();
+ const panel=$('gsBody'),controls=$('gsActions');
+ $('gsTitle').textContent='诊断显示设置';
+ $('gsMeta').textContent='保存在路由器上 · 卸载插件后保留';
+ icon($('gsIcon'),builtin[0]);
+ const fields={};
+ for(const [id,title,options] of [
+  ['memcheck','内存诊断',[['MiB','以 MiB 显示'],['GiB','以 GiB 显示']]],
+  ['uptime','系统运行时间',[['detailed','详细 · 1 天 2 小时 3 分 4 秒'],['compact','简短 · 1 天 02:03:04']]]
+ ]){
+  const group=add(panel,'div','','row');
+  const select=add(group,'select');select.setAttribute('aria-label',title);
+  for(const [value,text] of options)add(select,'option',text).value=value;
+  select.id='pref-'+id;
+  group.prepend(add(group,'b',title));
+  button(group,'保存',()=>send('set '+id+' '+select.value)).className='primaryGS';
+  button(group,'恢复默认',()=>send('reset '+id));
+  fields[id]=select;
+ }
+ const note=add(panel,'output','正在读取设置…');note.setAttribute('role','status');note.id='prefResultGS';
+ const retry=button(controls,'重新读取',()=>send('status'));
+ button(controls,'关闭',()=>modal.close());
+ let busy,closed=false;
+ closePreferences=()=>{closed=true;busy?.abort()};
+ async function send(command){
+  if(busy||closed)return;
+  const abort=busy=new AbortController(),timer=setTimeout(()=>abort.abort(),5000);
+  const inputs=[...panel.querySelectorAll('select,button')];
+  inputs.forEach(x=>x.disabled=true);retry.disabled=true;
+  note.textContent=command==='status'?'正在读取设置…':'正在保存…';
+  try{
+   const p=await preferences(command,abort.signal);
+   if(closed)return;
+   const which=command.split(' ')[1];
+   if(!which||which==='memcheck')fields.memcheck.value=p.memcheck.unit;
+   if(!which||which==='uptime')fields.uptime.value=p.uptime.format;
+   note.textContent=which?(which==='memcheck'?'内存诊断':'系统运行时间')+'显示设置已保存。':'每项可单独保存，下次查看时生效。';
+   if(which)record(note.textContent);
+   inputs.forEach(x=>x.disabled=false);
+  }catch(e){
+   if(!closed)note.textContent='暂时无法确认设置，请检查登录状态和内置空间，再点「重新读取」。';
+  }finally{clearTimeout(timer);busy=null;retry.disabled=false}
+ }
+ modal.showModal();send('status');
+}
+$('preferencesOpenGS').onclick=showPreferences;
 let closePlan;
 function showPlan(){
  if(!device?.dailyCheck||updating||location.protocol!=='https:')return;
@@ -541,6 +633,7 @@ function showPlan(){
 }
 $('dailyOpenGS').onclick=showPlan;
 function resetDialog(){
+ closePreferences?.();closePreferences=null;
  closePlan?.();closePlan=null;
  stopTraffic?.();stopTraffic=null;
  stopSpeed?.();stopSpeed=null;
@@ -1061,6 +1154,7 @@ function render(){
  const list=$('listGS'),query=$('querygs').value.toLowerCase().trim(),items=[...builtin];
  const mode=device&&device.memcheck;
  if(mode==='installed'||mode==='invalid')items.push(memcheck);
+ $('preferencesToolGS').hidden=!canPrefer();$('preferencesOpenGS').disabled=updating;
  $('dailyToolGS').hidden=device?.dailyCheck!==true||location.protocol!=='https:';
  $('dailyOpenGS').disabled=updating;
  const uptime=uptimeState();
@@ -1092,7 +1186,7 @@ function render(){
   if(p===memcheck||p===uptimePlugin){
    box.dataset.device=p.id;
    indicator.title=on?'已安装':'校验异常';
-   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+(p===memcheck?memoryVersion():p.version):'校验异常');
+   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+(p===memcheck?memoryVersion():device.uptimeVersion):'校验异常');
    add(box,'span',on?'运行':'查看','launch');continue;
   }
   indicator.title=label(on);
@@ -1162,7 +1256,7 @@ async function downloadPanel(p){
  try{
   const bytes=await encodePanelArchive(new TextEncoder().encode(JSON.stringify(p,null,2)+'\n'));
   download(p.id+'.tar.gz',bytes,'application/gzip');
-  record('已导出面板 · '+p.name);
+  record('已导出个人面板');
  }catch(e){
   const message='导出失败，请使用支持 gzip 压缩的新版浏览器。';
   if(modal.open)$('gsMeta').textContent=message;
@@ -1227,6 +1321,39 @@ function ddnsControls(box,onWritable){
  if(usbStart)usbStart.id='ddnsUsbStartGS';
  const stop=button(actions,'停止',()=>operate('stop'));
  const message=add(section,'output','','note');message.id='ddnsMessageGS';message.setAttribute('role','status');
+ const bootAvailable=device?.ddnsAuto===true&&staged;
+ const boot=add(section,'div','','row');boot.hidden=!bootAvailable;
+ const bootInfo=add(boot,'small','正在读取开机设置…');bootInfo.id='ddnsBootInfoGS';
+ const bootToggle=button(boot,'检查开机设置',()=>setBoot());
+ bootToggle.id='ddnsBootGS';bootToggle.disabled=true;
+ let bootEnabled=null;
+ async function loadBoot(op='status'){
+  if(!bootAvailable||closed)return;
+  const c=new AbortController(),cancel=()=>c.abort(),timer=setTimeout(cancel,8000);
+  abort.signal.addEventListener('abort',cancel);
+  try{
+   const r=await postCenter('ddns:auto-'+op,c.signal);
+   if(closed)return;
+   if(typeof r.autoEnabled!=='boolean'||op!=='status'&&r.autoEnabled!==(op==='enable'))throw Error();
+   bootEnabled=r.autoEnabled;
+   bootInfo.textContent=bootEnabled?'已开启。下次重启后，路由器联网且时间校准后会尝试启动内置程序。手动停止仅对本次开机有效。':
+    '默认关闭。使用内置程序并保存域名设置后，可选择下次开机自动启动。';
+   bootToggle.textContent=bootEnabled?'关闭开机自启':'开启开机自启';
+   if(op!=='status')record(bootEnabled?'已开启域名更新服务自启':'已关闭域名更新服务自启');
+  }catch(e){
+   if(!closed){
+    bootEnabled=null;bootInfo.textContent='无法确认开机设置，请重新检查。';
+    bootToggle.textContent='检查开机设置';
+   }
+  }finally{clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
+ }
+ async function setBoot(){
+  if(closed||busy||bootToggle.disabled)return;
+  if(bootEnabled===false&&!confirm('开启 DDNS-Go 开机自启？下次路由器开机至少一分钟、联网且时间校准后，后台会尝试启动内置程序并更新已保存的域名。需要保持 HTTPS 管理服务开启。现在不会启动。'))return;
+  stopRefresh();busy=true;controls();
+  try{await loadBoot(bootEnabled===null?'status':bootEnabled?'disable':'enable')}
+  finally{busy=false;controls();schedule()}
+ }
  const form=add(section,'div','','ddnsEditGS');form.hidden=!staged&&!external;
  const formTitle=add(form,'h3','设置域名');
  const domainHelp=add(form,'p','请先注册自己的域名，再选择管理域名解析的服务商。比如已注册 example.com，这里可填 home.example.com。');
@@ -1275,6 +1402,7 @@ function ddnsControls(box,onWritable){
   start.disabled=!canStart||device?.ddnsGo?.state!=='present';
   if(usbStart)usbStart.disabled=!canStart;
   stop.disabled=busy||current!=='running';
+  bootToggle.disabled=!bootAvailable||busy||bootEnabled===false&&!(config==='ready'||current==='running');
   refresh.disabled=busy;
   onWritable?.(writable);
  };
@@ -1290,7 +1418,7 @@ function ddnsControls(box,onWritable){
   if(!(pod?/^[a-zA-Z0-9]{32}$/:/^[a-zA-Z0-9_-]{40}$/).test(secret.value)){
    message.textContent=pod?'请核对 DNSPod 的 32 位令牌，仅含字母和数字。':'请核对 Cloudflare 的 40 位 API 令牌。';secret.focus();return;
   }
-  if(!confirm('保存到路由器并覆盖原有域名设置和令牌？保存后需手动启动，才会更新域名。'))return;
+  if(!confirm('保存到路由器并覆盖原有域名设置和令牌？保存后需手动启动，才会更新域名。修改配置会关闭开机自启。'))return;
   const dns=pod?{name:'dnspod',id:id.value,secret:secret.value}:{name:'cloudflare',secret:secret.value};
   wipe();
   const ipv4={enable:true,gettype:'url',url:'https://api.ipify.org',domains:[host]};
@@ -1352,7 +1480,7 @@ function ddnsControls(box,onWritable){
  async function operate(op,body=''){
   if(busy||closed||!canManageDdns())return;
   if(op==='clear'&&(clear.disabled||!confirm('删除路由器上的域名设置和令牌？服务商处的解析记录会保留。下次使用需重新填写。')))return;
-  if(op==='start'&&(start.disabled||!confirm('确定启动 DDNS-Go？它会查询家里的公网 IPv4 地址，并让已保存的域名指向这个地址。重启路由器后需手动启动。')))return;
+  if(op==='start'&&(start.disabled||!confirm('确定启动 DDNS-Go？它会查询家里的公网 IPv4 地址，并让已保存的域名指向这个地址。本次启动不会改变开机设置。')))return;
   stopRefresh();busy=true;controls();message.textContent='';status.textContent='正在处理…';
   try{
    let info=await request(op+body);body='';
@@ -1368,6 +1496,8 @@ function ddnsControls(box,onWritable){
    }
    if(closed)return;
    display(info,op);
+   if(['status','configure','clear'].includes(op))await loadBoot();
+   if(op!=='status')record(({configured:'已保存域名设置',cleared:'已清除域名设置',running:'域名更新服务正在运行',stopped:'域名更新服务已停止'})[current]||'域名更新服务状态待确认');
    if(current==='queued'&&(op==='start'||op==='stop'))message.textContent=op==='start'?'启动请求仍在等待，请稍后检查状态，不要重复提交。':'停止请求仍在等待，请勿拔盘，稍后检查状态。';
    if(op==='start'&&current==='stopped')message.textContent='服务还未启动。请检查程序和域名设置，稍后点「检查状态」确认。';
    if(op==='stop'&&current==='running')message.textContent='服务仍在运行。请勿拔盘，稍后点「检查状态」确认是否已停止。';
@@ -1530,7 +1660,7 @@ function showDdnsCheck(notice=''){
  add(details,'summary','安装包与技术详情');
  add(details,'p','内置存储（JFFS）可用 / 所需：'+(known?kib(free):'未知')+' / '+(valid?kib(required):'未知')+'。');
  if(canInstallDdnsUsb())add(details,'p','使用 U 盘也需在路由器保留 4 MiB 供保存配置。U 盘须为已登记的 ext4 专用盘。');
- add(details,'p','DDNS-Go 通过 api.ipify.org 查询公网 IPv4，更新一条 A 记录。重启路由器后需要手动启动。');
+ add(details,'p','DDNS-Go 通过 api.ipify.org 查询公网 IPv4，更新一条 A 记录。开机自启默认关闭。');
  add(details,'p','适用文件：ddns-go_6.18.2_linux_arm64.tar.gz 或解压后的 ddns-go。');
  for(const file of files){
   add(details,'p',file.name+' · '+file.size.toLocaleString('zh-CN')+' 字节 · SHA-256');

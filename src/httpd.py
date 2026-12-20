@@ -39,6 +39,10 @@ amend('httpd.c', anchor, anchor[:-1] + '''
         }''')
 anchor = '#include "center_api.h"'
 amend('web.c', anchor, anchor + '''
+#include "boot_check.h"
 void gs_schedule_heartbeat(void) {
+    int saved_errno = errno;
     gs_schedule_minute();
+    gs_boot_try();
+    errno = saved_errno;
 }''')

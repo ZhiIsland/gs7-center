@@ -11,7 +11,7 @@ data = json.loads(catalog)
 assert set(data)=={'schema','plugins'} and data['schema']==1
 items = data['plugins']
 assert isinstance(items,list) and 0 < len(items) <= 100
-ids = {'monitor','subnet','storage','accel','tools','memcheck'}
+ids = {'monitor','subnet','storage','accel','tools','memcheck','uptime'}
 files = set()
 for item in items:
     assert set(item)=={'id','name','version','description','metrics'}
@@ -49,7 +49,7 @@ assert policy['target'] == {'model':'GS7', 'architecture':'arm64',
                             'firmware':'3.0.0.6.102_58624', 'center':'0.1.0-dev'}
 expires = datetime.strptime(policy['expires'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
 assert expires > datetime.now(timezone.utc), 'Review compatibility before renewing the market'
-reviewed = {'memcheck': {'1.0', '1.1'}, 'ddns-go': {'6.18.2'},
+reviewed = {'memcheck': {'1.0', '1.1'}, 'uptime': {'1.0', '1.1'}, 'ddns-go': {'6.18.2'},
             'cpu-pulse': {'1.0'}, 'ram-balance': {'1.0'}, 'system-pair': {'1.0'}}
 assert isinstance(policy['listed'], dict)
 for name, versions in policy['listed'].items():
