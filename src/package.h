@@ -26,7 +26,7 @@
 #define GS_UPTIME_FILE GS_HOME "/uptime.sh"
 #define GS_UPTIME_BYTES 418
 
-static int gs_uptime_op(const char *op){
+static inline int gs_uptime_op(const char *op){
  return !strcmp(op,GS_UPTIME_START)||!strcmp(op,GS_UPTIME_REMOVE)||
         !strncmp(op,GS_UPTIME_INSTALL,sizeof(GS_UPTIME_INSTALL)-1)||
         !strncmp(op,GS_UPTIME_CANCEL,sizeof(GS_UPTIME_CANCEL)-1)||
