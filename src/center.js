@@ -642,13 +642,13 @@ function renderDevicePlugin(){
 function canManageDdns(){
  return location.protocol==='https:'&&device?.ddnsGo?.control===true;
 }
-function ddnsControls(box){
+function ddnsControls(box,onWritable){
  const section=add(box,'section');section.id='ddnsControlGS';
  const status=add(section,'output');status.id='ddnsStatusGS';status.setAttribute('role','status');
  const activity=add(section,'p','进程状态仅供参考，DNS 解析尚未验证。');
  const activities=['等待首次更新','等待网络连接','获取公网 IPv4 失败','服务商请求失败','记录无变化','客户端报告更新成功'];
  const staged=device?.ddnsGo?.state==='present';
- if(!staged)add(section,'p','请先按离线部署手册暂存官方程序，再保存配置。','note');
+ if(!staged)add(section,'p',onWritable?'请先安装官方程序，再保存配置。':'请先按离线部署手册暂存官方程序，再保存配置。','note');
  const actions=add(section,'div','','row');
  const refresh=button(actions,'检查状态',()=>operate('status'));
  const start=button(actions,'启动',()=>operate('start'));
@@ -689,6 +689,7 @@ function ddnsControls(box){
   start.disabled=!writable||current==='cleared'||device?.ddnsGo?.state!=='present';
   stop.disabled=busy||current!=='running';
   refresh.disabled=busy;
+  onWritable?.(writable);
  };
  function configure(){
   const host=domain.value,labels=host.split('.'),pod=provider.value==='dnspod';
@@ -746,8 +747,9 @@ function ddnsControls(box){
   }finally{busy=false;controls()}
  }
  operate('status');
+ return locked=>{busy=locked;controls()};
 }
-function showDdnsCheck(){
+function showDdnsCheck(notice=''){
  resetDialog();
  const manage=canManageDdns();
  $('gsTitle').textContent=manage?'DDNS-Go · 服务管理':'DDNS-Go · 安装前检查';
@@ -765,9 +767,11 @@ function showDdnsCheck(){
  const known=Number.isSafeInteger(free)&&free>=0,valid=Number.isSafeInteger(required)&&required>0;
  row('JFFS 可用 / 所需',(known?kib(free):'未知')+' / '+(valid?kib(required):'未知'));
  add(box,'p',known&&valid?(free>=required?'当前可用空间满足要求。':'空间不足，还差 '+kib(required-free)+'。'):'无法判断空间是否足够。');
- if(manage)ddnsControls(box);
- add(box,'h3','校验电脑或手机上的文件');
- add(box,'p','可直接选择官方原版 .tar.gz 压缩包，或选择解压后的 ddns-go 程序。仅在浏览器本地校验，不上传、安装或运行。');
+ const upload=manage&&snapshot.upload===true;
+ if(manage&&!upload)ddnsControls(box);
+ const installBox=add(box,'div');installBox.id='ddnsInstallBoxGS';
+ add(installBox,'h3',upload?'安装 DDNS-Go':'校验电脑或手机上的文件');
+ add(installBox,'p',upload?'选择官方 .tar.gz 或解压后的 ddns-go。本地校验后需确认才会上传，安装后不会自动启动。':'可直接选择官方原版 .tar.gz 压缩包，或选择解压后的 ddns-go 程序。仅在浏览器本地校验，不上传、安装或运行。');
  const links=add(box,'div','','linksGS');
  for(const [label,url] of [
   ['官方发布页','https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2'],
@@ -776,7 +780,16 @@ function showDdnsCheck(){
   const a=add(links,'a',label);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
  }
  const input=add(box,'input');input.type='file';input.hidden=true;input.id='ddnsFileGS';
- const choose=button(box,'选择文件校验',()=>input.click());
+ const actions=add(box,'div','','linksGS');
+ const choose=button(actions,'选择文件校验',()=>input.click());
+ const online=upload&&snapshot.download===true&&button(actions,'在线安装',()=>installFile(true));
+ const install=upload&&button(box,'安装本地程序',()=>installFile(false));
+ const remove=upload&&snapshot.remove===true&&state==='present'&&button(box,'卸载程序',removeFile);
+ if(remove){remove.id='ddnsRemoveGS';remove.className='dangerGS';remove.hidden=true}
+ if(online)online.id='ddnsDownloadGS';
+ if(upload){install.id='ddnsInstallGS';install.className='primaryGS'}
+ const progress=upload&&add(box,'progress');
+ if(upload){progress.hidden=true;progress.setAttribute('aria-label','DDNS-Go 上传进度')}
  const result=add(box,'output');result.id='ddnsResultGS';result.setAttribute('role','status');
  const report=(message,warning=true)=>{
   result.textContent=message;result.classList.toggle('note',warning);
@@ -785,31 +798,156 @@ function showDdnsCheck(){
   {name:'官方压缩包',size:4319464,digest:'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173'},
   {name:'解压后的程序',size:10879138,digest:'0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b'}
  ];
- if(!window.crypto?.subtle){
-  choose.disabled=true;
-  report('当前页面无法使用 Web Crypto。请通过可信 HTTPS 打开后台，或按手册离线校验。');
- }
+ let binary,pending,closed=false,writable=false,removing=false;
+ const room=known&&valid&&free>=required;
+ const live=()=>!closed&&modal.open&&canManageDdns()&&device.ddnsGo.upload===true;
+ const controls=()=>{
+  choose.disabled=!!pending||!window.crypto?.subtle;
+  if(upload){
+   if(online)online.disabled=!!pending||!writable||!room;
+   install.disabled=!!pending||!binary||!writable||!room;
+   if(remove){
+    remove.hidden=!writable&&!removing;
+    remove.disabled=!!pending||!writable;
+   }
+  }
+ };
+ const lock=upload&&ddnsControls(box,value=>{writable=value;controls()});
+ const closeService=closeDdns;
+ closeDdns=()=>{closed=true;pending?.abort();binary=null;closeService?.()};
+ controls();
+ if(notice)report(notice,false);
+ if(!window.crypto?.subtle)report('当前页面无法使用 Web Crypto。请通过可信 HTTPS 打开后台，或按手册离线校验。');
  input.onchange=async()=>{
   const file=input.files[0];input.value='';
-  if(!file||choose.disabled)return;
+  if(file)await verifyFile(file);
+ };
+ async function matches(bytes,expected){
+  if(bytes.byteLength!==expected.size)return false;
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('')===expected.digest;
+ }
+ async function verifyFile(file){
+  if(closed||choose.disabled)return;
+  binary=null;controls();
   const expected=files.find(x=>x.size===file.size);
   if(!expected)return report('文件大小不符。'+files.map(x=>x.name+'应为 '+x.size.toLocaleString('zh-CN')+' 字节').join('，')+'。');
-  choose.disabled=true;report('正在校验'+expected.name+'的 SHA-256…');
+  pending=new AbortController();controls();
+  const timer=setTimeout(()=>pending.abort(),45000);
   try{
-   const bytes=await file.arrayBuffer();
-   const hash=new Uint8Array(await window.crypto.subtle.digest('SHA-256',bytes));
-   const actual=Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('');
-   if(actual===expected.digest)report(expected.name+'大小与 SHA-256 校验通过。'+
-    (expected===files[0]?'仅校验整包，未解压。':'仅校验所选程序。')+'未上传，未安装。',false);
-   else report(expected.name+' SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
-  }catch(e){report('无法完成校验，请重新选择文件。')}
-  finally{choose.disabled=false}
- };
+   let bytes=new Uint8Array(await file.arrayBuffer());
+   report('正在校验'+expected.name+'的 SHA-256…',false);
+   if(!await matches(bytes,expected))return report(expected.name+' SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
+   if(!upload)return report(expected.name+'大小与 SHA-256 校验通过。'+
+     (expected===files[0]?'仅校验整包，未解压。':'仅校验所选程序。')+'未上传，未安装。',false);
+   if(expected===files[0]){
+    // The pinned v6.18.2 tar has ddns-go at byte 23552. Never follow archive paths.
+    if(!window.DecompressionStream)return report('当前浏览器无法解压。请在本地解压后选择 ddns-go 程序。');
+    const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const tar=await readBytes({body:stream},10904064);
+    if(tar.length!==10904064)throw Error();
+    bytes=tar.slice(23552,23552+files[1].size);
+    if(!await matches(bytes,files[1]))return report('解压后的程序 SHA-256 不符，已拒绝安装。');
+   }
+   if(!live())return;
+   if(pending.signal.aborted)return report('校验超时，请重新选择文件。');
+   binary=bytes;
+   report('程序校验通过，未上传。'+(!room?'请先确认 JFFS 空间足够。':!writable?'请确认服务已停止。':'确认安装后才会写入路由器。'),!room||!writable);
+  }catch(e){
+   report('无法完成校验，请重新选择文件。');
+  }finally{clearTimeout(timer);pending=null;controls()}
+ }
+ async function removeFile(){
+  if(!remove||!live()||pending||!writable||device.ddnsGo.remove!==true||device.ddnsGo.state!=='present')return;
+  if(!confirm('仅卸载 DDNS-Go 程序？配置、令牌和已有 DNS 记录都会保留。若不再使用，建议取消并先清除配置。'))return;
+  binary=null;removing=true;pending=new AbortController();lock(true);
+  const timer=setTimeout(()=>pending.abort(),10000);
+  report('正在卸载程序并核对设备状态…',false);
+  try{
+   const result=await postCenter('ddns:remove',pending.signal);
+   if(result.state!=='absent')throw Error();
+   clearTimeout(timer);
+   const refreshed=await refreshDevice();
+   if(closed)return;
+   if(!live()||refreshed?.ddnsGo?.state!=='absent')throw Error();
+   showDdnsCheck('DDNS-Go 程序已卸载。配置、令牌和已有 DNS 记录未删除。');
+   modal.scrollTop=0;
+  }catch(e){
+   if(device?.ddnsGo===snapshot)snapshot.state='unknown';
+   report('卸载结果未确认，请关闭窗口并刷新设备状态，不要重复提交。');
+  }finally{
+   clearTimeout(timer);pending=null;removing=false;
+   // Leave this view locked on an ambiguous reply. A new snapshot is required.
+   controls();
+  }
+ }
+ async function installFile(remote){
+  if(!live()||pending||!writable||!room)return;
+  if(remote?(!online||device.ddnsGo.download!==true):!binary)return;
+  const source=remote?'由路由器从 GitHub 官方发布页下载、校验并安装':'上传已校验的本地程序并安装';
+  if(!confirm(source+' DDNS-Go v6.18.2？将写入内置 JFFS，替换已有程序。不会自动启动或更新 DNS。'))return;
+  const bytes=binary;binary=null;
+  pending=new AbortController();lock(true);
+  const signal=pending.signal;
+  let job,committed=false,timer=setTimeout(()=>pending.abort(),remote?150000:180000);
+  const validId=id=>typeof id==='string'&&/^[0-9a-f]{32}$/.test(id);
+  try{
+   if(remote){
+    committed=true;
+    report('路由器正在下载并安装，关闭窗口只会停止查询。',false);
+    const task=await postCenter('ddns:download',signal);
+    if(task.state!=='running'||!validId(task.jobId))throw Error();
+    job=task.jobId;
+   }else{
+    progress.hidden=false;progress.max=bytes.length;progress.value=0;
+    report('正在准备上传…',false);
+    const begin=await postCenter('ddns:begin',signal);
+    if(begin.state!=='receiving'||typeof begin.jobId!=='string'||!/^[0-9a-f]{32}$/.test(begin.jobId))throw Error();
+    job=begin.jobId;
+    for(let offset=0;offset<bytes.length;offset+=131072){
+     if(!live()||signal.aborted)throw Error();
+     const chunk=bytes.subarray(offset,offset+131072);
+     const payload=new Blob(['ddns:chunk '+job+' '+offset+'\n',chunk]);
+     const ack=await postCenter(payload,signal);
+     if(ack.state!=='receiving'||ack.received!==offset+chunk.length)throw Error();
+     progress.value=ack.received;
+     report('已上传 '+Math.floor(100*ack.received/bytes.length)+'% · 关闭窗口会中断上传。',false);
+    }
+    if(!live()||signal.aborted)throw Error();
+    committed=true;
+    clearTimeout(timer);timer=setTimeout(()=>pending.abort(),40000);
+    report('设备正在校验并安装。关闭窗口只会停止查询。',false);
+    const accepted=await postCenter('ddns:commit '+job,signal);
+    if(accepted.state!=='running')throw Error();
+   }
+   while(live()&&!signal.aborted){
+    await new Promise(resolve=>setTimeout(resolve,500));
+    if(!live()||signal.aborted)throw Error();
+    const status=await postCenter('ddns:poll '+job,signal);
+    if(status.state==='running')continue;
+    if(status.state==='failed')return report(remote?'在线安装失败。请在官方发布页下载 Linux ARM64 压缩包，再选择文件校验。':'设备安装失败，请检查存储空间及服务状态。');
+    if(status.state!=='installed')throw Error();
+    const refreshed=await refreshDevice();
+    if(live()&&refreshed?.ddnsGo?.state==='present'){
+     showDdnsCheck('DDNS-Go 已安装，尚未启动。请先保存配置。');
+     modal.scrollTop=0;
+    }else report('安装已完成，设备状态尚未确认，请关闭后刷新。');
+    return;
+   }
+  }catch(e){
+   if(job&&!committed){
+    const cancel=new AbortController(),limit=setTimeout(()=>cancel.abort(),3000);
+    try{await postCenter('ddns:abort '+job,cancel.signal)}catch(ignore){}
+    finally{clearTimeout(limit)}
+   }
+   report(committed?'安装结果未确认，请刷新状态，不要重复提交。':'上传中断，未提交安装。请核对设备状态后重新选择文件。');
+  }finally{clearTimeout(timer);pending=null;progress.hidden=true;lock(false)}
+ }
  if(!manage)add($('gsActions'),'small','服务管理需要 HTTPS 和支持该功能的固件。');
  button($('gsActions'),'关闭',()=>modal.close());
  modal.showModal();
 }
-$('ddnsOpenGS').onclick=showDdnsCheck;
+$('ddnsOpenGS').onclick=()=>showDdnsCheck();
 /*SPACE*/
 function renderTools(){
  $('ddnsOpenGS').textContent=canManageDdns()?'管理服务':'安装前检查';

@@ -40,9 +40,16 @@ Linux 接口返回 `memcheckAsync: 1` 时，页面提交 `start:memcheck`，取�
 
 [上游 v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) 已做 Linux ARM64 静态检查及隔离容器启动观察。P7-08 接入显式配置和启停。真实 DNS 更新待 M09。不得将现有内存诊断执行路径扩展为常驻服务。
 
-[安装器](../../tools/ddns_install.c) 的固件目标路径为 `/usr/sbin/gs7-ddns-install`。仅允许本机 root 用 `install` 提交固定版本原始字节，用 `verify` 核对暂存内容，或用 `remove` 移除暂存文件。安装器独立核对摘要、长度、目录、锁与空间，先同步并回读，再重命名。重复写入相同内容可跳过。若返回 `commit_unknown`，需先核实实际文件。以上动作均不会启动客户端。
+[安装器](../../tools/ddns_install.c) 的固件目标路径为 `/usr/sbin/gs7-ddns-install`。安装器需 root 权限，可用 `install` 接收固定版本原始字节，用 `download` 从固定发布地址获取官方程序，用 `verify` 核对暂存内容，或用 `remove` 移除暂存文件。安装器独立核对摘要、长度、目录、锁与空间，先同步并回读，再重命名。重复写入相同内容可跳过。若返回 `commit_unknown`，需先核实实际文件。以上动作均不会启动客户端。
 
-`ddnsGo` 状态包含 `state`、`freeKiB`、`requiredKiB`。状态值为 `absent`、`present`、`invalid` 或 `unknown`。设备探测只看元数据，`present` 不代表摘要通过。浏览器在本地分别核对官方压缩包或解压程序的长度和 SHA-256，管理接口不接收客户端程序。
+`ddnsGo` 状态包含 `state`、`freeKiB`、`requiredKiB`。状态值为 `absent`、`present`、`invalid` 或 `unknown`。设备探测只看元数据，`present` 不代表摘要通过。
+
+### P7-11 HTTPS 网页安装
+
+沿用原有管理端口和登录会话。仅当 HTTPS 后台的 `ddnsGo.control` 与 `ddnsGo.upload` 均为 true 时提供安装操作，设备下载还要求 `download` 为 true。普通 HTTP 与公开市场不提供安装。选择本地文件不会提交请求，写入须另行确认。只允许停止状态下安装，安装不启动客户端。
+
+- 本地安装先校验完整压缩包长度与固定 SHA-256，再将 gzip 解压限定在 10,904,064 字节，从偏移 23,552 取出 10,879,138 字节的程序。直接选择原始程序时省略解压。两条路径均核对程序摘要。确认后以 `ddns:begin` 取得任务编号，使用 `ddns:chunk` 和十进制偏移逐块发送 131,072 字节，末块 162 字节。每块核对累计长度，再提交 `ddns:commit`。上传中断时尽力发送 `ddns:abort`，提交后不再中止或自动重提。
+- 在线安装确认后只发送 `ddns:download`。设备的[下载器](../../src/ddns_fetch.h)使用降权的 curl，从固定 GitHub HTTPS 地址下载，校验证书并限制重定向协议、大小和时间，验证整包与提取后的程序。管理页不传入 URL。两种安装均由后台任务调用固定安装器，通过 `ddns:poll` 查询。成功后刷新设备和服务状态。
 
 `tests/ddns_mock.py` 以原版 `-noweb` 客户端验证[自定义回调](https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143)。断网对照组停在联网检查。仅在五个测试容器内将探测域名解析到回环后，客户端读取模拟 IPv4 地址并提交 A 记录请求，分别记录 HTTP 200 成功和 503 失败。恢复组将轮询间隔缩至 2 秒，同一进程在收到 503 后重新读取地址，再次提交相同记录并收到 200。地址变化组连续读取相同 IPv4 两次，再读取新地址，仅首次和地址变化后各提交一次。IPv6 组通过 ::1 取得文档地址并提交 AAAA 记录到本地模拟服务。没有模拟真实 WAN 重连。回调结果不能证明权威 DNS 记录已生效。
 
@@ -50,7 +57,7 @@ Linux 接口返回 `memcheckAsync: 1` 时，页面提交 `start:memcheck`，取�
 
 ### P7-08 专用服务
 
-`ddns_control.h` 仅在 HTTPS 后台处理 `ddns:configure` 加 LF 和固定配置、`ddns:start`、`ddns:stop`、`ddns:clear`、`ddns:status`。未开放远程程序上传、通用命令或任意 URL。写入采用私有临时文件、fsync 和原子替换。运行中拒绝配置变更和卸载。独立服务不参与开机。
+`ddns_control.h` 仅在 HTTPS 后台处理 `ddns:configure` 加 LF 和固定配置、`ddns:start`、`ddns:stop`、`ddns:clear`、`ddns:status`。专用安装接口见 P7-11。`ddns:remove` 与安装共用任务锁，调用固定卸载命令，只移除程序。上传中断超过 180 秒后，下一次 HTTPS 状态查询或安装请求会回收临时数据。未开放通用命令或任意 URL。写入采用私有临时文件、fsync 和原子替换。运行中拒绝配置变更和卸载。独立服务不参与开机。
 
 `ddns_service.h` 使用 Linux 本地抽象 Unix 套接字，双向检查 root 身份。父进程持有目录共享锁，直接监督子进程，异常退出后最多再启动两次。控制端仅在确认 PID 仍属于未回收子进程时发送信号。进程状态与解析状态分开。活动分类由固定版本客户端的输出在内存中提取，只返回类别和最近成功时间，原文不保存。未经独立查询始终返回 dnsVerified=false。格式变化可能导致缺失分类。
 

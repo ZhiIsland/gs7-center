@@ -16,6 +16,7 @@
 #include "ddns_status.h"
 #include "ddns_control.h"
 #include "volume_web.h"
+#include "ddns_upload.h"
 static const char *gs_names[]={"monitor","subnet","tools","storage","accel"};
 #define GS_COUNT (sizeof(gs_names)/sizeof(gs_names[0]))
 static int gs_update(const char *op, char *bits){
@@ -71,13 +72,17 @@ static void gs_reply(FILE *stream,const char *op){
              !strncmp(op,GS_UPGRADE,sizeof(GS_UPGRADE)-1)||!strcmp(op,GS_ROLLBACK)||
              !strcmp(op,"run:memcheck")||!strcmp(op,"remove:memcheck");
 #if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(GS_DDNS_WEB&&!strcmp(op,"status"))gs_ddns_expire();
  if(!strncmp(op,"volume:",7)){
   if(!GS_DDNS_WEB||gs_update("status",bits)||bits[3]!='1'||gs_volume_command(stream,op+7))
    fputs("{\"ok\":false,\"error\":\"volume_rejected\"}",stream);
   return;
  }
  if(!strncmp(op,"ddns:",5)){
-  if(gs_ddns_command(stream,op+5))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
+  const char *cmd=op+5;
+  int transfer=!strcmp(cmd,"remove")||!strcmp(cmd,"begin")||!strcmp(cmd,"download")||!strncmp(cmd,"abort ",6)||
+               !strncmp(cmd,"commit ",7)||!strncmp(cmd,"poll ",5);
+  if(transfer?gs_ddns_transfer(stream,cmd,NULL,0):gs_ddns_command(stream,cmd))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
   return;
  }
 #endif
@@ -108,11 +113,47 @@ static void gs_reply(FILE *stream,const char *op){
  fputs("}",stream);
 }
 static char gs_op[4114];
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+static unsigned char *gs_block;
+static size_t gs_block_size;
+static void gs_drop_block(void){
+ free(gs_block);gs_block=NULL;gs_block_size=0;
+}
+#endif
 static void gs_input(char *path,FILE *stream,int len,char *boundary){
  memset(gs_op,0,sizeof(gs_op));
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+ gs_drop_block();
+ if(GS_DDNS_WEB&&len>11&&len<=(int)GS_DDNS_MAX_BODY){
+  if(fread(gs_op,1,11,stream)!=11){gs_op[0]=0;return;}
+  if(!memcmp(gs_op,"ddns:chunk ",11)){
+   gs_op[0]=0;
+   gs_block_size=(size_t)len-11;
+   gs_block=malloc(gs_block_size);
+   if(!gs_block||fread(gs_block,1,gs_block_size,stream)!=gs_block_size)gs_drop_block();
+   return;
+  }
+  if(len>=(int)sizeof(gs_op)||fread(gs_op+11,1,len-11,stream)!=(size_t)len-11||memchr(gs_op,0,len))gs_op[0]=0;
+  return;
+ }
+#endif
  if(len<1||len>=(int)sizeof(gs_op))return;
  if(fread(gs_op,1,len,stream)!=(size_t)len||memchr(gs_op,0,len))gs_op[0]=0;
 }
 static void gs_output(char *path,FILE *stream){
- gs_reply(stream,gs_op);memset(gs_op,0,sizeof(gs_op));fflush(stream);
+#if defined(__linux__) && defined(GS_DDNS_WEB)
+ if(gs_block){
+  unsigned char *line=memchr(gs_block,'\n',gs_block_size);
+  int rc=-1;
+  if(line&&line-gs_block<56&&!memchr(gs_block,0,line-gs_block)){
+   char header[64]="chunk ";
+   memcpy(header+6,gs_block,line-gs_block);
+   rc=gs_ddns_transfer(stream,header,line+1,gs_block_size-(line+1-gs_block));
+  }
+  if(rc)fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
+  gs_drop_block();
+ }else
+#endif
+ gs_reply(stream,gs_op);
+ memset(gs_op,0,sizeof(gs_op));fflush(stream);
 }

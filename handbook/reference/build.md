@@ -34,6 +34,22 @@ Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归�
 
 在中心仓运行 `python3 -B tests/volume_guard.py` 检查合成挂载快照。预先准备上文的 `gs7-dev:arm64` 镜像后，运行 `python3 -B tests/volume_probe.py`。脚本在断网容器中编译只读探测程序，使用临时 tmpfs 检查挂载表、卷身份、路径、权限及容量。测试版注入延迟以模拟采样间目录替换和超时，随后复测原版。测试无需接入 USB，真实掉盘和内核 I/O 阻塞仍需 M07 验收。
 
+## P7-11 DDNS-Go 网页安装
+
+将官方包和校验文件放入上文的 `out/ddns-eval`。使用本地 ARM64 测试镜像执行 `python3 -B tests/ddns_fetch.py` 和 `python3 -B tests/ddns_upload.py`，分别验证固定来源下载与分块上传。下载测试用断网替身检查 curl 参数、降权、超时和校验失败。运行 `node tests/ddns_upload.cjs` 验证浏览器确认、状态复核与卸载。均不访问路由器或真实 DNS。
+
+先按[指南](../guide.md#ddns-go)准备官方 Linux ARM64 包和 `checksums.txt`，放在未跟踪的 `out/ddns-eval/`。浏览器测试需要 Chrome 与 Playwright，另两项需要本地 `gs7-dev:arm64` 镜像。下载测试需要 zlib 开发头文件，可从已有只读基线卷获取。
+
+```sh
+node tests/ddns_upload.cjs
+python3 -B tests/ddns_upload.py
+python3 -B tests/ddns_fetch.py
+```
+
+- 浏览器测试使用真实发布文件和模拟后台，检查 HTTPS 能力、只选文件不上传、二次确认、84 个分块、异常回执、关窗中止、提交响应丢失及成功刷新不启动。用虚拟时钟核对设备在线安装最多等待 150 秒。
+- 上传测试在断网 ARM64 容器内调用管理处理函数，核对任务过期、中止、重复分块、摘要与写入。设备要求 `MemAvailable` 至少 64 MiB，本地上传从开始起限 180 秒。另见[存储预算](../architecture/storage.md)。
+- 在线下载测试在容器内用模拟 curl 提供官方包，验证固定下载入口及错误路径。真实设备的 HTTPS 登录、时间、证书、GitHub 可达性、JFFS 写入和重启行为仍待 M09。公开市场不安装，HTTP 后台不上传。
+
 ## DDNS-Go 离线准备和暂存测试
 
 先按[离线准备指南](../guide.md#ddns-go)获取 v6.18.2 两个上游文件。在中心仓运行以下测试。第一条只跑合成故障用例，第二条还验证真实发布包及禁止覆盖。第三条需要本地 `gs7-dev:arm64` 镜像，使用断网容器和临时目录检查安装器，覆盖权限、错误输入、空间不足、重复写入、故障重试和移除。三条命令都不会启动 DDNS-Go。
@@ -44,7 +60,7 @@ python3 -B tests/ddns_prepare.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 python3 -B tests/ddns_install.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 ```
 
-固件集成目标为 `/usr/sbin/gs7-ddns-install`，只嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`verify` 以共享锁逐块核对暂存文件的 SHA-256，不清理未完成的写入，`remove` 移除暂存客户端。禁止上传本地程序、凭据、设备配置及原始日志。实机检查见 M09。
+固件集成目标为 `/usr/sbin/gs7-ddns-install`，嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`verify` 以共享锁逐块核对暂存文件的 SHA-256，不清理未完成的写入，`remove` 移除暂存客户端。不要将上游程序、凭据、设备配置及原始日志提交到仓库。实机检查见 M09。
 
 ## 服务监管与存储工具
 

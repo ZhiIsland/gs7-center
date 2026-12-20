@@ -1,42 +1,39 @@
 # GS7 项目计划
 
-[软件中心](https://github.com/ZhiIsland/gs7-center) 与[改版固件](https://github.com/ZhiIsland/gs7-firmware) 共用这份计划。首个目标是让华硕 GS7 标准版用户在原有后台管理插件，断网或不接 U 盘时仍能使用基本功能。
+[软件中心](https://github.com/ZhiIsland/gs7-center) 与[改版固件](https://github.com/ZhiIsland/gs7-firmware) 共用这份计划。目标机型是华硕 GS7 标准版，基线为 3.0.0.6.102_58624。在原有管理端口进入软件中心。基本网络、登录和中心入口都应能在无 U 盘、市场离线时使用。
 
-**当前阶段 · P1 固件构建与恢复验证**　暂无可刷写的发布版本。下列顺序按技术依赖安排，未承诺发布日期。
+**当前阶段 · P1 固件构建与恢复验证**　已有离线镜像，暂无可刷写的发布版本。独立测试机的原厂恢复演练和改版升级接受性仍待验证。离线开发可以并行推进。
 
-## 已经可以体验
+## 现在能用什么
 
-- [浏览插件市场](https://zhiisland.github.io/gs7-center/)，下载示例，查看[使用指南和界面](handbook/guide.md)。
-- 开发者可从源码构建离线样本。中心菜单、管理页面及内存诊断已有模拟或容器测试，尚未在改版实机上验收。
+- [GitHub Pages 市场](https://zhiisland.github.io/gs7-center/)提供个人面板和内存诊断的 `.tar.gz` 下载，另有[使用指南](handbook/guide.md)。面板只保存在当前浏览器。设备包目前只支持经过审核的内存诊断版本。
+- 模拟管理页和隔离环境已验证一级菜单、插件弹窗、中心工具、内存诊断安装与修复、1.0 到 1.1 升级及离线回退。详情见[插件 SDK](handbook/reference/plugin-sdk.md)。
+- [DDNS-Go](handbook/guide.md#ddns-go) 已有官方包校验、HTTPS 在线和本地安装、配置、启停及卸载。Cloudflare、DNSPod 中国的单条 IPv4 更新在隔离回环环境测试过。真实域名更新、整机安装和重启仍待测。
+- [USB 插件目录和交换空间](handbook/reference/usb.md)已有手动管理入口，完成了模拟和 [ARM64 虚拟机检查](https://github.com/ZhiIsland/gs7-firmware/blob/a02d310/docs/validation.md)。没有自动迁移插件或开机启用交换区。**活动交换区所在的盘严禁拔出。**
 
-## 进行中
+## 接下来的优先级
 
-- [x] 固定原厂基线、中心提交和编译入口，核对[离线镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)。
-- [x] 查证[原厂恢复文件和工具](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)，区分同名的官方与本地镜像。
-- [x] 在本地空源码卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 完成独立编译和集成。
-- [ ] 核实不同构建中的文件差异是否影响运行。
-- [ ] 在可恢复的测试环境验证原厂恢复路径和升级条件。未确认之前不试刷改版。
-
-与固件编译并行，软件中心已在模拟环境验证手机菜单、窄屏弹窗和监控超时重试。内存诊断运行期间，其他进程仍可读取状态和切换开关。浏览器面板已可离线回退一版，存储弹窗可查看 JFFS 总容量和可用比例。中心工具支持估算安装空间，并可在确认后修复损坏的内存诊断脚本。[插件 SDK](handbook/reference/plugin-sdk.md) 支持打包已审核的内存诊断，安装时显示传输和设备校验阶段。支持从 1.0 升级至 1.1 并离线回退。写入结果未确认时会提示刷新校验，防止按旧状态重复提交。待实机验证。
-
-内存诊断已接入异步接口，页面可以关闭并停止查询。执行时限制资源并检查非 root 身份，待实机验证。市场分设备插件和个人面板，提供 `.tar.gz` 下载。内存诊断在同一张卡片按用途选择版本。[DDNS-Go](handbook/guide.md#ddns-go) 可直接校验官方压缩包，并用本机工具复核暂存程序，支持 HTTPS 管理启停和 IPv4 配置。已在默认 300 秒间隔验证模拟 DNSPod 失败重试和地址变化，待实机与测试域名验收。固件增加可选[紧凑布局](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/optimization.md)，另有[后台子进程启动开销对照](handbook/architecture/overview.md#p9-02-子进程文件描述符)，实际网络表现待测。
-
-[USB 插件目录和交换空间](handbook/reference/usb.md)保留手动命令行工具。P6-07 已将这些操作接入原 HTTPS 后台的「存储空间」弹窗。启动不等待 U 盘，也不自动开启交换区。命令行工具已在 [ARM64 虚拟机](https://github.com/ZhiIsland/gs7-firmware/blob/65092ba/docs/validation.md)完成换页和停用验证，网页已通过模拟验证，GS7 实机待验收。**交换区启用后不能拔盘。**
-
-## 接下来要做什么
-
-| 阶段 | 用户可见的目标 | 达到什么条件才算完成 |
+| 顺序 | 可并行推进的开发 | 如何验收 |
 |---|---|---|
-| P2 后台体验 | 从原有后台进入软件中心 | 实机登录、退出、插件开关、桌面和手机布局均通过验证 |
-| P3–P4 插件管理 | 独立安装、更新和卸载设备插件 | 安装失败可恢复，旧版可回滚，插件故障不拖住管理页面 |
-| P5 在线市场 | 按机型和版本找到兼容插件 | 错误包无法安装，市场断网时仍能管理本地插件 |
-| P6 存储与内存 | 可选外置存储，基本功能不依赖 U 盘 | 验证无盘启动、挂载失败、无活动交换区时的掉盘，以及后台任务超时后的状态核对。实测交换文件对内存和延迟的影响 |
-| P7 动态域名 | 在原有端口管理 ddns-go | 用测试域名确认更新、凭据保护、断网恢复和卸载 |
-| P8–P9 兼容与优化 | 公布逐项验证的插件和性能数据 | 核对授权和依赖，提供同条件对照结果及撤销方法 |
-| P10 发布准备 | 提供明确的适配范围和恢复说明 | 完成整机验收和分发许可审查后再决定能否发布 |
+| 先做，进行中 | P7-11 通过 HTTPS 后台安装 DDNS-Go，全程无需 SSH。P9-03 在固件仓做可选的 UU 游戏加速精简 | 分别验证错包与中断可恢复、安装后保持停止，以及精简前后的文件差异、菜单、时间同步和恢复原版构建 |
+| 随后，待开发 | P3–P5 让多个审核插件共用安装包、配置、日志、启停和更新流程。常驻服务按插件选择是否自启 | 两个不同插件独立升级、回退和卸载，故障互不影响。市场离线仍能管理本地插件，敏感配置不进入日志 |
+| 基础能力具备后，待开发 | P6 按插件选择外置存储池、迁移、备份和恢复。P7 逐项评估实用插件。P8 逐包核对 Koolshare 兼容性 | 无盘时跳过依赖该盘的实例。迁移中断可恢复原目录，内置 JFFS 保持原挂载。逐包公布依赖、许可与支持范围 |
+| 持续测量，收益待证实 | P9 对照 MTK 硬件加速、内存压力和系统精简方案 | 在相同固件基线和负载下复测吞吐、时延、温度、内存和稳定性，逐项提供撤销方法。只读镜像缩小不会增加 JFFS 容量 |
 
-## 如何参与
+### 实用插件清单
 
-[提出需求](https://github.com/ZhiIsland/gs7-center/issues)时请说明机型、要解决的问题和预期结果。新需求先进入评估，只有确定验证方式后才纳入相应阶段。
+| 功能 | 当前边界与后续工作 |
+|---|---|
+| DDNS-Go | 复核设备下载、本地上传、卸载与测试域名更新 |
+| 系统监控、流量统计 | 已有 CPU 与内存面板。计划核对设备读数，另评估流量计数的准确性和写入量 |
+| USB 存储管理、虚拟内存 | 已有手动目录与交换文件操作。待验证外置插件池和内存压力下的收益与风险 |
+| 配置备份与恢复 | 计划按插件导出和恢复，默认排除凭据，保留恢复失败前的配置 |
+| 网络测速、定时任务、AdGuard Home | 候选，尚未接入。分别核对负载上限、任务权限、DNS 端口冲突与故障恢复 |
 
-[工程路线图](handbook/planning/roadmap.md) · [待定问题](handbook/planning/pending-decisions.md) · [实机测试清单](handbook/planning/pending-manual-tests.md)
+## 实机与发布
+
+1. **P1 先验证能恢复。** 本地新卷和 [GitHub Actions](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042) 已独立编译集成。[镜像差异](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/validation.md)及[官方恢复文件](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)已有核对记录。先在独立测试机验证原厂恢复与升级条件。
+2. **P2–P9 按功能复测。** 验证原厂登录与退出、手机和桌面操作、插件故障、无盘冷启动、真实 DNS 结果与性能。模拟结果和离线镜像不能代替实机记录。
+3. **P10 复验发布候选。** 对应两仓提交、镜像摘要、恢复说明和许可审查均齐备后再决定是否发布。暂无发布日期。
+
+[工程路线图](handbook/planning/roadmap.md) · [待定问题](handbook/planning/pending-decisions.md) · [实机测试清单](handbook/planning/pending-manual-tests.md) · [提出需求](https://github.com/ZhiIsland/gs7-center/issues)

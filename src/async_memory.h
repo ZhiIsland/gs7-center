@@ -21,15 +21,16 @@ struct gs_job_record {
 };
 
 /* One volatile slot. No request values in file names or process IDs. */
+/* start=1 creates, 0 reads, -1 opens an existing slot for cleanup. */
 static int gs_job_slot(const char *name,int start){
  struct stat st;
  int dir,fd=-1;
- if(start&&mkdir(GS_JOB_HOME,0700)&&errno!=EEXIST)return -1;
+ if(start>0&&mkdir(GS_JOB_HOME,0700)&&errno!=EEXIST)return -1;
  dir=open(GS_JOB_HOME,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
  if(dir<0)return -1;
  if(!fstat(dir,&st)&&st.st_uid==geteuid()&&(st.st_mode&07777)==0700){
   fd=openat(dir,name,O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|
-            (start?(O_RDWR|O_CREAT):O_RDONLY),0600);
+            (start>0?(O_RDWR|O_CREAT):start<0?O_RDWR:O_RDONLY),0600);
   if(fd>=0&&(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||
       (st.st_mode&07777)!=0600||st.st_nlink!=1)){
    close(fd);fd=-1;

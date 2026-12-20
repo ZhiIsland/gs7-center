@@ -20,7 +20,7 @@ static int gs_ddns_command(FILE *out,const char *request){
  if(!GS_DDNS_WEB)return -1;
  if(!strcmp(request,"start")||!strcmp(request,"stop")){
   action=request;async=1;
- }else if(!strcmp(request,"status")||!strcmp(request,"clear"))action=request;
+ }else if(!strcmp(request,"status")||!strcmp(request,"clear")||!strcmp(request,"remove"))action=request;
  else if(!strncmp(request,"configure\n",10)&&request[10]&&strlen(request+10)<768){
   data=request+10;action="configure";
  }else return -1;
@@ -72,7 +72,13 @@ static int gs_ddns_command(FILE *out,const char *request){
  }
  close(pair[0]);
  waitpid(child,NULL,WNOHANG);
- if(n<=0)return -1;
+ if(n<=0||reply[n-1]!='\n'||memchr(reply,0,n))return -1;
+ if(!strcmp(action,"remove")){
+  if(strcmp(reply,"{\"ok\":true,\"state\":\"absent\",\"changed\":true}\n")&&
+     strcmp(reply,"{\"ok\":true,\"state\":\"absent\",\"changed\":false}\n"))return -1;
+  fputs("{\"ok\":true,\"state\":\"absent\"}",out);
+  return 0;
+ }
  /* Never reflect helper output, config bytes or a diagnostic string. */
  {
   unsigned int code;

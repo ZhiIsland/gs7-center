@@ -1,0 +1,183 @@
+// All routes are local fixtures. Never fetch or execute the upstream client.
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'..'),session='gs7-ddns-upload-'+process.pid;
+const read=file=>fs.readFileSync(path.join(root,file));
+const packed=read('out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz');
+const digest=data=>require('node:crypto').createHash('sha256').update(data).digest('hex');
+assert.equal(digest(packed),'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173');
+const binary=require('node:zlib').gunzipSync(packed).subarray(23552,23552+10879138);
+assert.equal(digest(binary),'0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b');
+const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#090a14}</style>'+
+ read('src/center.html').toString().replace('/*SCRIPT*/',()=>read('src/center.js').toString()
+   .replace('/*BUNDLE*/',()=>read('src/bundle.js')).replace('/*SPACE*/',()=>read('src/space.js')).replace('/*CHART*/',()=>read('src/plot.js')));
+(async()=>{
+ const browser=await chromium.launch({channel:'chrome',headless:true});
+ let ctx;
+ try{
+  ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  const page=await ctx.newPage(),errors=[],requests=[];
+  page.setDefaultTimeout(10000);
+  page.on('pageerror',e=>errors.push(e.message));
+  const jobId='0192837465abcdef'.repeat(2);
+  const info={control:true,upload:true,download:false,state:'absent',freeKiB:26588,requiredKiB:14721};
+  let mode='success',received=0,polls=0,held;
+  await ctx.route('**/*',async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(url.hostname!==session+'.invalid'){errors.push('unexpected external request');return route.abort()}
+   if(url.pathname==='/')return route.fulfill({contentType:'text/html',body:html});
+   if(url.pathname.startsWith('/images/gs7-center/'))
+    return route.fulfill({contentType:'image/png',body:read('src/icons/'+path.basename(url.pathname))});
+   if(url.pathname!=='/gs7_center.cgi')return route.abort();
+   const data=req.postDataBuffer(),reply=fields=>route.fulfill({json:{ok:true,...fields}});
+   if(data.equals(Buffer.from('status'))){
+    requests.push('status');
+    return reply({enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},memcheck:'absent',ddnsGo:info});
+   }
+   if(url.protocol!=='https:'||req.method()!=='POST'||req.headers()['x-gs7-center']!=='1'){
+    errors.push('invalid transport');return route.abort();
+   }
+   const newline=data.indexOf(10),cmd=data.toString('ascii',0,newline<0?data.length:newline);
+   if(cmd.startsWith('ddns:chunk ')){
+    requests.push('chunk');
+    const part=data.subarray(newline+1);
+    if(cmd!=='ddns:chunk '+jobId+' '+received||!part.equals(binary.subarray(received,received+131072)))
+     errors.push('bad chunk at '+received);
+    received+=part.length;
+    if(mode==='stall'){held=route;return}
+    return reply({state:'receiving',received:mode==='badAck'?received+1:received});
+   }
+   requests.push(cmd);
+   if(cmd==='ddns:status')return reply({state:mode==='active'?'running':'stopped',dnsVerified:false});
+   if(cmd==='ddns:remove'){
+    if(mode==='removeHeld'){held=route;return}
+    if(mode==='removeLost')return route.abort('connectionreset');
+    if(mode==='removeRejected')return reply({ok:false,error:'busy'});
+    if(mode!=='removeStale')info.state='absent';
+    return reply({state:'absent'});
+   }
+   if(cmd==='ddns:begin'){
+    received=0;polls=0;
+    return reply({state:'receiving',jobId:mode==='badId'?'invalid':jobId});
+   }
+   if(cmd==='ddns:abort '+jobId)return reply({state:'aborted'});
+   if(cmd==='ddns:commit '+jobId){
+    if(received!==binary.length)errors.push('incomplete upload');
+    if(mode==='lost')return route.abort('connectionreset');
+    return reply({state:'running'});
+   }
+   if(cmd==='ddns:download'){polls=0;return reply({state:'running',jobId})}
+   if(cmd==='ddns:poll '+jobId){
+    polls++;
+    if(mode==='failed')return reply({state:'failed'});
+    if(polls===1||mode==='long')return reply({state:'running'});
+    info.state='present';
+    return reply({state:'installed'});
+   }
+   errors.push('unexpected operation');return route.abort();
+  });
+  const loc=s=>page.locator(s),click=s=>loc(s).click();
+  const open=async(protocol='https')=>{
+   await page.goto(protocol+'://'+session+'.invalid/');
+   await page.waitForSelector('#disksGS b');
+   await click('#toolsGS');await click('#ddnsOpenGS');
+   if(protocol==='https'&&info.control)
+    await page.waitForSelector('#ddnsStatusGS:has-text("'+(mode==='active'?'进程运行中':'进程已停止')+'")');
+   requests.length=0;
+  };
+  const wait=text=>page.waitForSelector('#ddnsResultGS:has-text("'+text+'")');
+  const select=buffer=>loc('#ddnsFileGS').setInputFiles({buffer,name:'local',mimeType:'application/octet-stream'});
+  const install='#ddnsInstallGS',download='#ddnsDownloadGS';
+  const confirm=async(button,approve=true)=>{
+   page.once('dialog',d=>approve?d.accept():d.dismiss());
+   await click(button);
+  };
+  await open('http');assert.equal(await loc(install).count(),0);
+  info.control=false;await open();assert.equal(await loc(install).count(),0);
+  info.control=true;info.upload=false;await open();assert.equal(await loc(install).count(),0);
+  info.upload=true;await open();assert.equal(await loc(download).count(),0);
+  await select(packed);await wait('程序校验通过');
+  await confirm(install,false);assert.deepEqual(requests,[]);
+  const bad=Buffer.from(packed);bad[100]^=1;
+  await select(bad);await wait('SHA-256 不符');assert.ok(await loc(install).isDisabled());
+  await select(binary);await wait('程序校验通过');
+  await select(binary.subarray(1));await wait('文件大小不符');assert.ok(await loc(install).isDisabled());
+  assert.deepEqual(requests,[]);
+  await select(packed);await wait('程序校验通过');
+  await page.screenshot({path:path.join(root,'out/ddns-upload-mobile.png')});
+  await confirm(install);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  assert.deepEqual(requests,['ddns:begin',...Array(Math.ceil(binary.length/131072)).fill('chunk'),
+   'ddns:commit '+jobId,'ddns:poll '+jobId,'ddns:poll '+jobId,'status','ddns:status']);
+  assert.equal(received,binary.length);
+  assert.ok(await loc('#ddnsDomainGS').isEnabled());
+  assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  for(const scenario of ['badId','badAck','lost','stall']){
+   mode=scenario;requests.length=0;
+   await select(binary);await wait('程序校验通过');
+   const chunk=mode==='stall'&&page.waitForRequest(r=>r.postDataBuffer()?.subarray(0,10).toString()==='ddns:chunk');
+   await confirm(install);
+   if(mode==='stall'){
+    await chunk;
+    const abort=page.waitForRequest(r=>r.postData()==='ddns:abort '+jobId);
+    await page.keyboard.press('Escape');await abort;
+    await held.abort();
+   }else await wait(mode==='lost'?'结果未确认':'上传中断');
+   assert.equal(requests.filter(r=>r==='ddns:begin').length,1);
+   if(mode==='badId')assert.deepEqual(requests,['ddns:begin']);
+   else if(mode==='lost')assert.equal(requests.at(-1),'ddns:commit '+jobId);
+   else assert.deepEqual(requests,['ddns:begin','chunk','ddns:abort '+jobId]);
+  }
+  info.download=true;
+  mode='active';await open();assert.ok(await loc(download).isDisabled());
+  mode='failed';await open();
+  await confirm(download,false);assert.deepEqual(requests,[]);
+  await confirm(download);await wait('在线安装失败');
+  assert.deepEqual(requests,['ddns:download','ddns:poll '+jobId]);
+  mode='success';requests.length=0;
+  await confirm(download);await wait('已安装，尚未启动');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  assert.deepEqual(requests,['ddns:download','ddns:poll '+jobId,'ddns:poll '+jobId,'status','ddns:status']);
+  const remove='#ddnsRemoveGS';
+  assert.equal(await loc(remove).count(),0);
+  info.remove=true;
+  await open('http');assert.equal(await loc(remove).count(),0);
+  info.upload=false;await open();assert.equal(await loc(remove).count(),0);
+  info.upload=true;mode='active';await open();assert.ok(await loc(remove).isHidden());
+  mode='removeHeld';await open();
+  let prompt;
+  page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.dismiss()});
+  await click(remove);assert.deepEqual(requests,[]);
+  assert.match(prompt,/仅卸载.*配置.*令牌.*DNS 记录.*保留.*先清除配置/);
+  held=null;
+  const removing=page.waitForRequest(r=>r.postData()==='ddns:remove');
+  await confirm(remove);await removing;await wait('正在卸载');
+  assert.deepEqual(requests,['ddns:remove']);
+  for(const selector of [install,download,remove,'#ddnsDomainGS','#ddnsControlGS button:text("启动")','#ddnsControlGS button:text("检查状态")']){
+   assert.ok(await loc(selector).isDisabled(),selector);
+  }
+  info.state='absent';await held.fulfill({json:{ok:true,state:'absent'}});
+  await wait('程序已卸载');await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+  assert.deepEqual(requests,['ddns:remove','status','ddns:status']);
+  assert.equal(await loc(remove).count(),0);
+  assert.ok(await loc('#ddnsDomainGS').isDisabled());
+  for(const scenario of ['removeStale','removeLost','removeRejected']){
+   info.state='present';mode=scenario;await open();await confirm(remove);
+   await wait('卸载结果未确认');
+   assert.ok(await loc(remove).isHidden());
+   assert.ok(await loc(download).isDisabled());
+   assert.deepEqual(requests,mode==='removeStale'?['ddns:remove','status']:['ddns:remove']);
+  }
+  mode='success';await open();
+  // The device's fixed-source download has a separate 150 s UI deadline.
+  mode='long';requests.length=0;
+  await page.clock.install();
+  await confirm(download);await wait('正在下载并安装');
+  await page.clock.fastForward(145000);
+  assert.ok(await loc(download).isDisabled());
+  await page.clock.fastForward(5100);
+  await wait('安装结果未确认');
+  assert.equal(requests.filter(r=>r==='ddns:download').length,1);
+  assert.ok(!requests.includes('ddns:abort '+jobId));
+  assert.deepEqual(errors,[]);
+  console.log(session,'PASS local validation, exact binary chunks, abort, lost commit, gated download/removal, status refresh and no start');
+ }finally{try{await ctx?.close()}finally{await browser.close()}}
+})().catch(e=>{console.error(e);process.exitCode=1});

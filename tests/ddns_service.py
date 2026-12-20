@@ -77,6 +77,7 @@ reject busy start
 reject busy configure <good
 reject busy clear
 reject busy remove
+printf ddns:remove | ./web | grep -q ddns_rejected
 check(){
     ./ctl status | grep -q '"state":"running","dnsVerified":false,"activity":[01],"lastSuccess":0'
     awk '$4=="0A"{exit 1}' /proc/net/tcp /proc/net/tcp6

@@ -205,7 +205,7 @@ def main():
            '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges',
            '--pids-limit=48', '--memory=192m', '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=48m,mode=1777',
            '-w', '/tmp', '-v', str(ROOT/'src') + ':/src:ro', 'gs7-dev:arm64', 'sleep', '120']
-    cid = subprocess.check_output(cmd, text=True, timeout=20).strip()
+    cid = subprocess.check_output(cmd, text=True, timeout=120).strip()
     try:
         subprocess.run(['docker', 'start', cid], check=True, timeout=20, stdout=subprocess.DEVNULL)
         exercise(cid)

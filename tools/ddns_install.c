@@ -1,5 +1,5 @@
 /* Local Linux installer and supervisor for the reviewed ddns-go v6.18.2 ARM64 executable.
- * The input is a raw file, not a URL, shell command or tarball. No autostart. */
+ * Install from raw stdin or opt into a single fixed release download. No autostart. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -215,6 +215,9 @@ static const char *apply(int dir,const unsigned char *payload,int *changed){
 }
 
 #include "ddns_service.h"
+#if GS_DDNS_FETCH
+#include "ddns_fetch.h"
+#endif
 
 int main(int argc,char **argv){
     if(argc==2&&(!strcmp(argv[1],"start")||!strcmp(argv[1],"stop")||
@@ -226,12 +229,19 @@ int main(int argc,char **argv){
         return run_service(argv[1]);
     }
     int install=argc==2&&!strcmp(argv[1],"install"),changed=0;
+#if GS_DDNS_FETCH
+    int download=argc==2&&!strcmp(argv[1],"download");
+    if(download)install=1;
+#endif
     int verify=argc==2&&!strcmp(argv[1],"verify");
     unsigned char *data=NULL;
     const char *error=NULL;
     umask(077);
     if(argc!=2||(!install&&!verify&&strcmp(argv[1],"remove")))error="usage";
     else if(getuid()!=0||geteuid()!=0)error="privilege";
+#if GS_DDNS_FETCH
+    else if(download)error=download_client(&data);
+#endif
     else if(install){
         data=malloc(GS_DDNS_BYTES);
         if(!data)error="memory";

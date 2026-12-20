@@ -65,7 +65,7 @@ static void gs_ddns_status(FILE *stream){
  const char *state=gs_ddns_probe(&avail,&required);
  fprintf(stream,",\"ddnsGo\":{\"state\":\"%s\",\"freeKiB\":%lld,\"requiredKiB\":%llu",state,avail,required);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
- if(GS_DDNS_WEB)fputs(",\"control\":true",stream);
+ if(GS_DDNS_WEB)fputs(",\"control\":true,\"upload\":true,\"download\":true,\"remove\":true",stream);
 #endif
  fputc('}',stream);
 }
