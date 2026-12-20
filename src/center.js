@@ -1273,13 +1273,12 @@ function render(){
  $('dailyOpenGS').disabled=updating;
  const uptime=uptimeState();
  $('uptimeOfferGS').hidden=$('uptimeToolGS').hidden=!uptime;
- $('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
+ $('uptimeInfoGS').disabled=$('uptimeMarketGS').disabled=$('uptimeOpenGS').disabled=updating;
  $('uptimeMarketGS').textContent=uptime==='absent'?'查看安装方式':'管理插件';
  if(uptime&&uptime!=='absent')items.push(uptimePlugin);
  if(!canManageDdns()){ddnsRunning=null;ddnsUsbSeen=false}
  else if(['present','invalid'].includes(device.ddnsGo.state)||ddnsUsbSeen||ddnsRunning===true)items.push(ddnsPlugin);
  items.push(...state.plugins);
- $('memTitleGS').textContent=mode?'内存诊断 · v'+memoryVersion():'内存诊断';
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
  $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
  $('memDetailGS').disabled=$('memManageGS').disabled=updating;
@@ -2135,6 +2134,28 @@ async function installPanel(p,old){
   clearTimeout(timer);pendingPanels.delete(p.id);renderOffers();
  }
 }
+function marketIcon(parent,id){
+ const art={
+  memcheck:['#ed4265','M3 5h26v19H3zM11 28h10M6 15h5l3-6 4 11 3-5h5'],
+  'ddns-go':['#427ef4','M29 16a13 13 0 1 1-26 0 13 13 0 1 1 26 0M3 16h26M16 3c-8 6-8 20 0 26 8-6 8-20 0-26'],
+  uptime:['#17b5a3','M5 10a13 13 0 1 1-1 10M4 4v7h7M16 9v8l6 3'],
+  'cpu-pulse':['#935eed','M6 6h20v20H6zM11 11h10v10H11zM11 2v4m10-4v4M11 26v4m10-4v4M2 11h4m-4 10h4m20-10h4m-4 10h4'],
+  'ram-balance':['#e28b28','M2 8h28v16H2zM7 13v5m6-5v5m6-5v5m6-5v5M7 24v3m6-3v3m6-3v3m6-3v3'],
+  'system-pair':['#149ec5','M3 5h26v22H3zM9 21v-5m7 5V10m7 11v-8']
+ };
+ const [color,d]=Object.hasOwn(art,id)?art[id]:art['system-pair'];
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+ svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('class','marketIconGS');
+ svg.setAttribute('aria-hidden','true');svg.style.color=color;
+ path.setAttribute('d',d);path.setAttribute('fill','none');path.setAttribute('stroke','white');
+ path.setAttribute('stroke-width','2.2');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');
+ svg.appendChild(path);parent.prepend(svg);
+}
+marketIcon($('memDetailGS'),'memcheck');
+marketIcon($('ddnsInfoGS'),'ddns-go');
+marketIcon($('uptimeInfoGS'),'uptime');
+$('ddnsInfoGS').onclick=()=>$('ddnsMarketGS').click();
+$('uptimeInfoGS').onclick=()=>$('uptimeMarketGS').click();
 function renderOffers(){
  const list=$('offersGS'),query=$('findGS').value.trim().toLowerCase();
  list.replaceChildren();
@@ -2143,11 +2164,24 @@ function renderOffers(){
   if(![p.name,p.id,description,...p.metrics].join(' ').toLowerCase().includes(query))continue;
   const old=state.plugins.find(x=>x.id===p.id),canUpdate=old&&newer(p.version,old.version);
   const card=add(list,'article');
-  icon(card,p);
-  const info=add(card,'div');
-  add(info,'h2',p.name+' · v'+p.version);
-  add(info,'p',description);
-  add(info,'small',p.metrics.map(m=>titles[m]).join(' · ')+(old?'  /  本地 v'+old.version:''));
+  const info=button(card,'',()=>{
+   resetDialog();
+   $('gsTitle').textContent=p.name;
+   $('gsMeta').textContent='浏览器面板 · v'+p.version;
+   marketIcon($('gsIcon'),p.id);
+   add($('gsBody'),'p',description);
+   add($('gsBody'),'p','显示指标：'+p.metrics.map(m=>titles[m]).join('、'));
+   add($('gsBody'),'small','只保存在当前浏览器，不占用路由器空间。');
+   if(!action.disabled)button($('gsActions'),action.textContent,()=>{
+    modal.close();
+    if(action.isConnected)action.click();
+   }).className='primaryGS';
+   modal.showModal();
+  });
+  info.className='marketInfoGS';info.setAttribute('aria-haspopup','dialog');
+  marketIcon(info,p.id);
+  add(info,'span',p.name);
+  add(card,'small',old?'本地 v'+old.version:'v'+p.version);
   const installed=old&&newer(old.version,p.version)?'本地版本较新':'已安装';
   const action=button(card,!old?'安装':canUpdate?'更新':installed,()=>{
    if(old&&!canUpdate)return;

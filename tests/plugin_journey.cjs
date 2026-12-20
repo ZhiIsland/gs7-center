@@ -127,6 +127,9 @@ async function journey(browser,width){
   assert.equal(await loc('#disksGS b').count(),0);
   await click('#refreshgs');await loc('#disksGS b').first().waitFor();
   await click('#marketGS');await loc('#marketStatusGS').getByText('市场暂不可用',{exact:false}).waitFor();
+  const positions=await loc('#devicesGS article:visible').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().top));
+  assert.equal(positions.length,3);
+  assert.ok(new Set(positions).size<3,'device market must remain a grid while offline');
   await click('#memDetailGS');await press('在线安装');await text('未提交到设备');
   assert.equal(versions.memcheck,'');
   expire={command:'install:memcheck',mode:'401'};

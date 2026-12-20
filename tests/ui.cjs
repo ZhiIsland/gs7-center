@@ -33,7 +33,7 @@ const session='gs7-center-shell-'+process.pid;
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
   const requests=[],packages=[],pages=[];
   const listing='compatibility.json',catalogFile='catalog.json',mem10='plugins/memcheck-1.0.tar.gz',mem11='plugins/memcheck-1.1.tar.gz';
-  const published={...JSON.parse(fs.readFileSync('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'};
+  const published=require('./market_fixture.cjs');
   const listed=(id,...versions)=>({...published,listed:{...published.listed,[id]:versions}});
   const soon=async()=>({...published,expires:new Date(await page.evaluate(()=>Date.now())+3000).toISOString().replace(/\.\d{3}Z$/,'Z')});
   const expectPages=(...files)=>assert.deepEqual(pages.splice(0),files);
@@ -144,7 +144,7 @@ const session='gs7-center-shell-'+process.pid;
     if(loseReply&&['upgrade','rollback'].includes(op)){
      loseReply=false;return route.abort('connectionreset');
     }
-    return route.fulfill({json:{ok:true,enabled,memcheck,memory,ddnsGo,memcheckAsync,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1,...job}});
+    return route.fulfill({json:{ok:true,enabled,memcheck,memory,ddnsGo,uptimeAsync:1,uptime:'absent',memcheckAsync,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1,...job}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
    if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync(input+'/'+name)});
@@ -252,6 +252,11 @@ const session='gs7-center-shell-'+process.pid;
   assert.ok(!headers.cookie&&!headers.referer&&!headers.authorization);
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
   assert.equal(packages.length,0);
+  for(const grid of ['#devicesGS','#offersGS']){
+   const tops=await loc(grid+' article:visible').evaluateAll(items=>items.map(el=>el.getBoundingClientRect().top));
+   assert.equal(tops.length,3);
+   assert.equal(new Set(tops).size,1,grid+' ASUS grid');
+  }
   await shot('market');
   assert.equal(await loc('#ddnsMarketGS').innerText(),'安装前检查');
   await click('#ddnsMarketGS');
@@ -271,7 +276,7 @@ const session='gs7-center-shell-'+process.pid;
   }
   await refreshListing(listed('cpu-pulse','2.0.1'));expectPages(listing,catalogFile);
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length-1);
-  assert.equal(await loc('#offersGS article h2:has-text("CPU 负载")').count(),0);
+  assert.equal(await loc('#offersGS article .marketInfoGS:has-text("CPU 负载")').count(),0);
   await refreshListing(await soon());expectPages(listing,catalogFile);
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
   await page.clock.fastForward(3500);await page.waitForSelector('#marketStatusGS:has-text("已过期")');
@@ -486,7 +491,7 @@ const session='gs7-center-shell-'+process.pid;
   const panel=catalog.plugins[0],panelFile='panels/'+panel.id+'.tar.gz';
   expectPages();
   await loc('#findGS').fill(panel.id);
-  const offer='#offersGS article button';
+  const offer='#offersGS article button:not(.marketInfoGS)';
   assert.equal(panelRequests.length,0);
   policy=listed(panel.id,'2.0');
   await click(offer);await page.waitForSelector('#msgGS:has-text("暂不可下载")');
@@ -502,7 +507,9 @@ const session='gs7-center-shell-'+process.pid;
   expectPages(listing,panelFile);assert.equal(panelRequests.length,1);
   assert.equal(await loc('.tileGS[data-id="cpu-pulse"]').count(),0);
   await refreshListing(published);expectPages(listing,catalogFile);
-  await click(offer);await page.waitForSelector(offer+':text("已安装")');
+  await click('#offersGS .marketInfoGS');
+  assert.match(await loc('#gsBody').innerText(),/只保存在当前浏览器/);
+  await click('#gsActions button:text("安装")');await page.waitForSelector(offer+':text("已安装")');
   assert.equal(panelRequests.length,2);expectPages(listing,panelFile);
   const panelHeaders=await panelRequests[1].allHeaders();
   assert.ok(!panelHeaders.cookie&&!panelHeaders.referer&&!panelHeaders.authorization);

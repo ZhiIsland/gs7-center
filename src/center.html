@@ -40,7 +40,7 @@
 #gs .tabsGS{display:flex;border-bottom:1px solid var(--line);gap:24px;margin:12px 0 16px}
 #gs .tabsGS button{background:none;border:0;border-radius:0;padding:9px 2px;font-size:15px;color:var(--muted);border-bottom:3px solid transparent}
 #gs .tabsGS [aria-pressed=true]{border-color:#f22d51;color:white;font-weight:700}
-#gs #marketViewGS article,#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
+#gs #manageGS article{background:#111420;border:1px solid #2b3040;border-radius:9px;padding:16px 20px;margin-bottom:12px}
 #gs #manageGS h2{font-size:16px}
 #gs #backupViewGS{width:100%;min-width:0;display:grid;gap:14px}
 #gs #backupViewGS section{background:#101622;border:1px solid #303b4e;border-radius:10px;padding:14px;min-width:0}
@@ -62,7 +62,7 @@
 #gs #devicePluginGS .locationGS dd{font:13px/1.6 monospace;overflow-wrap:anywhere}
 #gs #devicePluginGS:not([data-state="installed"]) #pluginStateGS{color:var(--muted)}
 #gs #devicePluginGS[data-state="invalid"] #pluginStateGS,#gs #devicePluginGS[data-state="invalid"] #pluginCheckGS{color:#ffb76f}
-#gs #memDetailGS{padding:3px 8px;font-size:13px}
+
 #gs #gsBody .transferGS{width:100%}
 #gs .transferGS:not(:empty){margin:10px 0;font-size:13px}
 #gs .transferGS[data-state="busy"]{color:#9dccff}
@@ -100,12 +100,17 @@
 #gs #ddnsCheckGS a{width:auto;flex:1 1 120px}
 #gs #envGS{margin-top:12px;gap:26px}
 #gs select{max-width:180px}#gs #envGS b{font-size:17px}
-#gs #marketViewGS article{display:flex;align-items:center;gap:18px}
-#gs #marketViewGS article div{flex:1;overflow-wrap:anywhere}
-#gs #marketViewGS h2{font-size:16px}
-#gs #marketViewGS p{margin:4px 0}
-#gs #marketViewGS small{color:#72d9c0}
-#gs #marketViewGS img{width:52px;height:48px}
+#gs .marketGridGS{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:20px}
+#gs .marketGridGS article:not([hidden]){display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0;padding:12px 4px 14px;background:#101320;border:1px solid #272e40;border-radius:10px;text-align:center}
+#gs .marketGridGS article:hover,#gs .marketGridGS article:focus-within{background:#171828;border-color:#784055}
+#gs .marketGridGS article>button{margin-top:auto;padding:6px 12px}
+#gs .marketGridGS .marketInfoGS{display:flex;flex-direction:column;align-items:center;gap:7px;width:100%;border:0;background:none;color:inherit;padding:0;margin:0;font-weight:600;font-size:15px}
+#gs .marketGridGS h2{font-size:15px}
+#gs .marketGridGS>p{grid-column:1/-1}
+#gs .marketGridGS small{color:#85d6c6;font-size:12px}
+#gs .marketIconGS{display:block;width:54px;height:54px;padding:10px;border-radius:15px;background:linear-gradient(145deg,currentColor,#151929 165%);box-shadow:inset 0 1px 0 #ffffff47,0 4px 12px #0003}
+#gs .marketInfoGS:hover .marketIconGS{transform:translateY(-2px)}
+#gs #marketViewGS>.transferGS:not(:empty){display:block}
 #gs #marketViewGS>.row{margin:12px 0}
 #gs #marketViewGS>h2{margin:10px 0;font-size:16px}
 #gs .sectionGS{grid-column:1/-1;color:#aab6c8;border-top:1px solid var(--line);padding-top:10px}
@@ -189,10 +194,12 @@
  #gs .flag{left:calc(50% + 37px)}
  #gs .launch{display:none}
  #gs #disksGS:not(:empty){gap:10px;padding:12px 6px 4px;margin-top:8px}
- #gs #manageGS article,#gs #marketViewGS article{padding:14px 12px}
- #gs #marketViewGS article{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:start;gap:10px}
- #gs #marketViewGS img{width:40px;height:40px}
- #gs #marketViewGS article button{grid-column:1/-1}
+ #gs #manageGS article{padding:14px 12px}
+ #gs .marketGridGS{gap:6px}
+ #gs .marketGridGS article{padding:10px 2px}
+ #gs .marketGridGS article>button{font-size:12px;padding:5px 4px}
+ #gs .marketGridGS .marketInfoGS,#gs .marketGridGS h2{font-size:13px}
+ #gs .marketIconGS{width:46px;height:46px;border-radius:13px;padding:8px}
  #gs #devicePluginGS button{flex:auto}
  #gs #envGS{gap:12px}
  #gs #envGS .metricDisk:last-child{flex-basis:100%}
@@ -209,6 +216,7 @@
  #gs #gsBody b{font-size:17px}
  #gs #gsBody .metric:last-child:nth-of-type(4){flex-basis:100%}
 }
+@container gs7 (max-width:285px){#gs .marketGridGS{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container gs7 (max-width:270px){
  #gs #listGS{grid-template-columns:minmax(0,1fr)}
  #gs .tabsGS{flex-wrap:wrap}
@@ -227,19 +235,19 @@
 </div>
 <div id="marketViewGS" hidden>
 <h2>设备插件</h2>
-<article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2 id="memTitleGS">内存诊断 · v1.0</h2>
-<p>查看路由器还剩多少内存。点开才会检查，无需 U 盘。</p>
-<small id="memStateGS"></small> <button id="memDetailGS" type="button" aria-haspopup="dialog">查看详情</button><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
-<article><img class="glyph" alt="" src="/images/gs7-center/subnet.png"><div><h2>DDNS-Go</h2>
-<p>家里的公网地址变了，也能让同一个域名指向新地址。需要自己的域名。</p>
-<small>打开后可查看安装条件。安装后需手动启动。</small></div>
-<button type="button" id="ddnsMarketGS" aria-haspopup="dialog">安装前检查</button></article>
-<article id="uptimeOfferGS" hidden><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2>系统运行时间</h2>
-<p>查看路由器上次开机后运行了多久，无需联网。</p></div><button type="button" id="uptimeMarketGS" aria-haspopup="dialog">查看详情</button></article>
+<div class="marketGridGS" id="devicesGS">
+<article><button class="marketInfoGS" id="memDetailGS" type="button" aria-haspopup="dialog">内存诊断</button>
+<small id="memStateGS"></small><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
+<article><button class="marketInfoGS" id="ddnsInfoGS" type="button" aria-haspopup="dialog">DDNS-Go</button>
+<small>动态域名</small><button type="button" id="ddnsMarketGS" aria-haspopup="dialog">安装前检查</button></article>
+<article id="uptimeOfferGS" hidden><button class="marketInfoGS" id="uptimeInfoGS" type="button" aria-haspopup="dialog">系统运行时间</button>
+<small>开机时长</small><button type="button" id="uptimeMarketGS" aria-haspopup="dialog">查看详情</button></article>
+</div>
+<output class="transferGS" role="status"></output>
 <h2>浏览器面板</h2>
 <p>面板只在这台设备的当前浏览器里显示，不占用路由器空间。</p>
-<div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
-<div id="offersGS"></div>
+<div class="row"><input type="search" id="findGS" placeholder="搜索面板" aria-label="搜索面板"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
+<div id="offersGS" class="marketGridGS"></div>
 </div>
 <div id="manageGS" hidden>
 <article><div class="row"><h2>环境检查</h2><small id="healthGS"></small></div><div id="envGS" class="row"></div></article>

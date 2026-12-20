@@ -30,7 +30,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await ctx.route('**/*', route => {
       const request = route.request(), url = new URL(request.url());
       if (url.href === 'https://zhiisland.github.io/gs7-center/compatibility.json')
-        return route.fulfill({json:{...JSON.parse(read('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'},headers:{'Access-Control-Allow-Origin':'*'}});
+        return route.fulfill({json:require('./market_fixture.cjs'),headers:{'Access-Control-Allow-Origin':'*'}});
       if (url.href === 'https://zhiisland.github.io/gs7-center/catalog.json')
         return route.fulfill({json:JSON.parse(read('docs/catalog.json')),headers:{'Access-Control-Allow-Origin':'*'}});
       if (url.origin + '/' !== base && url.origin + '/' !== base.replace('https:', 'http:')) return route.abort();
@@ -39,7 +39,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDiagnostics,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeSwapInfo,volumeDdnsImport:true,
+          memcheck:'absent',uptimeAsync:1,uptime:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDiagnostics,volumeDdns,volumeDdnsInstall,volumePicker,volumeSetup,volumeSwapInfo,volumeDdnsImport:true,
           ddnsGo:{control:true,state:'absent',upload:true,download:true,freeKiB:6000,requiredKiB:14721}}});
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
         const body=request.postData();
@@ -209,6 +209,21 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await click('#marketGS');
       await page.waitForSelector('#offersGS article');
       await check('market',true);
+      for(const grid of ['#devicesGS','#offersGS']){
+        const tiles=await page.locator(grid+' article').evaluateAll(cards=>cards.map(card=>{
+          const box=card.getBoundingClientRect();
+          return [box.top,box.left,card.querySelector('svg path').getAttribute('d')];
+        }));
+        assert.equal(tiles.length,3);
+        assert.equal(new Set(tiles.map(t=>t[0])).size,1,size+' '+grid+' should fit one row');
+        assert.equal(new Set(tiles.map(t=>t[1])).size,3);
+        assert.equal(new Set(tiles.map(t=>t[2])).size,3);
+      }
+      await page.locator('#offersGS .marketInfoGS').first().click();
+      await page.waitForSelector('#gsModal[open]');
+      assert.match(await page.locator('#gsBody').innerText(),/处理器使用率/);
+      await check('market-detail',true);
+      await click('#gsClose');
       await click('#toolsGS');
       const sizes=page.locator('#spaceGS input');
       assert.ok(!await sizes.first().isVisible());

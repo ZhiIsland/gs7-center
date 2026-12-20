@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const session = 'gs7-center-pages-' + process.pid;
 let base = 'https://zhiisland.github.io/gs7-center/';
+const published=JSON.parse(fs.readFileSync('docs/compatibility.json'));
+const reviewed=require('./market_fixture.cjs');
 const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
 (async () => {
   const browser = await chromium.launch(process.env.GS7_HEADLESS_SHELL?{executablePath:process.env.GS7_HEADLESS_SHELL,headless:true}:{channel:'chrome',headless:true});
@@ -35,7 +37,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     }
     const response = await page.goto(base);
     assert.equal(response.status(),200);
-    await page.waitForSelector('#cards article button');
+    await page.waitForSelector('#availability',{state:'hidden'});
     assert.equal(await page.locator('#cards article').count(),3);
     assert.equal(await page.locator('article').filter({hasText:'内存诊断'}).count(),1);
     assert.doesNotMatch(await page.innerText('body'),/JSON|memcheck.sh/i);
@@ -57,64 +59,88 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       assert.ok((await page.textContent('#hash')).includes(require('node:crypto').createHash('sha256').update(buffer).digest('hex')));
       downloads.push([name,buffer]);
     }
-    await page.click('article button');
-    await shot('pages-detail');
-    await download('plugins/memcheck-1.0.tar.gz');
-    await page.selectOption('#version','1');
-    await download('plugins/memcheck-1.1.tar.gz');
-    await page.keyboard.press('Escape');
     const uptime=page.locator('article').filter({hasText:'系统运行时间'}).locator('button');
-    await uptime.click();
-    assert.match(await page.innerText('#guide'),/选择本地安装包/);
-    await download('plugins/uptime-1.0.tar.gz');
-    await page.selectOption('#version','1');
-    assert.match(await page.innerText('#guide'),/选择本地更新包.*选择本地修复包/);
-    await download('plugins/uptime-1.1.tar.gz');
-    await page.keyboard.press('Escape');
-    await page.click('#panels');
-    assert.equal(await page.locator('article').count(),3);
-    for(const panel of catalog.plugins){
-      await page.fill('#search',panel.id);
+    async function available(id,policy){
+      await page.fill('#search',id);
+      assert.equal(await page.locator('article').count(),1,id);
+      const versions=policy.listed[id]||[];
+      assert.equal(await page.locator('article button').count(),Number(versions.length>0),id);
+      if(!versions.length){
+        assert.match(await page.innerText('article'),/已下架/);
+        return false;
+      }
       await page.click('article button');
-      await download('panels/'+panel.id+'.tar.gz');
-      await page.click('dialog button');
+      return true;
     }
-    await page.click('#devices');
-    for(const width of [390,320]){
-      await page.setViewportSize({width,height:844});
-      if(width===390)await shot('pages-mobile');
-      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      await uptime.click();
+    const sample=fs.readFileSync('docs/plugins/memcheck-1.0.tar.gz');
+    async function packages(policy){
+      await page.waitForSelector('#availability',{state:'hidden'});
+      for(const id of ['memcheck','uptime']){
+        if(!await available(id,policy))continue;
+        if(id==='memcheck')await shot('pages-detail');
+        for(const [index,version] of reviewed.listed[id].entries()){
+          const enabled=policy.listed[id].includes(version);
+          assert.equal(await page.locator('#version option').nth(index).isEnabled(),enabled);
+          if(!enabled)continue;
+          await page.selectOption('#version',String(index));
+          if(id==='uptime')assert.match(await page.innerText('#guide'),index?/选择本地更新包.*选择本地修复包/:/选择本地安装包/);
+          await download('plugins/'+id+'-'+version+'.tar.gz');
+        }
+        await page.keyboard.press('Escape');
+      }
+      await page.click('#panels');
+      assert.equal(await page.locator('article').count(),catalog.plugins.length);
+      for(const panel of catalog.plugins){
+        if(!await available(panel.id,policy))continue;
+        await download('panels/'+panel.id+'.tar.gz');
+        await page.click('dialog button');
+      }
+      await page.click('#devices');
+      for(const width of [390,320]){
+        await page.setViewportSize({width,height:844});
+        if(width===390&&policy===published)await shot('pages-mobile');
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        for(const id of ['uptime','memcheck']){
+          if(!await available(id,policy))continue;
+          assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
+          await page.keyboard.press('Escape');
+        }
+        await page.fill('#search','');
+      }
+      if(!await available('ddns-go',policy))return;
+      const archive='ddns-go_6.18.2_linux_arm64.tar.gz';
+      assert.equal(await page.getAttribute('#asset','href'),'https://github.com/jeessy2/ddns-go/releases/download/v6.18.2/'+archive);
+      assert.ok(await page.isVisible('#official'));
+      assert.ok(!await page.isVisible('#download'));
       assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
-      await page.keyboard.press('Escape');
-      await page.click('article button');
-      assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
+      assert.equal(await page.getAttribute('#checkDns','href'),'dns.html');
+      await shot('pages-ddns');
+      const local='out/ddns-eval/'+archive;
+      const files=[sample,Buffer.alloc(4319464)];
+      if(fs.existsSync(local))files.push(fs.readFileSync(local));
+      const sent=[];
+      const capture=r=>sent.push(r.url());
+      page.on('request',capture);
+      for(const [i,buffer] of files.entries()){
+        await page.setInputFiles('#localPackage',{name:archive,mimeType:'application/gzip',buffer});
+        await page.waitForFunction(text=>document.querySelector('#verdict').textContent.includes(text),['文件大小不符','SHA-256 不符','校验通过 · '+archive][i]);
+      }
+      page.off('request',capture);
+      assert.deepEqual(sent,[]);
+      console.log('DDNS-Go official package',files.length===3?'verified':'fixture only');
       await page.keyboard.press('Escape');
     }
-    await page.locator('article').filter({hasText:'DDNS-Go'}).locator('button').click();
-    const archive='ddns-go_6.18.2_linux_arm64.tar.gz';
-    assert.equal(await page.getAttribute('#asset','href'),'https://github.com/jeessy2/ddns-go/releases/download/v6.18.2/'+archive);
-    assert.ok(await page.isVisible('#official'));
-    assert.ok(!await page.isVisible('#download'));
-    assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
-    assert.equal(await page.getAttribute('#checkDns','href'),'dns.html');
-    await shot('pages-ddns');
-    const local='out/ddns-eval/'+archive;
-    const files=[downloads[0][1],Buffer.alloc(4319464)];
-    if(fs.existsSync(local))files.push(fs.readFileSync(local));
-    const sent=[];
-    const capture=r=>sent.push(r.url());
-    page.on('request',capture);
-    for(const [i,buffer] of files.entries()){
-      await page.setInputFiles('#localPackage',{name:archive,mimeType:'application/gzip',buffer});
-      await page.waitForFunction(text=>document.querySelector('#verdict').textContent.includes(text),['文件大小不符','SHA-256 不符','校验通过 · '+archive][i]);
+    await packages(published);
+    // Exercise every reviewed release offline even during an actual withdrawal.
+    // Never add a synthetic listing to the public Pages check.
+    if(fixture&&Object.entries(reviewed.listed).some(([id,vs])=>vs.some(v=>!published.listed[id]?.includes(v)))){
+      await page.route(base+'compatibility.json',route=>route.fulfill({json:reviewed}));
+      await page.reload();
+      await packages(reviewed);
+      await page.unroute(base+'compatibility.json');
     }
-    page.off('request',capture);
-    assert.deepEqual(sent,[]);
-    console.log('DDNS-Go official package',files.length===3?'verified':'fixture only');
-    await page.keyboard.press('Escape');
     await page.click('#verify');
-    const expected=downloads[0][1],changed=Buffer.from(expected);
+    const expected=sample,changed=Buffer.from(expected);
     changed[0]^=1;
     const requests=[];
     const trace=request=>requests.push(request.url());
@@ -127,6 +153,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     assert.deepEqual(requests,[]);
     if(process.argv.includes('--offline')){
       await page.keyboard.press('Escape');
+      await page.fill('#search','');
       await page.locator('#compat summary').click();
       for(const [key,pattern] of [['model',/GS7 标准版/],['architecture',/ARM 64/],['firmware',/58624/],['center',/0\.1\.0-dev/]]){
         await page.selectOption('#'+key,{index:1});
@@ -137,7 +164,6 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
         await page.selectOption('#'+key,{index:0});
         assert.equal(await page.locator('article button').count(),3);
       }
-      const published=JSON.parse(fs.readFileSync('docs/compatibility.json'));
       let scenario;
       await page.route(base+'compatibility.json',route=>{
         if(scenario==='offline')return route.abort();
@@ -153,20 +179,20 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
         await page.click('#panels');
         assert.equal(await page.locator('article button').count(),0);
       }
-      await simulate({...published,expires:'2000-01-01T00:00:00Z'},/已过期/);
-      await simulate({...published,target:{...published.target,model:'GS7 Pro'}},/不完整/);
-      await simulate({...published,listed:{...published.listed,smartdns:['1.0']}},/不完整/);
-      await simulate({...published,listed:{memcheck:['1.0','1.0']}},/不完整/);
-      await simulate({...published,listed:{'ddns-go':['9.0']}},/不完整/);
-      await simulate({...published,listed:{uptime:['1.2']}},/不完整/);
+      await simulate({...reviewed,expires:'2000-01-01T00:00:00Z'},/已过期/);
+      await simulate({...reviewed,target:{...reviewed.target,model:'GS7 Pro'}},/不完整/);
+      await simulate({...reviewed,listed:{...reviewed.listed,smartdns:['1.0']}},/不完整/);
+      await simulate({...reviewed,listed:{memcheck:['1.0','1.0']}},/不完整/);
+      await simulate({...reviewed,listed:{'ddns-go':['9.0']}},/不完整/);
+      await simulate({...reviewed,listed:{uptime:['1.2']}},/不完整/);
       await simulate('{',/不完整/);
-      await simulate(' '.repeat(4096)+JSON.stringify(published),/不完整/);
+      await simulate(' '.repeat(4096)+JSON.stringify(reviewed),/不完整/);
       await simulate('offline',/无法连接/);
       await page.click('#verify');
       await page.setInputFiles('#localPackage',{name:'local.tar.gz',mimeType:'application/gzip',buffer:expected});
       await page.waitForFunction(()=>document.querySelector('#verdict').textContent.includes('校验通过'));
       await page.keyboard.press('Escape');
-      scenario={...published,listed:{memcheck:['1.0']}};
+      scenario={...reviewed,listed:{memcheck:['1.0']}};
       await page.click('#retry');
       await page.waitForFunction(()=>document.querySelector('#status').textContent==='');
       assert.equal(await page.locator('.unavailable').count(),3);
@@ -183,14 +209,14 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       await page.selectOption('#model',{index:1});
       assert.equal(await page.locator('article').count(),0);
       assert.match(await page.innerText('#notice'),/没有可下载/);
-      scenario={...published,listed:{memcheck:['1.1']}};
+      scenario={...reviewed,listed:{memcheck:['1.1']}};
       await page.reload();
       await page.click('article button');
       assert.match(await page.getAttribute('#download','href'),/memcheck-1\.1\.tar\.gz$/);
       assert.equal(await page.locator('#version option[value="0"]').evaluate(el=>el.disabled),true);
       await page.keyboard.press('Escape');
       for(const version of ['1.0','1.1']){
-        scenario={...published,listed:{uptime:[version]}};
+        scenario={...reviewed,listed:{uptime:[version]}};
         await page.reload();
         await uptime.click();
         assert.equal(await page.getAttribute('#download','href'),'plugins/uptime-'+version+'.tar.gz');
@@ -198,13 +224,16 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
         assert.equal(await page.inputValue('#version'),version.slice(-1));
         await page.keyboard.press('Escape');
       }
-      scenario=published;
+      scenario={...reviewed,listed:{}};
+      await page.reload();
+      await packages(scenario);
+      scenario=reviewed;
       await page.reload();
       await page.waitForSelector('article button');
       assert.equal(await page.locator('article button').count(),3);
       const now=new Date('2026-12-20T10:00:00Z');
       await page.clock.install({time:now});
-      scenario={...published,expires:'2026-12-20T10:01:00Z'};
+      scenario={...reviewed,expires:'2026-12-20T10:01:00Z'};
       await page.reload();
       await page.click('article button');
       assert.ok(await page.isVisible('#download'));

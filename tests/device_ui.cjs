@@ -27,7 +27,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   const script=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V1)'],{cwd:root}).toString();
   const script11=require('node:child_process').execFileSync('python3',['-B','-c','import sys;sys.path.insert(0,"tools");import plugin_sdk;sys.stdout.buffer.write(plugin_sdk.UPTIME_V11)'],{cwd:root}).toString();
   let version='1.0',onlineBytes,mem='1.1';
-  const published={...JSON.parse(read('docs/compatibility.json')),expires:'2099-01-01T00:00:00Z'};
+  const published=require('./market_fixture.cjs');
   let policy=published;
   const pages=[],listing='compatibility.json',archive='plugins/uptime-1.1.tar.gz';
   await ctx.route('**/*',async route=>{
