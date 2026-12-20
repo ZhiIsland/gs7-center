@@ -27,7 +27,7 @@
 | P1-01 复用基线打包 | 已完成离线检查 | 固件提交 4baa11c 与此前样本对比，文件内容、路径、属主和权限无差异，7 条路径仅修改时间变化 |
 | P1-02 独立构建 | 本地与云端均已集成，差异待复核 | 本地新卷复用工具，云端重新构建工具。[工作流](https://github.com/ZhiIsland/gs7-firmware/actions/runs/50503831042)通过。两份本地基线内核和 17 个文件有差异，不能认定字节一致 |
 | P1-03 恢复能力 | [校验工具](https://github.com/ZhiIsland/gs7-firmware/commit/efbc14a)已用官方两个 ZIP 与 TRX 验证，损坏副本被拒绝，实机待测 | [官方文件核对](https://github.com/ZhiIsland/gs7-firmware/blob/main/docs/recovery.md)只能证明文件来源。测试设备恢复结果对应 M01 |
-| P1-04 授权边界 | 组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
+| P1-04 授权边界 | [链接关系已核对](https://github.com/ZhiIsland/gs7-firmware/blob/d3de6ac/docs/distribution-review.md)，组合分发待核 | [D10](decisions.md) 仅覆盖独立原创部分。需逐文件审查 httpd 集成、链接库、预编译组件与源码交付方式 |
 
 ## 并行开发
 
@@ -37,6 +37,7 @@ P1 的两次集成固定使用中心 c1907f9，以便比较构建差异。下列
 |---|---|---|
 | P2-01 手机布局与监控恢复 | 模拟通过，待 M03 | tests/responsive.cjs 检查两列与三列切换、五个弹窗、采样超时后恢复。tests/ui.cjs 验证原厂页面模板下的菜单、状态栏和退出回调，顶栏内容和设备响应为模拟数据 |
 | P3-01 内存诊断互斥和回收 | 主机通过，待 M05 | tests/package_lock.py 检查跨进程读写、拒绝重复运行及运行中卸载。tests/runner.py 检查超时、信号恢复、直接子进程回收和重试。原厂 httpd 仍同步等待 |
+| P3-02 子进程限制和异步原型 | ARM64 隔离测试通过，待 M05 | tests/runner.py 检查 Linux 执行限制。tests/memory_job.sh 验证非特权进程独立轮询和超时回收，未替换同步接口 |
 | P4-01 设备插件管理和修复 | 模拟、主机及 ARM64 已测，待 M04、M05 | 中心工具展示状态与校验结果。tests/package_repair.py 覆盖同版内容修复及失败回退，不含跨版升级 |
 | P4-02 插件清单和安装进度 | 离线集成与模拟通过 | [SDK v1](../reference/plugin-sdk.md) 打包、解码、拒绝不兼容包。tests/ui.cjs 验证安装修复、下载字节、提交等待和重试 |
 | P4-03 版本切换中断 | [离线集成](https://github.com/ZhiIsland/gs7-firmware/blob/38df76b/docs/validation.md)、进程退出和模拟响应丢失通过，待 M05 | tests/package_upgrade.py 在升级与回退各 7 个位置退出并检查重试、活动文件和残留清理。tests/ui.cjs 模拟设备已写入但回复丢失，刷新前禁用重复操作 |
@@ -47,8 +48,10 @@ P1 的两次集成固定使用中心 c1907f9，以便比较构建差异。下列
 | P6-02 空间估算 | 单元及模拟通过，待 M08 | tests/space.cjs 验证无快照、容量边界、差额和输入校验 |
 | P6-03 外置插件目录保护 | 仅主机模拟，待 M07 | tests/volume_guard.py 对照两次采样，拒绝掉盘、错盘和目录替换，不接入启动 |
 | P6-04 外置卷只读探测 | ARM64 容器原型通过，待 M07 | tests/volume_probe.py 在 tmpfs 上核对挂载表、卷标记、权限与余量，验证目录替换及模拟超时后重试。未接入启动或测试真实掉盘 |
+| P6-05 挂载变化 | ARM64 模拟通过，待 M07 | tests/volume_probe.py 覆盖挂载 ID 变化、叠加挂载和最后一次容量查询中目录丢失 |
 | P7-02 实例监管 | 断网容器原型通过，待 M09 | tests/ddns_lifecycle.py 和 tests/ddns_supervisor.py 验证重复启动、限次重启及停止隔离。仅支持测试配置 |
 | P7-03 回环服务验证 | 隔离容器通过，待 M09 | tests/ddns_mock.py 断网对照组无请求。仅在测试容器内映射联网探测域名后，原版客户端向本地模拟服务提交 A 记录请求并识别 HTTP 200 与 503。未更新真实域名 |
+| P7-04 回调恢复 | 断网容器回环通过，待 M09 | 同一进程两秒轮询中先收到 503 再收到 200，未测试默认间隔或 WAN 重连 |
 
 P2-01 和 P3-01 共用[并行开发检查](../reference/build.md)。本地已验证原生 ARM64 Alpine 接口与原厂模板两个可选项，另行通过目标 SDK 容器回归。未更换 P1 的整机编译工具链。
 

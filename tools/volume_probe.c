@@ -26,6 +26,7 @@ struct request {
 struct sample {
     unsigned int mount_id;
     ino_t root, marker, plugins, plugin;
+    int held[4];
 };
 
 static int component(const char *s) {
@@ -67,6 +68,19 @@ static int has_rw(const char *options) {
     return !strncmp(options,"rw,",3) || !strcmp(options,"rw");
 }
 
+/* A new mount can cover a previously checked directory without changing
+ * the original volume's mount ID. Ignore unrelated sibling plugins. */
+static int covers_target(const char *path, const struct request *r) {
+    size_t len=strlen(r->mount);
+    if (strncmp(path,r->mount,len) || path[len]!='/') return 0;
+    path+=len+1;
+    if (!strcmp(path,".gs7-volume-id") || !strcmp(path,"gs7-plugins")) return 1;
+    if (strncmp(path,"gs7-plugins/",12)) return 0;
+    path+=12;
+    len=strlen(r->plugin);
+    return !strncmp(path,r->plugin,len) && (!path[len] || path[len]=='/');
+}
+
 /* Accept only one exact filesystem root at the registered name. The input
  * alphabet excludes characters escaped in mountinfo, including whitespace. */
 static unsigned int mount_id(const struct request *r) {
@@ -85,6 +99,7 @@ static unsigned int mount_id(const struct request *r) {
         path=strtok_r(NULL," ",&cursor);
         options=strtok_r(NULL," ",&cursor);
         if (!dev || !root || !path || !options) goto bad;
+        if (covers_target(path,r)) goto bad;
         if (strcmp(path,r->mount)) continue;
         if (found || strcmp(dev,r->device) || strcmp(root,"/") || !has_rw(options) ||
             !decimal(id,&parsed) || !parsed || parsed>UINT_MAX) goto bad;
@@ -106,14 +121,24 @@ bad:
 
 static int same_mount(int fd, unsigned int id) {
     char path[64], line[256];
-    unsigned int value=0;
+    int found=0;
     snprintf(path,sizeof(path),"/proc/self/fdinfo/%d",fd);
     FILE *f=fopen(path,"re");
     if (!f) return 0;
-    while (fgets(line,sizeof(line),f))
-        if (sscanf(line,"mnt_id: %u",&value)==1) break;
+    while (fgets(line,sizeof(line),f)) {
+        char *end=strchr(line,'\n'), *field;
+        uint64_t value;
+        if (!end) { found=0; break; }
+        if (strncmp(line,"mnt_id:",7)) continue;
+        *end=0;
+        field=line+7;
+        field+=strspn(field," \t");
+        if (found || !decimal(field,&value) || value!=id) { found=0; break; }
+        found=1;
+    }
+    if (ferror(f)) found=0;
     fclose(f);
-    return value==id;
+    return found;
 }
 
 #define DIRECTORY (O_RDONLY|O_DIRECTORY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC)
@@ -144,13 +169,13 @@ static int inspect_fd(int fd, const struct request *r, unsigned int id,
         !faccessat(fd,".",R_OK|W_OK|X_OK,AT_EACCESS);
 }
 
-static int sample_volume(const struct request *r, struct sample *s) {
+static int sample_volume(const struct request *r, struct sample *s, int check_space) {
     int root=-1, marker=-1, content=-1, plugins=-1, plugin=-1, ok=0;
     struct statvfs space;
     char value[66], descriptor[64];
     size_t length=strlen(r->marker);
     unsigned int id=mount_id(r);
-    if (!id) return 0;
+    if (!id) goto done;
     s->mount_id=id;
     root=open_root(r->mount);
     if (!inspect_fd(root,r,id,0,&s->root)) goto done;
@@ -165,23 +190,39 @@ static int sample_volume(const struct request *r, struct sample *s) {
     if (!inspect_fd(plugins,r,id,0,&s->plugins)) goto done;
     plugin=openat(plugins,r->plugin,DIRECTORY);
     if (!inspect_fd(plugin,r,id,0,&s->plugin)) goto done;
-    if (fstatvfs(plugin,&space) || (space.f_flag&ST_RDONLY) || !space.f_frsize ||
-        space.f_bavail>space.f_blocks) goto done;
-    uint64_t blocks=r->budget/space.f_frsize + (r->budget%space.f_frsize!=0);
-    ok=space.f_bavail>=blocks && mount_id(r)==id;
+    if (check_space) {
+        if (fstatvfs(plugin,&space) || (space.f_flag&ST_RDONLY) || !space.f_frsize ||
+            space.f_bavail>space.f_blocks) goto done;
+        uint64_t blocks=r->budget/space.f_frsize + (r->budget%space.f_frsize!=0);
+        if (space.f_bavail<blocks) goto done;
+    }
+    ok=mount_id(r)==id;
 done:
-    if (plugin>=0) close(plugin);
-    if (plugins>=0) close(plugins);
     if (content>=0) close(content);
-    if (marker>=0) close(marker);
-    if (root>=0) close(root);
+    /* Pin inodes and mount objects across samples to prevent ID reuse. */
+    s->held[0]=root;
+    s->held[1]=marker;
+    s->held[2]=plugins;
+    s->held[3]=plugin;
     return ok;
 }
 
 static int inspect(const struct request *r) {
-    struct sample a, b;
-    return sample_volume(r,&a) && sample_volume(r,&b) && a.mount_id==b.mount_id &&
-           a.root==b.root && a.marker==b.marker && a.plugins==b.plugins && a.plugin==b.plugin;
+    struct sample samples[3], *a=&samples[0];
+    int n=0, ok=1;
+    /* Resolve once more after the second potentially slow capacity call.
+     * A stale fd can still be readable after its path has disappeared. */
+    while (n<3 && ok) {
+        struct sample *b=&samples[n];
+        ok=sample_volume(r,b,n<2) && a->mount_id==b->mount_id &&
+           a->root==b->root && a->marker==b->marker &&
+           a->plugins==b->plugins && a->plugin==b->plugin;
+        n++;
+    }
+    for (int i=0;i<n;i++)
+        for (int j=0;j<4;j++)
+            if (samples[i].held[j]>=0) close(samples[i].held[j]);
+    return ok;
 }
 
 static long long now_ms(void) {

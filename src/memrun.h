@@ -12,6 +12,23 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+
+/* Child only. Preserve stricter inherited limits and never raise a ceiling. */
+static int gs_mem_limit(int resource,rlim_t ceiling){
+ struct rlimit r;
+ if(getrlimit(resource,&r))return -1;
+ if(r.rlim_cur>ceiling)r.rlim_cur=ceiling;
+ r.rlim_max=r.rlim_cur;
+ return setrlimit(resource,&r);
+}
+
+static int gs_mem_restrict(void){
+ return prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL)||
+        gs_mem_limit(RLIMIT_CORE,0)||gs_mem_limit(RLIMIT_FSIZE,0)||
+        gs_mem_limit(RLIMIT_NOFILE,32)||gs_mem_limit(RLIMIT_AS,32UL*1024*1024);
+}
 #endif
 
 /* Only for the pinned, verified script. This is not a shell sandbox. */
@@ -55,6 +72,10 @@ static void gs_mem_child(int fd,int output,long limit){
  {
   for(i=3;i<limit;i++)if(close(i)<0&&errno!=EBADF)_exit(126);
  }
+#ifdef __linux__
+ /* Apply after closing inherited descriptors using the original limit. */
+ if(gs_mem_restrict())_exit(126);
+#endif
  memset(&def,0,sizeof(def));
  def.sa_handler=SIG_DFL;
  sigemptyset(&def.sa_mask);

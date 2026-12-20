@@ -132,6 +132,84 @@ cc -std=c11 -Wall -Wextra -Werror -O2 -DDELAY=6000000 -o stalled simulate.c
 expect 124 ./stalled "$mnt" "$dev" "$token" demo 1 0
 standard 0
 echo "PASS replacement between samples, isolated timeout and retry"
+
+# Only this test build substitutes snapshots of procfs. No mount operations.
+# After the final fstatvfs, the probe must reject stale path or mount state.
+cat > snapshots.c <<'SNAPSHOTS'
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <string.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+static int sampled;
+static int count_space(int fd,struct statvfs *space) {
+    int rc=fstatvfs(fd,space);
+    if (++sampled==2 && !access("/tmp/drop-path",F_OK)) {
+        /* Test driver renames the path, leaving the open directory usable. */
+        if (write(1,"ready\n",6)!=6) return -1;
+        usleep(400000);
+    }
+    return rc;
+}
+static FILE *snapshot(const char *name,const char *mode) {
+    if (sampled==2 && !strcmp(name,"/proc/self/mountinfo"))
+        return fopen("/tmp/last-mountinfo",mode);
+    if (!strncmp(name,"/proc/self/fdinfo/",18) && !access("/tmp/fdinfo",F_OK))
+        return fopen("/tmp/fdinfo",mode);
+    return fopen(name,mode);
+}
+#define fstatvfs count_space
+#define fopen snapshot
+#include "probe.c"
+SNAPSHOTS
+cc -std=c11 -Wall -Wextra -Werror -O2 -o snapshots snapshots.c
+snapshot() {
+    expect "$1" ./snapshots "$mnt" "$dev" "$token" demo 1 0
+}
+awk '$5=="/fixtures"' /proc/self/mountinfo > snapshot-row
+mount_id=$(awk '{print $1}' snapshot-row)
+cp snapshot-row last-mountinfo
+snapshot 0
+awk '{$1+=1;print}' snapshot-row > last-mountinfo
+snapshot 1
+: > last-mountinfo
+snapshot 1
+rm last-mountinfo
+snapshot 1
+awk '{$6="ro";print}' snapshot-row > last-mountinfo
+snapshot 1
+for cover in "$mnt" "$mnt/.gs7-volume-id" "$mnt/gs7-plugins" "$plugin" "$plugin/nested" "$plugin-sibling"; do
+    awk -v path="$cover" '{print; $1+=1; $5=path; print}' snapshot-row > last-mountinfo
+    if [ "$cover" = "$plugin-sibling" ]; then snapshot 0; else snapshot 1; fi
+done
+cp snapshot-row last-mountinfo
+printf 'mnt_id:\t%s\n' "$mount_id" > fdinfo
+snapshot 0
+printf 'mnt_id:\t%s\n' "$mount_id" >> fdinfo
+snapshot 1
+printf 'mnt_id:\t%sbad\n' "$mount_id" > fdinfo
+snapshot 1
+printf 'mnt_id:\t%s\n' "$((mount_id+1))" > fdinfo
+snapshot 1
+: > fdinfo
+snapshot 1
+rm fdinfo
+: > drop-path
+./snapshots "$mnt" "$dev" "$token" demo 1 0 > /tmp/last-ready &
+pid=$!
+for n in $(seq 1 50); do
+    test -s /tmp/last-ready && break
+    sleep 0.01
+done
+test -s /tmp/last-ready
+mv "$plugin" "$plugin.held"
+rc=0
+wait "$pid" || rc=$?
+test "$rc" = 1
+test ! -e "$plugin"
+mv "$plugin.held" "$plugin"
+standard 0
+echo "PASS injected mount ID, stacked and nested mounts, stale fdinfo, late path loss"
 '''
 
 container = subprocess.check_output([

@@ -36,7 +36,7 @@
 
 [上游 v6.18.2](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2) 已做 Linux ARM64 静态检查及隔离容器启动观察。未接入安装、配置或真实 DNS 更新。不得将现有内存诊断执行路径扩展为常驻服务。
 
-`tests/ddns_mock.py` 以原版 `-noweb` 客户端验证[自定义回调](https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143)。断网对照组停在联网检查。仅在两个测试容器内将探测域名解析到回环后，客户端读取模拟 IPv4 地址并提交 A 记录请求，分别记录 HTTP 200 成功和 503 失败。回调结果不能证明权威 DNS 记录已生效。
+`tests/ddns_mock.py` 以原版 `-noweb` 客户端验证[自定义回调](https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143)。断网对照组停在联网检查。仅在三个测试容器内将探测域名解析到回环后，客户端读取模拟 IPv4 地址并提交 A 记录请求，分别记录 HTTP 200 成功和 503 失败。恢复组将轮询间隔缩至 2 秒，同一进程在收到 503 后重新读取地址，再次提交相同记录并收到 200。没有模拟真实 WAN 重连。回调结果不能证明权威 DNS 记录已生效。
 
 断网容器中，同一配置可以启动两个上游实例，YAML 损坏后进程仍可能存活。`tests/ddns_supervisor.sh` 仅用于测试，限制同一把锁下的实例数量，退出后最多重试一次。监管进程异常退出时子进程持锁至退出，未实现接管。配置检查仅接受测试用空映射，实际服务需要独立校验配置和 DNS 更新结果。
 

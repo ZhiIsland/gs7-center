@@ -54,6 +54,24 @@ int main(void) {
     sigaddset(&initial, SIGUSR1);
     assert(sigprocmask(SIG_SETMASK, &initial, NULL) == 0);
     check("echo 300 150 50 20\n", 1, 0);
+#ifdef __linux__
+    /* Verify the exec'd shell, not just the pre-exec helper. */
+    check("test \"$(ulimit -n)\" -le 32 && test \"$(ulimit -c)\" = 0 && "
+          "test \"$(ulimit -f)\" = 0 && test \"$(ulimit -v)\" -le 32768 && "
+          "grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status && echo 300 150 50 20\n", 1, 0);
+    struct rlimit parent;
+    assert(getrlimit(RLIMIT_NOFILE,&parent)==0 && parent.rlim_cur==limit.rlim_cur);
+    pid_t probe=fork();
+    assert(probe>=0);
+    if(!probe){
+        struct rlimit low={16,16};
+        assert(!setrlimit(RLIMIT_NOFILE,&low));
+        check("test \"$(ulimit -n)\" = 16 && echo 300 150 50 20\n", 1, 0);
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(probe,&status,0)==probe && WIFEXITED(status) && WEXITSTATUS(status)==0);
+#endif
     check("echo 300 150 50 20; exit 7\n", 0, 0);
     check("echo 300 150 50\n", 0, 0);
     check("printf '%100d' 1\n", 0, 0);

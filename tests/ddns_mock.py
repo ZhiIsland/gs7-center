@@ -3,7 +3,9 @@
 Uses the same cached ARM64 Alpine image, verified file hashes, network=none,
 unprivileged user, tmpfs and forced cleanup as ddns_runtime.py. First run the
 offline control. In separate containers add one hosts entry for the upstream
-connectivity check and exercise a successful response and a simulated error.
+connectivity check and exercise success, failure and a same-process retry.
+Only the retry case shortens the polling interval. This simulates callback
+service recovery, not a WAN reconnect or a change in DNS propagation.
 Reference: https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143
 An empty request body selects GET. No authoritative DNS records are involved.
 """
@@ -56,10 +58,15 @@ serve() {
                 '18080 GET /ip') event=source; body='192.0.2.42' ;;
                 '18081 GET /update?record=A&domain=router.example.invalid&ip=192.0.2.42')
                     event=callback; body=mock-updated
-                    if test "$scenario" = ERROR && test -f client-active; then
+                    if test -f client-active; then
+                        case "$scenario" in
+                            ERROR) event=callback-error ;;
+                            RECOVERY) grep -qx callback-error events || event=callback-error ;;
+                        esac
+                    fi
+                    if test "$event" = callback-error; then
                         status='503 Service Unavailable'
                         body=mock-failed
-                        event=callback-error
                     fi ;;
                 *) event=unexpected; body=error; status='400 Bad Request' ;;
             esac
@@ -100,7 +107,11 @@ if test "$scenario" != CONTROL; then
     grep -Eq '^127\.0\.0\.1[[:space:]]+alidns\.aliyuncs\.com$' /etc/hosts
 fi
 
-./ddns-go -noweb -c /run/config.yaml </dev/null > client.log 2>&1 &
+success='Successfully called Callback! Domain: router.example.invalid, IP: 192.0.2.42, Response body: mock-updated'
+failure='Callback调用失败, 异常信息: Response body: mock-failed, Response status code: 503'
+set -- -noweb -c /run/config.yaml
+if test "$scenario" = RECOVERY; then set -- "$@" -f 2; fi
+./ddns-go "$@" </dev/null > client.log 2>&1 &
 client=$!
 for sample in $(seq 1 33); do
     sleep 0.2
@@ -108,7 +119,11 @@ for sample in $(seq 1 33); do
     kill -0 "$source_pid" "$callback_pid"
     # 18080/18081 decimal are 46A0/46A1 in /proc/net/tcp.
     awk '$4=="0A" && $2!~/^0100007F:46A[01]$/ {exit 1}' /proc/net/tcp /proc/net/tcp6
-    if grep -q '^callback' events && grep -q 'Callback' client.log; then break; fi
+    if test "$scenario" = RECOVERY; then
+        if grep -Fq "$success" client.log; then break; fi
+    elif grep -q '^callback' events && grep -q 'Callback' client.log; then
+        break
+    fi
 done
 kill -TERM "$client"
 status=0
@@ -133,13 +148,24 @@ case "$scenario" in
         echo 'OBSERVED control: upstream connectivity check blocked. Zero IP or callback requests.' ;;
     SUCCESS)
         test "$(cat events)" = "$(printf 'source\ncallback')"
-        grep -Fq 'Successfully called Callback! Domain: router.example.invalid, IP: 192.0.2.42, Response body: mock-updated' client.log
+        grep -Fq "$success" client.log
         echo 'PASS client submitted GET A router.example.invalid 192.0.2.42, HTTP 200' ;;
     ERROR)
         test "$(cat events)" = "$(printf 'source\ncallback-error')"
-        grep -Fq 'Callback调用失败, 异常信息: Response body: mock-failed, Response status code: 503' client.log
+        grep -Fq "$failure" client.log
         if grep -Fq 'Successfully called Callback!' client.log; then exit 1; fi
         echo 'PASS client reported failed callback with HTTP 503 and mock-failed' ;;
+    RECOVERY)
+        test "$(cat events)" = "$(printf 'source\ncallback-error\nsource\ncallback')" || {
+            echo 'FAIL expected two IP reads and callback responses 503 then 200' >&2
+            exit 1
+        }
+        awk -v bad="$failure" -v good="$success" '
+            index($0,bad) {failed=NR}
+            index($0,good) {succeeded=NR}
+            END {exit !(failed && succeeded>failed)}
+        ' client.log
+        echo "PASS same client retried HTTP 503 then 200 (-f 2), no extra TCP listeners in $sample samples" ;;
 esac
 """
 
@@ -151,7 +177,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         binary = ddns_runtime.executable(args.archive, args.checksums)
-        for scenario in ('CONTROL', 'SUCCESS', 'ERROR'):
+        for scenario in ('CONTROL', 'SUCCESS', 'ERROR', 'RECOVERY'):
             probe = PROBE.replace('scenario=CONTROL', 'scenario=' + scenario, 1)
             ddns_runtime.run(binary, probe=probe, loopback_probe=scenario != 'CONTROL')
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

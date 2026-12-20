@@ -6,6 +6,7 @@
 |---|---|---|
 | python3 tests/handbook.py、catalog.py、storage.py、api.py（均在 tests 下） | 中心仓 GitHub Actions 和本机 | 文档链接、目录一致性、外置路径检查、临时目录 C 接口测试 |
 | python3 tests/package_lock.py、python3 tests/runner.py | 中心仓 GitHub Actions 和本机 | 多进程互斥、异常退出重试、超时和直接子进程回收 |
+| sh tests/memory_job.sh | 非 root Linux，需要 cc、OpenSSL 开发库和 timeout | 临时目录运行固定诊断，验证轮询、互斥、超时回收和重试。root 仅验证拒绝启动 |
 | node tests/responsive.cjs | 中心仓 x86 CI 和本机 Chrome | 无需固件，模拟不同容器宽度和采样中断 |
 | python3 -B tools/test_check_recovery.py | 固件仓 GitHub Actions 和本机 | 使用合成文件验证恢复工具的判定逻辑 |
 | python3 tests/integration.py | 固件仓 GitHub Actions 和本机 | 子模块指针、合成页面注入和脚本语法 |
@@ -43,7 +44,7 @@ python3 -B tests/ddns_mock.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 
 脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。
 
-`tests/ddns_mock.py` 在三个独立的 `--network=none` 容器内运行。对照组应等待联网，客户端未发出 IP 或回调请求。另两组仅在容器内将 `alidns.aliyuncs.com` 映射到 `127.0.0.1`，检查客户端从回环服务取得 `192.0.2.42`，向本地回调提交 `router.example.invalid` 的 A 记录请求，并正确记录 HTTP 200 成功和 503 失败。以上检查不访问真实 DNS 服务，也不修改宿主机 hosts。
+`tests/ddns_mock.py` 在四个独立的 `--network=none` 容器内运行。对照组应等待联网，客户端未发出 IP 或回调请求。另三组仅在容器内将 `alidns.aliyuncs.com` 映射到 `127.0.0.1`，检查客户端从回环服务取得 `192.0.2.42`，向本地回调提交 `router.example.invalid` 的 A 记录请求，并正确记录 HTTP 200 成功和 503 失败。恢复组使用 `-f 2`，检查同一进程先收到 503、下一轮收到 200，未验证默认 300 秒间隔。以上检查不访问真实 DNS 服务，也不修改宿主机 hosts。
 
 将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
 
