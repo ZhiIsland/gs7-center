@@ -64,7 +64,7 @@ def check(root):
     assert site.downloads == [(True, 'plugins/'+bundle.name, bundle.name),(True, DEVICE, package.name)], 'unexpected market download'
     label = ' '.join(' '.join(site.labels).split())
     assert re.search(r'内存诊断\s*v1\.0\b', label), 'wrong market version'
-    assert re.findall(r'(\d+)\s*字节', label) == sizes + [str(bundle.stat().st_size)], 'wrong published byte count'
+    assert re.findall(r'(\d+)\s*字节', label) == [str(bundle.stat().st_size)] + sizes, 'wrong published byte count'
     center = (root/'src/center.js').read_text(encoding='utf-8')
     urls = re.findall(r"""\bconst\s+packageURL\s*=\s*['"]([^'"]+)['"]""", center)
     assert urls == ['https://zhiisland.github.io/gs7-center/' + DEVICE], 'wrong installer URL'
