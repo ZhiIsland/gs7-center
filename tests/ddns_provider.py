@@ -1,4 +1,4 @@
-"""Pinned ddns-go v6.18.2 against loopback Cloudflare and DNSPod HTTPS fixtures.
+"""Pinned ddns-go releases against loopback Cloudflare and DNSPod HTTPS fixtures.
 
 Requires local Go 1.20+ (standard library only), the cached gs7-dev:arm64 image
 and pinned release inputs used by ddns_service.py. No online dependencies.
@@ -7,6 +7,8 @@ container. Success means the client made the expected requests only.
 --sustained exercises DNSPod retry, stable address, and changed address in
 separate processes using the default interval and no external network.
 --restart verifies bounded recovery and fresh provider writes after client exits.
+--upgrade exercises v6.18.2 → v6.18.3 → v6.18.2 on internal storage,
+using out/ddns-next alongside out/ddns-eval. Can combine with --restart.
 --usb uses the volume worker on mock storage, with no internal client.
 """
 import argparse
@@ -293,6 +295,32 @@ tar -xf -
 cc -Wall -Wextra -Werror -std=c11 -Os -I/src '-DGS_HOME="/tmp/test-center"' /installer.c -lcrypto -o ctl
 ./ctl install < client
 ./ctl configure < config | grep -q '"state":"configured"'
+check_client(){
+    cmp "$1" test-center/ddns-go/client
+    cmp "$2" test-center/ddns-go/service.json
+    test "$(stat -c '%u:%a' test-center/ddns-go/service.json)" = 0:600
+    ./ctl status | grep -q '"state":"stopped".*"settings":"ready"'
+}
+upgrade(){
+    if test "$UPGRADE" = 1; then
+        check_client client "$1"
+        ./ctl upgrade < next
+        check_client next "$1"
+    fi
+}
+rollback(){
+    if test "$UPGRADE" = 1; then
+        check_client next "$1"
+        ./ctl rollback
+        check_client client "$1"
+        echo "PASS upgraded and rolled back, original client and $1 settings intact"
+    fi
+}
+only_fixture(){
+    # Both TCP families are visible even though the fixture listens only on IPv4.
+    awk '$4=="0A" {if ($2!="0100007F:01BB") bad=1; count++}
+         END {exit (bad || count!=1)}' /proc/net/tcp /proc/net/tcp6
+}
 ./fixture &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
@@ -313,6 +341,7 @@ await_success(){
     for attempt in $(seq 1 40); do
         result=$(./ctl status)
         if echo "$result" | grep -Eq '^\{"ok":true,"state":"running","dnsVerified":false,"startSource":"manual","retries":[012],"activity":5,"lastSuccess":[1-9][0-9]*\}$'; then
+            only_fixture
             return 0
         fi
         sleep .1
@@ -323,8 +352,10 @@ await_success(){
 await_file ready
 if test -n "$SCENARIO"; then
     ./ctl configure < pod | grep -q '"state":"configured"'
+    upgrade pod
     ./ctl start | grep -q '"state":"running"'
     await_file write-1
+    only_fixture
     sleep 1
     client_pid(){ awk '$1=="Uid:"&&$2==48731 {split(FILENAME,p,"/");print p[3]}' /proc/[0-9]*/status; }
     pid=$(client_pid)
@@ -376,7 +407,12 @@ if test -n "$SCENARIO"; then
             ./ctl status | grep -q '"startSource":"manual","retries":2,"exitReason":"exhausted"'
         fi
         test "$(sha256sum "$settings")" = "$digest"
-        ./ctl configure < pod | grep -q '"state":"configured"'
+        if test "$UPGRADE" = 1; then
+            cmp next test-center/ddns-go/client
+            cmp pod "$settings"
+        else
+            ./ctl configure < pod | grep -q '"state":"configured"'
+        fi
         if test -n "${mnt:-}"; then
             run 1 ddns-start ddns-go
             test ! -e test-center/ddns-go/client
@@ -394,6 +430,7 @@ if test -n "$SCENARIO"; then
         kill -0 "$server"
         test -z "$(client_pid)"
         test ! -e poll-5
+        rollback pod
         ./ctl clear | grep -q '"state":"cleared"'
         ./ctl remove
         echo "PASS two automatic restarts, fresh DNSPod updates, retry limit, unlocked settings and manual recovery"
@@ -427,14 +464,18 @@ if test -n "$SCENARIO"; then
         test "$(stamp "$after")" -gt "$(stamp "$before")"
     fi
     ./ctl stop | grep -q '"state":"stopped"'
+    rollback pod
     ./ctl clear | grep -q '"state":"cleared"'
     ./ctl remove
     echo "PASS default interval $SCENARIO"
     exit 0
 fi
+upgrade config
 for marker in step-4 step-8 step-11 step-14; do
     if test "$marker" = step-11; then
+        rollback config
         ./ctl configure < pod | grep -q '"state":"configured"'
+        upgrade pod
     fi
     ./ctl start | grep -q '"state":"running"'
     await_file "$marker"
@@ -443,6 +484,7 @@ for marker in step-4 step-8 step-11 step-14; do
     ./ctl status | grep -q '"state":"stopped"'
 done
 kill -0 "$server"
+rollback pod
 ./ctl clear | grep -q '"state":"cleared"'
 ./ctl remove
 echo "PASS ARM64 ddns-go loopback HTTPS, Cloudflare POST/PUT and DNSPod Create/Modify"
@@ -450,9 +492,15 @@ echo "PASS all four writes reported activity 5, positive lastSuccess and unverif
 """
 
 
-def archive():
+def archive(upgrade=False):
     cache = ROOT / 'out/ddns-eval'
     client = ddns_runtime.executable(cache / ddns_runtime.ARCHIVE, cache / 'checksums.txt')
+    files = [('client', client)]
+    if upgrade:
+        cache = ROOT / 'out/ddns-next'
+        candidate = ddns_runtime.executable(cache / ddns_runtime.NEXT_ARCHIVE,
+                                            cache / 'checksums.txt', upgrade=True)
+        files.append(('next', candidate))
     settings = build_config('router.example.invalid', 'Test-A_9' * 5)
     pod = build_dnspod('router.example.invalid', '8123456', 'Test09AB' * 4)
     with tempfile.TemporaryDirectory() as work:
@@ -465,7 +513,7 @@ def archive():
         fixture = (Path(work) / 'fixture').read_bytes()
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode='w') as tar:
-        for name, payload in [('fixture', fixture), ('config', settings), ('pod', pod), ('client', client)]:
+        for name, payload in [('fixture', fixture), ('config', settings), ('pod', pod), *files]:
             member = tarfile.TarInfo(name)
             member.mode = 0o500 if name == 'fixture' else 0o600
             member.size = len(payload)
@@ -509,7 +557,7 @@ echo 'Using verified USB pool with simulated mount identity'
     return probe
 
 
-def run(payload, scenario, usb=False):
+def run(payload, scenario, usb=False, upgrade=False):
     hosts = ['--add-host=' + name + ':127.0.0.1'
              for name in ('alidns.aliyuncs.com', 'api.ipify.org', 'api.cloudflare.com', 'dnsapi.cn')]
     extra = ['--tmpfs=/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,mode=0700',
@@ -520,7 +568,8 @@ def run(payload, scenario, usb=False):
            '--security-opt=no-new-privileges', '--pids-limit=64', '--memory=192m',
            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=96m,mode=1777',
            '--tmpfs=/rom/etc/ssl/certs:rw,noexec,nosuid,nodev,size=1m,mode=0755',
-           '-e', 'SCENARIO=' + scenario, *hosts, '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
+           '-e', 'UPGRADE=' + str(int(upgrade)), '-e', 'SCENARIO=' + scenario, *hosts,
+           '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
            '-v', str(ROOT/'src')+':/src:ro', *extra, 'gs7-dev:arm64', 'sh', '-ec', usb_probe() if usb else PROBE]
     cid = subprocess.check_output(cmd, text=True, timeout=120).strip()
     try:
@@ -534,13 +583,15 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--restart', action='store_true', help='test client recovery, retry limit and manual restart')
     modes.add_argument('--sustained', action='store_true', help='test one default 300-second cycle in three parallel containers')
-    parser.add_argument('--usb', action='store_true', help='start via the volume worker with no internal executable')
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument('--upgrade', action='store_true', help='exercise upgrade and rollback with both pinned clients')
+    storage.add_argument('--usb', action='store_true', help='start via the volume worker with no internal executable')
     args = parser.parse_args()
-    payload = archive()
+    payload = archive(args.upgrade)
     if not args.sustained:
-        return run(payload, 'restart' if args.restart else '', args.usb)
+        return run(payload, 'restart' if args.restart else '', args.usb, args.upgrade)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(run, payload, name, args.usb) for name in ('retry', 'same', 'change')]
+        jobs = [pool.submit(run, payload, name, args.usb, args.upgrade) for name in ('retry', 'same', 'change')]
         for job in jobs:
             job.result()
 

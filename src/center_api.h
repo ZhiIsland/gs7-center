@@ -226,7 +226,8 @@ static void gs_reply(FILE *stream,const char *op){
  }
  if(!strncmp(op,"ddns:",5)){
   const char *cmd=op+5;
-  int transfer=!strncmp(cmd,"begin-usb ",10)||!strncmp(cmd,"commit-usb ",11)||
+  int transfer=!strcmp(cmd,"version")||!strcmp(cmd,"rollback")||!strcmp(cmd,"begin-upgrade")||
+               !strncmp(cmd,"begin-usb ",10)||!strncmp(cmd,"commit-usb ",11)||
                !strcmp(cmd,"remove")||!strcmp(cmd,"begin")||!strcmp(cmd,"download")||!strncmp(cmd,"abort ",6)||
                !strncmp(cmd,"commit ",7)||!strncmp(cmd,"poll ",5);
   if(transfer?gs_package_transfer(stream,cmd,NULL,0,0):gs_ddns_command(stream,cmd))fputs("{\"ok\":false,\"error\":\"ddns_rejected\"}",stream);
@@ -267,6 +268,7 @@ static void gs_reply(FILE *stream,const char *op){
 #if defined(__linux__) && defined(GS_DDNS_WEB)
  if(GS_DDNS_WEB){
   gs_settings_status(stream,&space);
+  if(!geteuid()&&!access(GS_DDNS_CTL,X_OK))fputs(",\"ddnsVersions\":true",stream);
   fputs(",\"dailyCheck\":true,\"pluginPreferences\":true,\"ddnsAuto\":true",stream);
  }
  if(GS_DDNS_WEB&&!access(GS_SMART_CTL,X_OK)){

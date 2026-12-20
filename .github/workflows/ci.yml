@@ -17,7 +17,7 @@ jobs:
         run: |
           for f in src/*.js docs/*.js tests/*.cjs; do node --check "$f"; done
           for f in *.sh src/*.sh tests/*.sh; do bash -n "$f"; done
-          python3 -m py_compile plugins/*/*.py tests/dns_pair.py tests/dns_identity.py tests/dns_filter.py tests/dns_dual.py tests/smart_upload.py tests/smart_install.py tests/smart_service.py
+          python3 -m py_compile plugins/*/*.py tests/dns_pair.py tests/dns_identity.py tests/dns_filter.py tests/dns_dual.py tests/smart_upload.py tests/smart_install.py tests/smart_service.py tests/ddns_versions.py tests/ddns_upload.py tests/ddns_provider.py tests/ddns_runtime.py
           sh -n tests/dns_filter.sh
           sh -n tests/dns_dual.sh
           sh -n tests/dns_pair.sh

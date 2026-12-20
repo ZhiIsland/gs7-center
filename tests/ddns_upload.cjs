@@ -8,6 +8,10 @@ const digest=data=>require('node:crypto').createHash('sha256').update(data).dige
 assert.equal(digest(packed),'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173');
 const binary=require('node:zlib').gunzipSync(packed).subarray(23552,23552+10879138);
 assert.equal(digest(binary),'0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b');
+const nextPacked=read('out/ddns-next/ddns-go_6.18.3_linux_arm64.tar.gz');
+assert.equal(digest(nextPacked),'8438b1abdcec9e93d3ed1e226f23a34123e90d98148a0cdb8d47734a74ca945e');
+const nextBinary=require('node:zlib').gunzipSync(nextPacked).subarray(23552,23552+10879138);
+assert.equal(digest(nextBinary),'a42d770e977a312a5c07fcef681bfd24a84ecf3f0124c62f993f8d4debb0886e');
 const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#090a14}</style>'+
  read('src/center.html').toString().replace('/*SCRIPT*/',()=>read('src/center.js').toString()
    .replace('/*BUNDLE*/',()=>read('src/bundle.js')).replace('/*BACKUP*/',()=>read('src/backup.js').toString()).replace('/*SPACE*/',()=>read('src/space.js')).replace('/*SPEED*/',()=>read('src/speed.js').toString()).replace('/*CHART*/',()=>read('src/plot.js')));
@@ -23,6 +27,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   const info={control:true,upload:true,download:false,state:'absent',freeKiB:26588,requiredKiB:14721};
   const disk={label:'ROUTER',marker:'synthetic-marker-01',device:'8:1',freeKiB:1048576};
   const beginUsb='ddns:begin-usb '+disk.label+' '+disk.device+' '+disk.marker;
+  let ddnsVersions,versionReply,operation;
   let mode='success',received=0,polls=0,held,usb=false,volumeDdnsImport,volumeReply,settings,activity,supervision;
   await ctx.route('**/*',async route=>{
    const req=route.request(),url=new URL(req.url());
@@ -34,7 +39,7 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    const data=req.postDataBuffer(),reply=fields=>route.fulfill({json:{ok:true,...fields}});
    if(data.equals(Buffer.from('status'))){
     requests.push('status');
-    return reply({enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},jffs:[info.freeKiB,40252],memcheck:'absent',ddnsGo:info,volumeControl:usb,volumeDdns:usb,volumePicker:usb,volumeDdnsInstall:usb,volumeDdnsImport});
+    return reply({enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},jffs:[info.freeKiB,40252],memcheck:'absent',ddnsVersions,ddnsGo:info,volumeControl:usb,volumeDdns:usb,volumePicker:usb,volumeDdnsInstall:usb,volumeDdnsImport});
    }
    if(url.protocol!=='https:'||req.method()!=='POST'||req.headers()['x-gs7-center']!=='1'){
     errors.push('invalid transport');return route.abort();
@@ -43,7 +48,8 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    if(cmd.startsWith('ddns:chunk ')){
     requests.push('chunk');
     const part=data.subarray(newline+1);
-    if(cmd!=='ddns:chunk '+jobId+' '+received||!part.equals(binary.subarray(received,received+131072)))
+    const expected=operation==='upgrade'?nextBinary:binary;
+    if(cmd!=='ddns:chunk '+jobId+' '+received||!part.equals(expected.subarray(received,received+131072)))
      errors.push('bad chunk at '+received);
     received+=part.length;
     if(mode==='stall'){held=route;return}
@@ -68,7 +74,13 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     if(mode!=='removeStale')info.state='absent';
     return reply({state:'absent'});
    }
-   if(cmd===(usb?beginUsb:'ddns:begin')){
+   if(['ddns:version','ddns:rollback'].includes(cmd)){
+    operation=cmd.slice(5);polls=0;
+    if(mode==='lostRollback'&&operation==='rollback')return route.abort();
+    return reply({state:'running',jobId:mode==='badVersionId'?'invalid':jobId});
+   }
+   if(cmd===(usb?beginUsb:'ddns:begin')||cmd==='ddns:begin-upgrade'){
+    operation=cmd==='ddns:begin-upgrade'?'upgrade':'install';
     received=0;polls=0;
     return reply({state:'receiving',jobId:mode==='badId'?'invalid':jobId});
    }
@@ -78,11 +90,14 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
     if(mode==='lost')return route.abort('connectionreset');
     return reply({state:'running'});
    }
-   if(cmd==='ddns:download'){polls=0;return reply({state:'running',jobId})}
+   if(cmd==='ddns:download'){operation='install';polls=0;return reply({state:'running',jobId})}
    if(cmd==='ddns:poll '+jobId){
     polls++;
     if(mode==='failed')return reply({state:'failed'});
     if(polls===1||mode==='long')return reply({state:'running'});
+    if(operation==='version')return reply({state:versionReply});
+    if(operation==='rollback')return reply({state:'rolled_back'});
+    if(operation==='upgrade')return reply({state:mode==='wrongReceipt'?'installed':'upgraded'});
     if(!usb)info.state='present';
     return reply({state:'installed'});
    }
@@ -90,12 +105,14 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   });
   const loc=s=>page.locator(s),click=s=>loc(s).click();
   const open=async(protocol='https')=>{
+   const start=requests.length;
    await page.goto(protocol+'://'+session+'.invalid/');
    await page.waitForSelector('#disksGS b');
    await click('#toolsGS');await click('#ddnsOpenGS');
    if(protocol==='https'&&info.control)
     await page.waitForSelector('#ddnsStatusGS:has-text("'+(mode==='active'?'服务运行中':'服务已停止')+'")');
    if(await loc('details#ddnsInstallBoxGS').isVisible())await click('#ddnsInstallBoxGS summary');
+   assert.ok(requests.slice(start).every(cmd=>['status','ddns:status'].includes(cmd)));
    requests.length=0;
   };
   const wait=text=>page.waitForSelector('#ddnsResultGS:has-text("'+text+'")');
@@ -181,6 +198,83 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
    assert.ok(await loc(download).isDisabled());
    assert.deepEqual(requests,mode==='removeStale'?['ddns:remove','status']:['ddns:remove']);
   }
+  // Both clients have the same size. Only the explicitly selected upgrade may use the new digest.
+  const check='#ddnsCheckVersionGS',upgrade='#ddnsUpgradeGS',rollback='#ddnsRollbackGS';
+  const versionText=text=>page.waitForSelector('#ddnsVersionsGS:has-text("'+text+'")');
+  const pick=loc('#ddnsVersionsGS button:text-is("选择本地升级包")');
+  const nextFile=buffer=>loc('#ddnsUpgradeFileGS').setInputFiles({buffer,name:'local.tar.gz',mimeType:'application/gzip'});
+  const poll='ddns:poll '+jobId;
+  async function inspect(state,expected){
+   versionReply=state;await click(check);await versionText(expected);
+   assert.deepEqual(requests.splice(0),['ddns:version',poll,poll]);
+  }
+  mode='success';info.state='present';
+  for(ddnsVersions of [false,1,'true',undefined]){
+   await open();assert.equal(await loc(check).count(),0);
+  }
+  ddnsVersions=true;await open('http');assert.equal(await loc(check).count(),0);
+  for(info.state of ['absent','invalid','unknown']){
+   await open();assert.equal(await loc(check).count(),0);
+  }
+  info.state='present';mode='active';await open();
+  await inspect('version_old','内置版本 6.18.2');
+  assert.ok(await pick.isDisabled()&&await loc(upgrade).isDisabled());
+  await versionText('请先停止服务');
+  mode='success';info.freeKiB=800;await open();
+  await inspect('version_old','还差');assert.ok(await pick.isDisabled());
+  await inspect('version_new','至少保留 4 MiB');assert.ok(await loc(rollback).isDisabled());
+  info.freeKiB=26588;
+  await page.setViewportSize({width:320,height:760});
+  await open();await inspect('version_no_backup','无可用备份');
+  assert.ok(await loc(rollback).isHidden()&&await loc(download).isHidden()&&await pick.isHidden());
+  for(const state of ['busy','absent','failed','unexpected']){
+   await inspect(state,'无法确认内置程序版本');
+   if(state==='absent')await versionText('未找到内置程序');
+   if(state==='busy')await versionText('程序正忙');
+   assert.ok(await loc(rollback).isDisabled()&&await loc(upgrade).isDisabled()&&await loc(download).isDisabled());
+  }
+  mode='badVersionId';await click(check);await versionText('无法确认内置程序版本');
+  assert.deepEqual(requests.splice(0),['ddns:version']);
+  mode='success';await inspect('version_old','内置版本 6.18.2');
+  assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.match(await loc('#ddnsVersionsGS').innerText(),/保留旧版.*内置空间.*手动启动.*开机自启/);
+  await nextFile(binary);await wait('校验失败');
+  assert.ok(await loc(upgrade).isDisabled());assert.deepEqual(requests,[]);
+  await nextFile(nextBinary);await wait('6.18.3 程序校验通过');
+  await click('#ddnsInstallBoxGS summary');
+  await select(binary);await wait('程序校验通过，未上传');assert.ok(await loc(upgrade).isDisabled());
+  await nextFile(nextPacked);await wait('6.18.3 程序校验通过');
+  assert.ok(await loc(install).isDisabled());
+  await confirm(upgrade,false);assert.deepEqual(requests,[]);
+  await confirm(upgrade);await wait('已升级到 6.18.3');await versionText('可回退');
+  await page.waitForSelector(rollback+':enabled');
+  assert.deepEqual(requests.splice(0),['ddns:begin-upgrade',...Array(Math.ceil(nextBinary.length/131072)).fill('chunk'),
+   'ddns:commit '+jobId,poll,poll,'status','ddns:status']);
+  assert.equal(received,nextBinary.length);
+  assert.ok(await loc(download).isHidden()&&await pick.isHidden());
+  assert.ok(await loc('#gsModal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await confirm(rollback,false);assert.deepEqual(requests,[]);
+  await confirm(rollback);await wait('已回退到 6.18.2');await versionText('内置版本 6.18.2');
+  await page.waitForSelector(check+':enabled');
+  assert.deepEqual(requests.splice(0),['ddns:rollback',poll,poll,'status','ddns:status']);
+  for(const scenario of ['badAck','lost','wrongReceipt','lostRollback']){
+   mode=scenario;await open();
+   if(mode==='lostRollback'){
+    await inspect('version_new','可回退');await confirm(rollback);
+   }else{
+    await inspect('version_old','内置版本 6.18.2');await nextFile(nextBinary);
+    await wait('6.18.3 程序校验通过');await confirm(upgrade);
+   }
+   await versionText('操作结果未确认');
+   assert.ok(await loc(check).isDisabled()&&await loc(download).isDisabled());
+   assert.ok(await loc(rollback).isDisabled()&&await loc(upgrade).isDisabled());
+   if(mode==='badAck')assert.deepEqual(requests,['ddns:begin-upgrade','chunk','ddns:abort '+jobId]);
+   if(mode==='lost')assert.equal(requests.at(-1),'ddns:commit '+jobId);
+   if(mode==='lostRollback')assert.deepEqual(requests,['ddns:rollback']);
+  }
+  ddnsVersions=undefined;operation='install';
+  await page.setViewportSize({width:390,height:844});
+  console.log(session,'PASS manual DDNS-Go upgrade and rollback, service gate, low space, unknown versions, old firmware and lost receipts');
   // The router cannot fit the client internally. Only an explicitly picked USB target may receive it.
   usb=true;info.state='absent';info.freeKiB=5500;mode='success';
   const pickUsb=async()=>{

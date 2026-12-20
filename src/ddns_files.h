@@ -1,4 +1,4 @@
-/* Shared audited paths and identity of the only supported DDNS client. */
+/* Shared audited paths and the original DDNS client identity used for USB and initial installation. */
 #include "ddns_spec.h"
 #ifndef GS_HOME
 #define GS_HOME "/jffs/.gs7-center"

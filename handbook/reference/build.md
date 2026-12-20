@@ -42,12 +42,17 @@ Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归�
 
 ## P7-11 DDNS-Go 网页安装
 
-将官方包和校验文件放入上文的 `out/ddns-eval`。使用本地 ARM64 测试镜像执行 `python3 -B tests/ddns_fetch.py` 和 `python3 -B tests/ddns_upload.py`，分别验证固定来源下载与分块上传。下载测试用断网替身检查 curl 参数、降权、超时和校验失败。运行 `node tests/ddns_upload.cjs` 验证浏览器确认、状态复核与卸载。均不访问路由器或真实 DNS。
+将官方包和校验文件放入上文的 `out/ddns-eval`。使用本地 ARM64 测试镜像执行 `python3 -B tests/ddns_fetch.py` 和 `python3 -B tests/ddns_upload.py`，分别验证固定来源下载与分块上传。下载测试用断网替身检查 curl 参数、降权、超时和校验失败。另将 [v6.18.3](https://github.com/jeessy2/ddns-go/releases/tag/v6.18.3) 的 `ddns-go_6.18.3_linux_arm64.tar.gz` 和同版 `checksums.txt` 放入 `out/ddns-next/`。运行 `node tests/ddns_upload.cjs` 验证浏览器确认、状态复核与卸载。均不访问路由器或真实 DNS。
 
 先按[指南](../guide.md#ddns-go)准备官方 Linux ARM64 包和 `checksums.txt`，放在未跟踪的 `out/ddns-eval/`。浏览器测试需要 Chrome 与 Playwright，另两项需要本地 `gs7-dev:arm64` 镜像。下载测试需要 zlib 开发头文件，可从已有只读基线卷获取。
 
 ```sh
 node tests/ddns_upload.cjs
+python3 -B tests/ddns_versions.py
+python3 -B tests/ddns_provider.py --upgrade
+python3 -B tests/ddns_provider.py --upgrade --restart
+python3 -B tests/ddns_provider.py --upgrade --sustained
+python3 -B tests/ddns_upload.py --upgrade
 python3 -B tests/ddns_upload.py
 python3 -B tests/ddns_fetch.py
 ```

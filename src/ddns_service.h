@@ -133,7 +133,7 @@ static int snapshot(int dir,int program){
                 left-=n;
             }
             ok=!left&&read(src,buf,1)==0&&EVP_DigestFinal_ex(ctx,hash,&size)==1&&
-                size==sizeof(expected)&&!memcmp(hash,expected,size);
+                size==sizeof(expected)&&(dir<0?identify(hash)==CLIENT_BASE:identify(hash)!=CLIENT_UNKNOWN);
         }
         EVP_MD_CTX_free(ctx);
     }else{

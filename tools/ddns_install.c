@@ -1,4 +1,4 @@
-/* Local Linux installer and supervisor for the reviewed ddns-go v6.18.2 ARM64 executable.
+/* Local Linux installer and supervisor for the reviewed ddns-go v6.18.2 and v6.18.3 ARM64 executables.
  * Install from raw stdin or opt into a single fixed release download. Boot policy is opt-in. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -17,9 +17,10 @@
 #include "ddns_spec.h"
 
 #include "ddns_files.h"
+#include "ddns_versions.h"
 
 /* Validate before writing any untrusted bytes to flash. */
-static int read_payload(unsigned char *data){
+static int read_payload(unsigned char *data,enum client_version wanted){
     size_t used=0;
     unsigned char digest[SHA256_DIGEST_LENGTH],extra;
     while(used<GS_DDNS_BYTES){
@@ -30,18 +31,18 @@ static int read_payload(unsigned char *data){
     }
     ssize_t n;
     do n=read(STDIN_FILENO,&extra,1); while(n<0&&errno==EINTR);
-    return n==0&&SHA256(data,used,digest)&&!memcmp(digest,expected,sizeof(expected))?0:-1;
+    return n==0&&SHA256(data,used,digest)&&identify(digest)==wanted?0:-1;
 }
 
-/* Hold a shared lock throughout the snapshot. Do not clean up interrupted
+/* Caller holds the directory lock throughout the snapshot. Do not clean up interrupted
  * installations, touch access times, or trust metadata in place of a hash. */
-static const char *verify_client(int dir){
+static const char *inspect_version(int dir,const char *name,enum client_version *version){
     struct stat before,opened,after;
-    if(flock(dir,LOCK_SH|LOCK_NB))return "busy";
-    int present=inspect_entry(dir,CLIENT,0,&before);
+    *version=CLIENT_UNKNOWN;
+    int present=inspect_entry(dir,name,0,&before);
     if(present!=1)return present?"unsafe_file":"absent";
     if(before.st_size!=GS_DDNS_BYTES)return "invalid_payload";
-    int fd=openat(dir,CLIENT,O_RDONLY|O_NOATIME|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    int fd=openat(dir,name,O_RDONLY|O_NOATIME|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     if(fd<0)return "read";
     EVP_MD_CTX *ctx=NULL;
     const char *error="unsafe_file";
@@ -60,19 +61,48 @@ static const char *verify_client(int dir){
     }
     if(EVP_DigestFinal_ex(ctx,digest,&size)!=1||size!=sizeof(expected))goto done;
     error="unsafe_file";
-    if(inspect_entry(dir,CLIENT,0,&after)!=1||after.st_dev!=before.st_dev||
+    if(inspect_entry(dir,name,0,&after)!=1||after.st_dev!=before.st_dev||
        after.st_ino!=before.st_ino||after.st_size!=before.st_size||
        after.st_ctim.tv_sec!=before.st_ctim.tv_sec||after.st_ctim.tv_nsec!=before.st_ctim.tv_nsec)goto done;
-    error=memcmp(digest,expected,sizeof(expected))?"invalid_payload":NULL;
+    *version=identify(digest);
+    error=*version==CLIENT_UNKNOWN?"invalid_payload":NULL;
 done:
     EVP_MD_CTX_free(ctx);
     close(fd);
     return error;
 }
 
+static const char *verify_client(int dir){
+    enum client_version version;
+    if(flock(dir,LOCK_SH|LOCK_NB))return "busy";
+    return inspect_version(dir,CLIENT,&version);
+}
+
+/* Exit codes are also consumed by the HTTPS worker. Never infer eligibility
+ * from a filename, file length, or a saved version string. */
+static int report_version(int dir){
+    enum client_version active=CLIENT_UNKNOWN,backup;
+    int rollback=0;
+    if(dir>=0){
+        if(flock(dir,LOCK_SH|LOCK_NB))return 1;
+        const char *err=inspect_version(dir,CLIENT,&active);
+        if(err&&strcmp(err,"absent"))return 1;
+        int previous=entry(dir,PREVIOUS,0);
+        if(previous<0||(!active&&previous))return 1;
+        if(active==CLIENT_NEXT&&previous){
+            err=inspect_version(dir,PREVIOUS,&backup);
+            if(err&&strcmp(err,"invalid_payload"))return 1;
+            rollback=!err&&backup==CLIENT_BASE;
+        }
+    }
+    printf("{\"ok\":true,\"version\":\"%s\",\"rollback\":%s}\n",
+           active==CLIENT_BASE?"6.18.2":active==CLIENT_NEXT?"6.18.3":"absent",rollback?"true":"false");
+    return !active?3:active==CLIENT_BASE?0:rollback?6:7;
+}
+
 static int has_space(int dir,int include_file){
     struct statvfs fs;
-    if(fstatvfs(dir,&fs)||!fs.f_frsize||(fs.f_flag&ST_RDONLY))return 0;
+    if(fstatvfs(dir,&fs)||!fs.f_frsize||fs.f_bavail>fs.f_blocks||(fs.f_flag&ST_RDONLY))return 0;
     uint64_t unit=fs.f_frsize,reserve=(uint64_t)GS_DDNS_RESERVE_KIB*1024;
     uint64_t need=reserve/unit+(reserve%unit!=0);
     if(include_file)need+=GS_DDNS_BYTES/unit+(GS_DDNS_BYTES%unit!=0);
@@ -100,9 +130,10 @@ static int match(int fd,const unsigned char *data){
 static int gs_auto_revoke(int dir);
 static int gs_auto_claim(int dir);
 
-static const char *replace_client(int dir,const unsigned char *data){
+static const char *replace_client(int dir,const unsigned char *data,int upgrade){
+    const char *stage=STAGE;
     if(!has_space(dir,1))return "space";
-    int fd=openat(dir,STAGE,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    int fd=openat(dir,stage,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
     if(fd<0)return "stage";
     const char *error="write";
     for(size_t at=0;at<GS_DDNS_BYTES;){
@@ -115,23 +146,74 @@ static const char *replace_client(int dir,const unsigned char *data){
     if(!has_space(dir,0)){error="space";goto fail;}
     int result=close(fd);
     fd=-1;
-    if(result||entry(dir,STAGE,0)!=1)goto fail;
+    if(result||entry(dir,stage,0)!=1)goto fail;
     if(gs_auto_revoke(dir)){error="auto_revoke";goto fail;}
-    if(renameat(dir,STAGE,dir,CLIENT))goto fail;
+    if(upgrade){
+        /* PREVIOUS is never a partial file, even if a write is interrupted.
+         * Only a verified, fully synced candidate can occupy that name. */
+        if(entry(dir,PREVIOUS,0)!=0||renameat(dir,STAGE,dir,PREVIOUS))goto fail;
+        stage=PREVIOUS;
+        if(fsync(dir)||exchange_clients(dir)){error="exchange";goto fail;}
+    }else if(renameat(dir,stage,dir,CLIENT))goto fail;
     return fsync(dir)?"commit_unknown":NULL;
 fail:
     if(fd>=0)close(fd);
-    return unlinkat(dir,STAGE,0)?"cleanup":error;
+    return unlinkat(dir,stage,0)?"cleanup":error;
+}
+
+/* An exclusive nonblocking lock also proves the internal or sealed service
+ * is stopped. Before exchange, PREVIOUS can only be a complete new
+ * candidate. Afterwards it is the original, so never clean it on a retry. */
+static const char *switch_client(int dir,const unsigned char *data,int *changed){
+    enum client_version active,previous;
+    if(flock(dir,LOCK_EX|LOCK_NB))return "busy";
+    const char *err=inspect_version(dir,CLIENT,&active);
+    if(err)return err;
+    if(active!=(data?CLIENT_BASE:CLIENT_NEXT))return "wrong_version";
+    int stale=entry(dir,STAGE,1);
+    if(stale<0)return "unsafe_file";
+    if(stale&&unlinkat(dir,STAGE,0))return "cleanup";
+    if(data){
+        err=inspect_version(dir,PREVIOUS,&previous);
+        if(err&&strcmp(err,"absent"))return err;
+        if(!err){
+            if(previous!=CLIENT_NEXT)return "wrong_version";
+            if(unlinkat(dir,PREVIOUS,0))return "cleanup";
+        }
+        err=replace_client(dir,data,1);
+        if(err)return err;
+    }else{
+        err=inspect_version(dir,PREVIOUS,&previous);
+        if(err||previous!=CLIENT_BASE)return "no_rollback";
+        if(!has_space(dir,0))return "space";
+        if(gs_auto_revoke(dir))return "auto_revoke";
+        if(renameat(dir,PREVIOUS,dir,CLIENT))return "write";
+        if(fsync(dir))return "commit_unknown";
+    }
+    if(inspect_version(dir,CLIENT,&active)||active!=(data?CLIENT_NEXT:CLIENT_BASE))
+        return "commit_unknown";
+    if(data){
+        if(inspect_version(dir,PREVIOUS,&previous)||previous!=CLIENT_BASE)return "commit_unknown";
+    }else if(entry(dir,PREVIOUS,0)!=0)return "commit_unknown";
+    *changed=1;
+    return NULL;
 }
 
 static const char *apply(int dir,const unsigned char *payload,int *changed,int restore){
     if(flock(dir,LOCK_EX|LOCK_NB))return "busy";
     int stale=entry(dir,STAGE,1),present=entry(dir,CLIENT,0);
-    if(stale<0||present<0)return "unsafe_file";
+    int previous=entry(dir,PREVIOUS,0);
+    if(stale<0||present<0||previous<0)return "unsafe_file";
     if(restore&&present)return "exists";
     if(stale&&unlinkat(dir,STAGE,0))return "cleanup";
     if(!payload){
+        if(previous){
+            enum client_version active,backup;
+            if(inspect_version(dir,CLIENT,&active)||inspect_version(dir,PREVIOUS,&backup)||
+               active==backup)return "unsafe_file";
+        }
         if(gs_auto_revoke(dir))return "auto_revoke";
+        if(previous&&unlinkat(dir,PREVIOUS,0))return "cleanup";
         if(!present)return NULL;
         if(unlinkat(dir,CLIENT,0))return "remove";
         *changed=1;
@@ -144,9 +226,13 @@ static const char *apply(int dir,const unsigned char *payload,int *changed,int r
         close(fd);
         if(equal<0)return "read";
         if(equal)return NULL;
+        enum client_version active;
+        const char *err=inspect_version(dir,CLIENT,&active);
+        if(!err||strcmp(err,"invalid_payload"))return err?err:"wrong_version";
     }
+    if(previous)return "wrong_version";
     *changed=1;
-    return replace_client(dir,payload);
+    return replace_client(dir,payload,0);
 }
 
 #include "ddns_service.h"
@@ -192,6 +278,9 @@ int main(int argc,char **argv){
         signal(SIGPIPE,SIG_IGN);
         return gs_auto_service(argv[1]);
     }
+    int version=argc==2&&!strcmp(argv[1],"version");
+    int upgrade=argc==2&&!strcmp(argv[1],"upgrade");
+    int rollback=argc==2&&!strcmp(argv[1],"rollback");
     int restore=argc==2&&!strcmp(argv[1],"restore");
     int install=restore||(argc==2&&!strcmp(argv[1],"install")),changed=0;
 #if GS_DDNS_FETCH
@@ -202,23 +291,29 @@ int main(int argc,char **argv){
     unsigned char *data=NULL;
     const char *error=NULL;
     umask(077);
-    if(argc!=2||(!install&&!verify&&strcmp(argv[1],"remove")))error="usage";
+    if(argc!=2||(!version&&!upgrade&&!rollback&&!install&&!verify&&strcmp(argv[1],"remove")))error="usage";
     else if(getuid()!=0||geteuid()!=0)error="privilege";
 #if GS_DDNS_FETCH
     else if(download)error=download_client(&data);
 #endif
-    else if(install){
+    else if(install||upgrade){
         data=malloc(GS_DDNS_BYTES);
         if(!data)error="memory";
-        else if(read_payload(data))error="invalid_payload";
+        else if(read_payload(data,upgrade?CLIENT_NEXT:CLIENT_BASE))error="invalid_payload";
     }
     if(!error){
         int dir=open_plugin(install);
-        if(dir>=0){
-            error=verify?verify_client(dir):apply(dir,data,&changed,restore);
+        if(version&&(dir>=0||errno==ENOENT)){
+            int code=report_version(dir);
+            if(dir>=0)close(dir);
+            if(code!=1)return code;
+            error="version_unavailable";
+        }else if(dir>=0){
+            if(upgrade||rollback)error=switch_client(dir,data,&changed);
+            else error=verify?verify_client(dir):apply(dir,data,&changed,restore);
             close(dir);
         }else if(install||errno!=ENOENT)error="unsafe_directory";
-        else if(verify)error="absent";
+        else if(verify||upgrade||rollback)error="absent";
     }
     free(data);
     if(error){
@@ -226,6 +321,6 @@ int main(int argc,char **argv){
         return 1;
     }
     printf("{\"ok\":true,\"state\":\"%s\",\"changed\":%s}\n",
-           verify?"verified":install?"installed":"absent",changed?"true":"false");
+           verify?"verified":(install||upgrade||rollback)?"installed":"absent",changed?"true":"false");
     return 0;
 }
