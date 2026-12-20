@@ -80,3 +80,4 @@
 !/plugins/adguardhome/*.py
 !/plugins/adguardhome/*.md
 !/plugins/adguardhome/*.sh
+!/tools/plugin_store.py

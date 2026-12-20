@@ -26,3 +26,12 @@ sh plugins/adguardhome/check.sh /path/to/AdGuardHome_linux_arm64.tar.gz
 ## 上游许可
 
 [上游源代码](https://github.com/AdguardTeam/AdGuardHome/tree/v1.0.2)按 [GNU GPL v3](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.2/LICENSE.txt) 发布。此目录只提供独立测试程序和文档，不分发上游二进制、源码或规则。中心仓自研代码的许可不适用于上游软件。正式分发前应另行复核许可与源码提供要求。
+
+## 与 SmartDNS 同时运行时
+
+[串联故障测试](../smartdns/README.md#两个服务串联时的故障恢复)另行验证了两种情况。
+
+- 缓存服务卡住或退出时，允许的查询改用模拟原厂解析，广告域名仍由 AdGuard Home 拦截。两处都无法回答时，允许的查询返回解析失败。恢复缓存前先确认它可以连续完成两次新查询。
+- **过滤服务退出后，直接查询原厂解析可以得到广告域名的地址，过滤已失效。** 测试主动向模拟原厂地址发送请求以确认该区别，未为用户自动切换 DNS。过滤程序重新启动后再次检查拦截效果。
+
+以上只验证隔离测试程序的行为。设备端尚无这套故障处理机制。

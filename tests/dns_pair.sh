@@ -13,4 +13,4 @@ exec docker run --rm --pull=never --platform linux/arm64 --network none \
   -v "$PWD/plugins/adguardhome/check.py:/test/guard.py:ro" \
   -v "$PWD/plugins/smartdns/prototype.py:/test/smart.py:ro" \
   -v "$PWD/tests/dns_pair.py:/test/dns_pair.py:ro" \
-  gs7-58624:audit python3 -B /test/dns_pair.py
+  gs7-58624:audit timeout -k 3s 45s python3 -B /test/dns_pair.py

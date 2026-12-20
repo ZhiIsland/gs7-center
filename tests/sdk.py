@@ -32,7 +32,7 @@ def wire(data):
 
 
 def cli(*args, ok=True):
-    run = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, timeout=5)
+    run = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, timeout=25)
     if ok:
         assert run.returncode == 0, run.stderr
         return json.loads(run.stdout)
@@ -206,6 +206,9 @@ def check_v2_archive(raw, manifest, payload):
         assert tar.extractfile('manifest.json').read() == wire(manifest)
         assert tar.extractfile('payload').read() == payload
     assert sdk.verify_v2(raw) == manifest
+    if 'files' not in manifest:
+        assert sdk.verified_files_v2(raw) == (manifest, {
+            manifest['destination']: (int(manifest['mode'], 8), payload)})
     reject(sdk.verify, raw)
 
 
@@ -220,7 +223,8 @@ assert ddns['uid'] == ddns['gid'] == int(re.search(r'#define SERVICE_UID (\d+)',
 assert ddns['permissions'] == ['ddns.config.read', 'public-ipv4.read', 'dns-a.update']
 assert ddns['kind'] == 'service' and ddns['destination'] == 'ddns-go/client' and ddns['mode'] == '0500'
 assert set(sdk.V2_MANIFESTS) == {('memcheck', '1.0'), ('memcheck', '1.1'),
-                                 ('uptime', '1.0'), ('ddns-go', '6.18.2')}
+                                 ('uptime', '1.0'), ('ddns-go', '6.18.2'),
+                                 ('smartdns', '48.5'), ('adguardhome', '1.0.2')}
 for key, document in sdk.V2_MANIFESTS.items():
     rule = sdk.verify_manifest_v2(document)
     assert rule['schema'] == 2 and (rule['id'], rule['version']) == key
@@ -365,3 +369,82 @@ with tempfile.TemporaryDirectory() as folder:
         print('PASS SDK v2 pinned DDNS-Go executable round trip and modified file rejection')
     else:
         print('SKIP SDK v2 DDNS-Go positive test, local release unavailable')
+
+
+def check_dns(key, path, uid, targets):
+    manifest = sdk.verify_manifest_v2(sdk.V2_MANIFESTS[key])
+    rule = sdk.V2_UPSTREAM[key]
+    specs = manifest.get('files', [manifest])
+    assert manifest['uid'] == manifest['gid'] == uid
+    assert manifest['kind'] == 'service' and manifest['requires'] == ['dns-supervisor']
+    assert manifest['permissions'] == ['dns.loopback.listen', 'dns.loopback.query'] + (
+        ['dns.rules.read'] if key[0] == 'adguardhome' else [])
+    assert [(f['destination'], int(f['mode'], 8), f['size']) for f in specs] == targets
+    assert manifest['size'] == sum(f['size'] for f in specs)
+    assert len(rule['members']) == len(specs)
+    assert len({f['destination'] for f in specs}) == len(specs)
+    for n, part in enumerate(specs):
+        for field, wrong in [('destination', '../client'), ('mode', '0777'),
+                             ('size', part['size'] - 1), ('sha256', 'a' * 64)]:
+            altered = json.loads(wire(manifest))
+            altered.get('files', [altered])[n][field] = wrong
+            reject(sdk.verify_manifest_v2, wire(altered))
+    if 'files' in manifest:
+        for changed in (specs[::-1], specs[1:], [specs[0]] * 3):
+            reject(sdk.verify_manifest_v2, wire({**manifest, 'files': changed}))
+    head, length, tail = sdk._v2_layout(wire(manifest))
+    # No upstream data needed to test decompression caps and tampered canonical archives.
+    for extra in (0, 1):
+        forged = gzip.compress(head + bytes(length + len(tail) + extra), mtime=0, compresslevel=1)
+        reject(sdk.verified_files_v2, forged)
+    reject(lambda data: sdk.pack_v2(data, *key), b'not an official release')
+    reject(lambda data: sdk.pack_v2(data, *key), bytes(rule['compressed']))
+    if not path.is_file():
+        print('SKIP SDK v2', key[0], 'official archive unavailable')
+        return
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        args = ['--id', key[0], '--version', key[1]]
+        original = sdk.read_file(path, rule['compressed'])
+        reject(sdk.verify_v2, original)
+        bad = root/'bad.tgz'
+        bad.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        cli('pack-v2', bad, root/'absent', *args, ok=False)
+        bad.write_bytes(original + b'x')
+        cli('pack-v2', bad, root/'absent', *args, ok=False)
+        assert not (root/'absent').exists()
+        package = root/'candidate.tar.gz'
+        assert cli('pack-v2', path, package, *args) == manifest
+        assert cli('verify-v2', package) == manifest
+        packed = package.read_bytes()
+        metadata, files = sdk.verified_files_v2(packed)
+        assert metadata == manifest and list(files) == [t[0] for t in targets]
+        with tarfile.open(fileobj=io.BytesIO(original), mode='r:gz') as upstream:
+            expected = [upstream.extractfile(name).read() for name in rule['members']]
+        assert files == {name: (mode, data) for (name, mode, _), data in zip(targets, expected)}
+        check_v2_archive(packed, manifest, b''.join(expected))
+        reject(sdk.verified_files_v2, packed + b'x')
+        reject(sdk.verified_files_v2, packed[:-1])
+        expanded = bytearray(gzip.decompress(packed))
+        offset = len(head)
+        for _, _, size in targets:
+            expanded[offset] ^= 1
+            # Assert the rejection is due to the tampered payload, not an oversized recompression.
+            changed = gzip.compress(expanded, compresslevel=9, mtime=0)
+            try:
+                sdk.verified_files_v2(changed)
+            except ValueError as exc:
+                assert '摘要' in str(exc), exc
+            else:
+                raise AssertionError('accepted altered file')
+            expanded[offset] ^= 1
+            offset += size
+        print('PASS SDK v2 pinned', key[0], 'CLI, paths, modes, bytes and each segment mutation')
+
+
+check_dns(('smartdns', '48.5'), ROOT/'plugins/smartdns/.local/smartdns.tar.gz', 48733,
+          [('smartdns/smartdns', 0o500, 5714720), ('smartdns/libc.so', 0o500, 937808),
+           ('smartdns/libgcc_s.so.1', 0o400, 452640)])
+check_dns(('adguardhome', '1.0.2'), ROOT/'plugins/adguardhome/.local/upstream.tgz', 48734,
+          [('adguardhome/AdGuardHome', 0o500, 33620128)])

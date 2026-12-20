@@ -2,7 +2,7 @@
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖两个不同的按需诊断插件和一个常驻服务。v2 包尚未接入市场或路由器。
+SDK 只在本机打包和校验，不下载、安装或执行内容。**当前市场和设备仍使用 v1 内存诊断包与 DDNS-Go 专用安装流程。** P4-04 的 v2 离线实验覆盖内存诊断、系统运行时间、DDNS-Go、SmartDNS 和 AdGuard Home。v2 包尚未接入市场或路由器。
 
 ## P4-04 · v2 离线测试包
 
@@ -19,19 +19,41 @@ python3 -B tools/plugin_sdk.py verify-v2 ../ddns-go.v2.tar.gz
 
 `pack-v2` 必须明确选择插件 ID 和版本。内存诊断和 DDNS-Go 必须提供本机普通文件，分别使用审核脚本和解压后的原始程序。仅 uptime 1.0 可省略输入文件，此时使用工具内置的固定脚本。显式输入也必须与审核版本的长度和摘要完全匹配。上游压缩包、配置和令牌均不加入包中。命令成功时只打印已核对的清单，失败返回非零。测试产物只供本地评审，不要上传到市场。
 
-| 本地审核项 | 运行身份 UID/GID | 声明权限与依赖 | 唯一目标和文件权限 |
+| 本地审核项 | 运行身份 UID/GID | 声明权限与依赖 | 目标和文件权限 |
 |---|---|---|---|
 | memcheck 1.0、1.1 | 65534 / 65534 | `meminfo.read`，依赖 sh、awk、procfs | `memcheck.sh`，0600 |
 | uptime 1.0 | 48732 / 48732（拟用） | `uptime.read`，依赖 sh、awk、procfs | `uptime.sh`，0600 |
 | ddns-go 6.18.2 | 48731 / 48731 | `ddns.config.read`、`public-ipv4.read`、`dns-a.update`，依赖专用监管器和 CA 证书 | `ddns-go/client`，0500 |
+| smartdns 48.5 | 48733 / 48733（拟用） | 回环 DNS 监听与查询，依赖候选监管器 | `smartdns/smartdns` 和 `smartdns/libc.so` 均为 0500，`smartdns/libgcc_s.so.1` 为 0400 |
+| adguardhome 1.0.2 | 48734 / 48734（拟用） | 回环 DNS 监听与查询、读取规则，依赖候选监管器 | `adguardhome/AdGuardHome`，0500 |
 
 目标字段固定相对于内置 `/jffs/.gs7-center/`。身份指插件运行时的用户和组，文件由安装器管理。所有条目限定 GS7 标准版、`aarch64`、`3.0.0.6.102_58624` 和 `autostart=false`。这些声明仅用于审核，工具不会授权或实施运行时隔离，也不会检测设备上是否存在依赖或剩余空间。
 
 - 内存诊断沿用下方 v1 两个版本各自的原始脚本长度和摘要。DDNS-Go 原始程序为 10,879,138 字节，SHA-256 为 `0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b`。
-- v2 是单个 gzip 流，压缩上限 5 MiB，解压上限 11 MiB。USTAR 只含两个普通成员，顺序为 `manifest.json` 和 `payload`，归档模式 0644，uid、gid、mtime 为 0。两个诊断插件各版本解压后均为 10,240 字节，DDNS-Go 为 10,885,120 字节。归档模式与目标文件权限分开核对。
+- v2 是单个 gzip 流，默认压缩上限 5 MiB，解压上限 11 MiB。仅与本地 AdGuard Home 清单和归档头完全匹配的包可使用 12 MiB 压缩和 33 MiB 解压上限。再按各版规范归档的精确长度限制实际解压量。USTAR 只含两个普通成员，顺序为 `manifest.json` 和 `payload`，归档模式 0644，uid、gid、mtime 为 0。两个诊断插件各版本解压后均为 10,240 字节，DDNS-Go 为 10,885,120 字节。归档模式与目标文件权限分开核对。
 - [本地策略](../../tools/plugin_sdk.py)固定清单的全部字段、类型、顺序与内容。清单使用紧凑 UTF-8 JSON 加一个 LF。Python 接口 `verify_manifest_v2(raw)` 只匹配清单，`verify_v2(raw)` 还核对完整归档、成员范围、零填充和载荷摘要。两者只返回本地策略的副本。
 - 校验不采用包内给出的访问路径、信任源或命令。额外下载地址、发布者授权、启动钩子、重复键、路径变更、超长解压、多重 gzip 流和自行替换摘要都会被拒绝。v1 和 v2 不能混用。
 - `python3 -B tests/sdk.py` 运行 v1、v2 和面板回归。若本地存在 `out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz`，还会对固定摘要的官方包执行实际程序打包、复核及同长度篡改测试。缺少该文件时显示跳过，清单与固件摘要对照仍会执行。
+
+### P4-04 · SmartDNS 与 AdGuard Home
+
+这两项使用 Linux ARM64 的官方原始压缩包作为输入，无需手动解压。按 [SmartDNS](../../plugins/smartdns/README.md) 和 [AdGuard Home](../../plugins/adguardhome/README.md) 说明准备对应版本，替换示例中的输入路径。没有上游包时仍可运行清单与错误输入测试。
+
+```sh
+python3 -B tools/plugin_sdk.py pack-v2 --id smartdns --version 48.5 /path/to/smartdns.1.2026.11.20-0147.aarch64-linux-all.tar.gz ../smartdns.v2.tar.gz
+python3 -B tools/plugin_sdk.py verify-v2 ../smartdns.v2.tar.gz
+python3 -B tools/plugin_sdk.py pack-v2 --id adguardhome --version 1.0.2 /path/to/AdGuardHome_linux_arm64.tar.gz ../adguardhome.v2.tar.gz
+python3 -B tools/plugin_sdk.py verify-v2 ../adguardhome.v2.tar.gz
+```
+
+| 上游版本 | 输入字节 | 上游解压字节 | 程序与依赖字节 | v2 解压字节 |
+|---|---:|---:|---:|---:|
+| SmartDNS Release48.5 | 9,216,268 | 19,363,840 | 7,105,168 | 7,116,800 |
+| AdGuard Home v1.0.2 | 11,703,993 | 33,853,440 | 33,620,128 | 33,628,160 |
+
+1. 先核对整个上游包的精确长度及 SHA-256，再按表中大小有界解压。只读取固定名称、唯一出现的普通文件。安装脚本、软链接、外部网页目录和附带的配置文件均不提取。上游包无法直接通过 `verify-v2`。
+2. AdGuard Home 使用单程序。SmartDNS 的 `payload` 依次拼接主程序、musl 加载器和 libgcc 库的原始字节，无额外分隔或填充。清单的 `size` 和 `sha256` 针对整段。多文件清单使用固定顺序的 `files` 代替顶层 `destination` 和 `mode`，逐项固定相对路径、权限、长度和摘要。核对全部内容后，`verified_files_v2(raw)` 返回清单副本和相对路径到（八进制权限整数，文件字节）的映射。该接口不会落盘。
+3. 在本机将官方原包分别放入忽略路径 `plugins/smartdns/.local/smartdns.tar.gz` 与 `plugins/adguardhome/.local/upstream.tgz` 后运行 `python3 -B tests/sdk.py`。测试逐一比对四个目标文件，再逐段篡改并确认因摘要不符被拒绝。文件缺失时分别显示跳过。测试包只供本地评审，不包含设备安装许可。两个上游项目均沿用各自的 GPL v3 许可，未随中心分发。
 
 ### P3-04 · 两个独立的只读诊断包
 

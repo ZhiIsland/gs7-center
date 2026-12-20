@@ -168,8 +168,11 @@ def verify(raw):
 
 # P4-04 is a separate, offline-only format. The catalog and archive cannot
 # supply policy. Compare canonical bytes, including field order and types.
-V2_PACKAGE_LIMIT = 5 * 1024 * 1024
-V2_TAR_LIMIT = 11 * 1024 * 1024
+V2_DEFAULT_PACKAGE_LIMIT = 5 * 1024 * 1024
+V2_DEFAULT_TAR_LIMIT = 11 * 1024 * 1024
+# Only the pinned AdGuard Home manifest can use the larger budget.
+V2_PACKAGE_LIMIT = 12 * 1024 * 1024
+V2_TAR_LIMIT = 33 * 1024 * 1024
 V2_MANIFESTS = {
     ('memcheck', m['version']): wire({
         **m, 'schema': 2, 'permissions': ['meminfo.read'], 'uid': 65534, 'gid': 65534,
@@ -217,6 +220,48 @@ V2_MANIFESTS['ddns-go', '6.18.2'] = wire({
 })
 
 
+V2_MANIFESTS['smartdns', '48.5'] = wire({
+    'schema': 2, 'id': 'smartdns', 'name': 'SmartDNS', 'version': '48.5',
+    'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
+    'kind': 'service', 'size': 7105168,
+    'sha256': 'f85887b37cb792bffd05ca55ffa4e55c48d04e1e7779220461d3af9c637497d9',
+    'permissions': ['dns.loopback.listen', 'dns.loopback.query'],
+    'uid': 48733, 'gid': 48733, 'autostart': False, 'requires': ['dns-supervisor'],
+    'files': [
+        {'destination': 'smartdns/smartdns', 'mode': '0500', 'size': 5714720,
+         'sha256': 'b8e77364b5048499eaba94a79f4c0c88b147165b6be2dd6eddb90bcef0fec61f'},
+        {'destination': 'smartdns/libc.so', 'mode': '0500', 'size': 937808,
+         'sha256': 'dba738c9938219a7e9a6887d8a9230ef6f48312c0f49bfd6a2b92a78f45a939e'},
+        {'destination': 'smartdns/libgcc_s.so.1', 'mode': '0400', 'size': 452640,
+         'sha256': '75888f6711761ffb9b365b99b71d081576f168262746f3b9224fae2e1a22e139'},
+    ],
+})
+V2_MANIFESTS['adguardhome', '1.0.2'] = wire({
+    'schema': 2, 'id': 'adguardhome', 'name': 'AdGuard Home', 'version': '1.0.2',
+    'model': 'GS7', 'arch': 'aarch64', 'firmware': '3.0.0.6.102_58624',
+    'kind': 'service', 'size': 33620128,
+    'sha256': '49f6fa9e406156c74f9f2c76e45c9a9cde05d07f69bae5d3343541e034c30a92',
+    'permissions': ['dns.loopback.listen', 'dns.loopback.query', 'dns.rules.read'],
+    'uid': 48734, 'gid': 48734, 'destination': 'adguardhome/AdGuardHome', 'mode': '0500',
+    'autostart': False, 'requires': ['dns-supervisor'],
+})
+
+# Pin the entire upstream bundle before reading even its first tar member.
+V2_UPSTREAM = {
+    ('smartdns', '48.5'): {
+        'compressed': 9216268, 'expanded': 19363840,
+        'sha256': '29dcd8154ea8a21d33ae027bdbe4914dfda17114693fb99d7f686761c12e2bee',
+        'members': ['smartdns/usr/local/lib/smartdns/' + name
+                    for name in ('smartdns', 'lib/libc.so', 'lib/libgcc_s.so.1')],
+    },
+    ('adguardhome', '1.0.2'): {
+        'compressed': 11703993, 'expanded': 33853440,
+        'sha256': '811d8c8a0ef66cc2950b98b0becf62d2f065b0306d2d8b5fba4f60c763ea0835',
+        'members': ['./AdGuardHome/AdGuardHome'],
+    },
+}
+
+
 def verify_manifest_v2(raw):
     """Return only a fresh copy of an approved manifest, never parsed input."""
     for approved_bytes in V2_MANIFESTS.values():
@@ -252,37 +297,97 @@ def _v2_payload(meta, data):
         raise ValueError('程序大小或摘要与本地审核版本不一致')
 
 
+def _checked_parts(meta, payload):
+    _v2_payload(meta, payload)
+    offset = 0
+    files = {}
+    for spec in meta.get('files', [meta]):
+        end = offset + spec['size']
+        part = payload[offset:end]
+        if 'files' in meta:
+            _v2_payload(spec, part)
+        path = spec['destination']
+        if path in files:
+            raise ValueError('重复的目标文件')
+        files[path] = (int(spec['mode'], 8), part)
+        offset = end
+    if offset != len(payload):
+        raise ValueError('载荷分段不匹配')
+    return files
+
+
+def _inflate(raw, limit):
+    stream = zlib.decompressobj(31)
+    try:
+        data = stream.decompress(raw, limit + 1)
+    except zlib.error as exc:
+        raise ValueError('v2 压缩数据损坏') from exc
+    if len(data) > limit or not stream.eof or stream.unused_data:
+        raise ValueError('v2 归档超过限制或包含多余数据')
+    return data
+
+
+def _upstream_payload(raw, rule, meta):
+    if len(raw) != rule['compressed'] or hashlib.sha256(raw).hexdigest() != rule['sha256']:
+        raise ValueError('需要指定版本的上游原始压缩包')
+    data = _inflate(raw, rule['expanded'])
+    if len(data) != rule['expanded']:
+        raise ValueError('上游包解压长度错误')
+    parts = []
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as archive:
+        entries = archive.getmembers()
+        for name, spec in zip(rule['members'], meta.get('files', [meta])):
+            matches = [item for item in entries if item.name == name]
+            if len(matches) != 1 or matches[0].type != tarfile.REGTYPE or matches[0].size != spec['size']:
+                raise ValueError('上游包缺少唯一的指定普通文件')
+            parts.append(archive.extractfile(matches[0]).read())
+    return b''.join(parts)
+
+
 def pack_v2(payload, plugin_id, version):
-    manifest = V2_MANIFESTS.get((plugin_id, version))
+    key = plugin_id, version
+    manifest = V2_MANIFESTS.get(key)
     if not manifest:
         raise ValueError('未审核的 v2 插件或版本')
-    _v2_payload(verify_manifest_v2(manifest), payload)
+    meta = verify_manifest_v2(manifest)
+    if key in V2_UPSTREAM:
+        payload = _upstream_payload(payload, V2_UPSTREAM[key], meta)
+    _checked_parts(meta, payload)
     head, _, tail = _v2_layout(manifest)
     raw = gzip.compress(head + payload + tail, compresslevel=9, mtime=0)
-    if len(raw) > V2_PACKAGE_LIMIT:
+    limit = V2_PACKAGE_LIMIT if plugin_id == 'adguardhome' else V2_DEFAULT_PACKAGE_LIMIT
+    if len(raw) > limit:
         raise ValueError('v2 压缩包过大')
     return raw
 
 
-def verify_v2(raw):
-    """Verify a complete v2 package without following any member paths."""
+def verified_files_v2(raw):
+    """Return fresh local metadata and checked destination -> (mode, bytes). No writes."""
     if not 0 < len(raw) <= V2_PACKAGE_LIMIT or raw[:8] != b'\x1f\x8b\x08\0\0\0\0\0':
         raise ValueError('v2 压缩包长度或格式错误')
-    stream = zlib.decompressobj(31)
+    # Probe only enough bytes to identify an exact local header, never a declared size.
+    layouts = [(doc, *_v2_layout(doc)) for doc in V2_MANIFESTS.values()]
     try:
-        data = stream.decompress(raw, V2_TAR_LIMIT + 1)
+        prefix = zlib.decompressobj(31).decompress(raw, max(len(h) for _, h, _, _ in layouts))
     except zlib.error as exc:
         raise ValueError('v2 压缩数据损坏') from exc
-    if len(data) > V2_TAR_LIMIT or not stream.eof or stream.unused_data:
-        raise ValueError('v2 归档超过限制或包含多余数据')
-    for manifest in V2_MANIFESTS.values():
-        head, size, tail = _v2_layout(manifest)
-        if (len(data) == len(head) + size + len(tail)
-                and data.startswith(head) and data.endswith(tail)):
-            meta = verify_manifest_v2(manifest)
-            _v2_payload(meta, memoryview(data)[len(head):len(head) + size])
-            return meta
+    for manifest, head, size, tail in layouts:
+        if not prefix.startswith(head):
+            continue
+        meta = verify_manifest_v2(manifest)
+        expected = len(head) + size + len(tail)
+        if meta['id'] != 'adguardhome' and (len(raw) > V2_DEFAULT_PACKAGE_LIMIT
+                                          or expected > V2_DEFAULT_TAR_LIMIT):
+            raise ValueError('v2 归档超过默认限制')
+        data = _inflate(raw, expected)
+        if len(data) == expected and data.startswith(head) and data.endswith(tail):
+            return meta, _checked_parts(meta, data[len(head):len(head) + size])
     raise ValueError('v2 归档与本地审核策略不符')
+
+
+def verify_v2(raw):
+    """Verify a complete v2 package without following any member paths."""
+    return verified_files_v2(raw)[0]
 
 
 def read_file(path, limit):
@@ -311,7 +416,7 @@ def main():
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
     build2 = commands.add_parser('pack-v2', help='按本地策略封装 v2 离线测试包')
-    build2.add_argument('payload', type=Path, nargs='?', help='仅 uptime 1.0 可省略，使用内置审核脚本')
+    build2.add_argument('payload', type=Path, nargs='?', help='两个 DNS 服务使用上游原始压缩包，其余为程序文件。仅 uptime 1.0 可省略')
     build2.add_argument('output', type=Path)
     build2.add_argument('--id', required=True)
     build2.add_argument('--version', required=True)
@@ -327,7 +432,8 @@ def main():
                     raise ValueError('此版本必须指定已审核的程序文件')
                 payload = UPTIME_V1
             else:
-                payload = read_file(args.payload, meta['size'])
+                upstream = V2_UPSTREAM.get((args.id, args.version))
+                payload = read_file(args.payload, upstream['compressed'] if upstream else meta['size'])
             raw = pack_v2(payload, args.id, args.version)
             verify_v2(raw)
         elif args.command == 'verify-v2':

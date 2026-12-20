@@ -107,17 +107,19 @@ class Resolver(socketserver.BaseRequestHandler):
                            struct.pack('!HHHIH', 0xc00c, 1, 1, 30, 4) + IP, self.client_address)
 
 
-def query(port, name, blocked=False):
+def query(port, name, blocked=False, *, servfail=False, timeout=0.5):
     packet = struct.pack('!6H', 0x1961, 0x0100, 1, 0, 0, 0) + question(name)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(0.5)
+        s.settimeout(timeout)
         s.connect((HOST, port))
         s.send(packet)
         reply = s.recv(4096)
     ident, flags, count, answers = struct.unpack_from('!4H', reply)
     require(ident == 0x1961 and flags & 0x8000 and count == 1 and
             reply[12:len(packet)] == packet[12:], 'invalid DNS reply')
-    if blocked:
+    if servfail:
+        require(flags & 15 == 2 and not answers, 'expected SERVFAIL')
+    elif blocked:
         require(flags & 15 == 3 and not answers, 'expected NXDOMAIN')
     else:
         require(flags & 15 == 0 and answers == 1 and reply.endswith(IP), 'wrong A record')
