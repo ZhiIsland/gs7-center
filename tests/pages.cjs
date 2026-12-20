@@ -126,4 +126,8 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
   } finally {
     try { await context?.close(); } finally { try { await browser.close(); } finally { fixture?.close();server?.close(); } }
   }
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+  // On macOS a Chrome updater can inherit stderr after the browser exits.
+  // Only bound event-loop drain after context/browser cleanup has settled.
+  if(process.platform==='darwin')setTimeout(()=>process.exit(process.exitCode??0),1500).unref();
+});

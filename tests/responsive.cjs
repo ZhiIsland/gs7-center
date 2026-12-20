@@ -497,4 +497,8 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   } finally {
     try { await ctx?.close(); } finally { await browser.close(); }
   }
-})().catch(err=>{console.error(err);process.exitCode=1});
+})().catch(err=>{console.error(err);process.exitCode=1}).finally(()=>{
+  // On macOS a Chrome updater can inherit stderr after the browser exits.
+  // Only bound event-loop drain after context/browser cleanup has settled.
+  if(process.platform==='darwin')setTimeout(()=>process.exit(process.exitCode??0),1500).unref();
+});

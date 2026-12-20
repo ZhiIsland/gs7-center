@@ -183,4 +183,8 @@ const html='<!doctype html><meta charset="utf-8"><style>body{margin:0;background
   assert.deepEqual(errors,[]);
   console.log(session,'PASS local validation, exact binary chunks, abort, lost commit, gated download/removal, status refresh and no start');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+  // On macOS a Chrome updater can inherit stderr after the browser exits.
+  // Only bound event-loop drain after context/browser cleanup has settled.
+  if(process.platform==='darwin')setTimeout(()=>process.exit(process.exitCode??0),1500).unref();
+});

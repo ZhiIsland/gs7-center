@@ -675,4 +675,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
   try{try{await ctx?.close()}finally{await browser.close()}}
   finally{if(container)docker('stop','--time','1',container)}
  }
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>{
+  // On macOS a Chrome updater can inherit stderr after the browser exits.
+  // Only bound event-loop drain after context/browser cleanup has settled.
+  if(process.platform==='darwin')setTimeout(()=>process.exit(process.exitCode??0),1500).unref();
+});
