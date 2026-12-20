@@ -411,24 +411,24 @@ awk '$5=="/tmp/mnt/fixture"' /proc/self/mountinfo | sed 's/ - tmpfs / - ext4 /' 
 run 0 prepare ddns-go 10879138 67108864
 run 0 ddns-export ddns-go
 run 0 ddns-check ddns-go
+./ctl remove >/dev/null
+test ! -e test-center/ddns-go/client
 usb_start(){
-    ./ctl remove >/dev/null
     test ! -e test-center/ddns-go/client
     run 0 ddns-start ddns-go
     echo "$result" | grep -q '"state":"running_usb"'
     ./ctl status | grep -q '"state":"running"'
+    if reply=$(./ctl configure <config); then exit 1; fi
+    test "$reply" = '{"ok":false,"error":"busy"}'
     test ! -e test-center/ddns-go/client
 }
 echo 'Using verified USB pool with simulated mount identity'
 """
-    probe = PROBE.replace('./fixture &', setup+'\n./fixture &')
+    probe = PROBE.replace('./ctl configure < config', setup+'\n./ctl configure < config')
     probe = probe.replace('./ctl start | grep -q \'"state":"running"\'', 'usb_start')
     if probe.count('    usb_start\n')!=2 or './ctl start ' in probe or 'usb_start(){' not in probe:
         raise ValueError('expected two external start paths')
-    # Configuration changes require a verified internal copy. Restore it
-    # between providers, then remove it before each external launch.
-    return probe.replace('if test "$marker" = step-11; then',
-                         'if test "$marker" = step-11; then\n        run 0 ddns-restore ddns-go')
+    return probe
 
 
 def run(payload, scenario, usb=False):

@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 import ddns_runtime
+from volume_ddns import SETUP
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = 'gs7-dev:arm64'
@@ -110,6 +111,7 @@ cat > web.c <<'C'
 #define GS_HOME "/tmp/test-center"
 #define GS_DDNS_CTL "/tmp/ctl"
 #define GS_DDNS_WEB 1
+#define GS_VOLUME_CTL "/tmp/volume"
 #include "center_api.h"
 int main(int argc,char **argv){
  if(argc!=2)return 2;
@@ -144,6 +146,69 @@ echo 'PASS fixed curl arguments, low privilege, fd/environment isolation, instal
 """
 
 
+# Keep the real volume worker, download helper, hashes and web dispatch.
+# Substitute only mount metadata and curl. The web worker runs from /.
+USB = SETUP.split('if [ "$(id -u)" != 0 ];')[0].replace(
+    '/work/home','/tmp/test-center').replace('/work/ctl','/tmp/ctl').replace('cd /work','cd /tmp')
+USB += r"""
+cat >volume <<'SH'
+#!/bin/sh
+cd /tmp
+exec ./fixture "$@"
+SH
+chmod 700 volume
+echo 'MemAvailable: 1048576 kB' >meminfo
+printf '%s\n' "$token" >"$mnt/.gs7-volume-id"
+awk '$5=="/tmp/mnt/fixture"' /proc/self/mountinfo | sed 's/ - tmpfs / - ext4 /' >ext4
+cp ext4 mountinfo
+disk=$mnt/gs7-plugins/ddns-go
+run 2 ddns-install other
+run 1 ddns-install ddns-go
+run 0 prepare ddns-go 10879138 67108864
+echo 'MemAvailable: 65535 kB' >meminfo
+run 8 ddns-install ddns-go
+echo 'MemAvailable: 1048576 kB' >meminfo
+mode timedout; run 124 ddns-install ddns-go
+mode corrupt; run 10 ddns-install ddns-go
+test ! -e "$client"
+test -z "$(ls -A "$disk")"
+mode valid
+if ./ctl download-anonymous >named; then exit 1; fi
+test ! -s named
+for fault in interrupt late_loss ioerror; do
+    touch "$fault"
+    if [ "$fault" = interrupt ]; then run 3 ddns-install ddns-go
+    else run 1 ddns-install ddns-go; fi
+    rm "$fault"
+    cp ext4 mountinfo
+    test -z "$(ls -A "$disk")"
+done
+for scenario in corrupt valid; do
+    mode "$scenario"
+    job=$(./web "volume:ddns-install fixture $dev $token ddns-go" | sed -n 's/.*"jobId":"\([a-f0-9]*\)".*/\1/p')
+    test "${#job}" = 32
+    for i in $(seq 1 100); do
+        result=$(./web "volume:poll $job")
+        case "$result" in *running*) sleep .05;; *) break;; esac
+    done
+    if [ "$scenario" = corrupt ]; then
+        echo "$result" | grep '"error":"download"'
+        test ! -e "$disk/client"
+    else
+        echo "$result" | grep '"state":"ready"'
+    fi
+done
+test ! -e "$client"
+test -z "$(ls -A "$home/ddns-go")"
+echo "$2  $disk/client" | sha256sum -c -
+test "$(stat -c '%u:%a:%h' "$disk/client")" = 0:500:1
+run 0 ddns-check ddns-go
+run 1 ddns-install ddns-go
+run 0 ddns-remove ddns-go
+echo 'PASS direct anonymous USB install via web, no JFFS client, low memory, timeout, corruption, interruption, loss and no overwrite'
+"""
+
+
 def main():
     cache = ROOT / 'out/ddns-eval'
     archive = cache / ddns_runtime.ARCHIVE
@@ -166,10 +231,12 @@ def main():
            '--pids-limit=48', '--memory=192m',
            '--tmpfs=/tmp:rw,exec,nosuid,nodev,size=80m,mode=1777',
            '--tmpfs=/usr/sbin:rw,exec,nosuid,nodev,size=1m,mode=0755',
+           '--tmpfs=/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,mode=0700',
+           '-v',str(ROOT/'tools/volume_probe.c')+':/volume_probe.c:ro',
            '-v', str(archive)+':/release.tar.gz:ro',
            '-v', str(ROOT/'tools/ddns_install.c')+':/installer.c:ro',
            '-v', str(ROOT/'src')+':/src:ro', IMAGE, 'sh', '-ec',
-           PROBE, 'probe',
+           PROBE+USB, 'probe',
            ddns_runtime.ARCHIVE_SHA, ddns_runtime.BINARY_SHA]
     cid = subprocess.check_output(cmd, text=True, timeout=90).strip()
     try:

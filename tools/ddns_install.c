@@ -148,7 +148,33 @@ static const char *apply(int dir,const unsigned char *payload,int *changed,int r
 #include "ddns_fetch.h"
 #endif
 
+#if GS_DDNS_FETCH
+/* Private worker ABI. No caller-supplied path, no named file or pipe, and
+ * no diagnostic output on this channel. Only verified bytes reach USB. */
+static int download_anonymous(void){
+    struct stat st;
+    if(getuid()||geteuid()||fstat(STDOUT_FILENO,&st)||!S_ISREG(st.st_mode)||
+       st.st_nlink||st.st_uid||st.st_size||(st.st_mode&07777)!=0600||
+       lseek(STDOUT_FILENO,0,SEEK_CUR)!=0)return 1;
+    unsigned char *data=NULL;
+    const char *error=download_client(&data);
+    if(error)return !strcmp(error,"timeout")?124:10;
+    size_t used=0;
+    while(used<GS_DDNS_BYTES){
+        ssize_t n=write(STDOUT_FILENO,data+used,GS_DDNS_BYTES-used);
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0)break;
+        used+=(size_t)n;
+    }
+    free(data);
+    return used==GS_DDNS_BYTES?0:1;
+}
+#endif
+
 int main(int argc,char **argv){
+#if GS_DDNS_FETCH
+    if(argc==2&&!strcmp(argv[1],"download-anonymous"))return download_anonymous();
+#endif
     if(argc==2&&(!strcmp(argv[1],"start-sealed")||!strcmp(argv[1],"start")||!strcmp(argv[1],"stop")||
        !strcmp(argv[1],"status")||!strcmp(argv[1],"configure")||!strcmp(argv[1],"clear"))){
         umask(077);

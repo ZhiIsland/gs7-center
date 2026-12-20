@@ -19,7 +19,7 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE, DDNS_INSTALL };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
@@ -284,7 +284,7 @@ static int isolated(const struct request *r) {
         _exit(inspect(r)?ELIGIBLE:DENIED);
 #endif
     }
-    int limit=r->action>=SWAP_PREPARE ? 30000 : 1000;
+    int limit=r->action==DDNS_INSTALL ? 90000 : r->action>=SWAP_PREPARE ? 30000 : 1000;
     while ((now=now_ms())>=0 && now-start<limit) {
         pid_t result=waitpid(pid,&status,WNOHANG);
         if (result==pid)

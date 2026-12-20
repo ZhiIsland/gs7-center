@@ -3,7 +3,7 @@
 #include <sys/file.h>
 #include <sys/vfs.h>
 
-enum { BUSY=4, NOT_EMPTY=5, UNCERTAIN=6 };
+enum { BUSY=4, NOT_EMPTY=5, UNCERTAIN=6, DOWNLOAD_FAILED=10 };
 static int isolated(const struct request *r);
 
 #include "volume_stats.h"
@@ -65,7 +65,7 @@ static int manage(const struct request *r) {
 }
 
 static int failure(int rc) {
-    const char *why=rc==ACTIVE?"active":rc==LOW_MEMORY?"low_memory":rc==SWAP_FAILURE?"swap_failed":
+    const char *why=rc==DOWNLOAD_FAILED?"download":rc==ACTIVE?"active":rc==LOW_MEMORY?"low_memory":rc==SWAP_FAILURE?"swap_failed":
         rc==INVALID?"usage":rc==BUSY?"busy":rc==NOT_EMPTY?"not_empty":
         rc==TIMEOUT?"timeout":rc==UNCERTAIN?"uncertain":rc==DENIED?"denied":"unavailable";
     printf("{\"ok\":false,\"error\":\"%s\"}\n",why);
@@ -85,13 +85,14 @@ int main(int argc,char **argv) {
         r.budget=bytes+reserve;
     } else if (argc==6 && !strncmp(argv[1],"ddns-",5)) {
         if (strcmp(argv[5],"ddns-go")) return failure(INVALID);
-        if (!strcmp(argv[1],"ddns-export")) r.action=DDNS_EXPORT;
+        if (!strcmp(argv[1],"ddns-install")) r.action=DDNS_INSTALL;
+        else if (!strcmp(argv[1],"ddns-export")) r.action=DDNS_EXPORT;
         else if (!strcmp(argv[1],"ddns-check")) r.action=DDNS_CHECK;
         else if (!strcmp(argv[1],"ddns-start")) r.action=DDNS_START;
         else if (!strcmp(argv[1],"ddns-restore")) r.action=DDNS_RESTORE;
         else if (!strcmp(argv[1],"ddns-remove")) r.action=DDNS_REMOVE;
         else return failure(INVALID);
-        if (r.action==DDNS_EXPORT) r.budget=GS_DDNS_BYTES+SWAP_RESERVE;
+        if (r.action==DDNS_EXPORT || r.action==DDNS_INSTALL) r.budget=GS_DDNS_BYTES+SWAP_RESERVE;
     } else if (argc==6) {
         uint64_t mib;
         if (!strcmp(argv[1],"swap-prepare")) r.action=SWAP_PREPARE;

@@ -22,11 +22,11 @@ ACTIONS = {
     'swap-remove': ('128', 'absent'),
     'ddns-export': ('ddns-go', 'ready'), 'ddns-check': ('ddns-go', 'verified'),
     'ddns-start': ('ddns-go', 'running_usb'), 'ddns-restore': ('ddns-go', 'restored'),
-    'ddns-remove': ('ddns-go', 'absent'),
+    'ddns-remove': ('ddns-go', 'absent'), 'ddns-install': ('ddns-go', 'ready'),
 }
 ERRORS = {
     1: 'denied', 2: 'usage', 3: 'unavailable', 4: 'busy', 5: 'not_empty',
-    6: 'uncertain', 7: 'active', 8: 'low_memory', 9: 'swap_failed', 124: 'timeout', 127: 'uncertain',
+    6: 'uncertain', 7: 'active', 8: 'low_memory', 9: 'swap_failed', 10: 'download', 124: 'timeout', 127: 'uncertain',
 }
 
 SETUP = r"""
@@ -141,7 +141,7 @@ def exercise(cid):
 
     run('sh', '-s', data=SETUP.encode())
     secure, plain = api('status'), api('status', False)
-    for capability in ('volumeControl', 'volumeDdns'):
+    for capability in ('volumeControl', 'volumeDdns', 'volumeDdnsInstall'):
         assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
@@ -189,7 +189,7 @@ def exercise(cid):
     reject('volume:status')
     reject(valid)
     enabled = api('on:storage')
-    assert enabled['enabled']['storage'] == 1 and enabled['volumeControl'] is enabled['volumeDdns'] is True
+    assert enabled['enabled']['storage'] == 1 and enabled['volumeControl'] is enabled['volumeDdns'] is enabled['volumeDdnsInstall'] is True
     assert run('cat', 'args') == b'', 'invalid request or status invoked mock'
     print('PASS volume status, HTTP rejection, storage switch and invalid input')
 
@@ -228,7 +228,7 @@ def exercise(cid):
         if action == 'ddns-start':
             run('./web', 'expire')
             reject(poll)
-    print('PASS mutual exclusion, stale/expired jobs, twelve CLI argument vectors and states')
+    print('PASS mutual exclusion, stale/expired jobs, thirteen CLI argument vectors and states')
 
     for code in ERRORS:
         run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())

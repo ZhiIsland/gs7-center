@@ -10,7 +10,21 @@ umask 077
 cd /tmp
 test "$(awk -F: 'NR>2{gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo
 cc -Wall -Wextra -Werror -std=c11 -Os -I/src '-DGS_HOME="/tmp/test-center"' /installer.c -lcrypto -o ctl
-./ctl install
+cat > payload
+# Simulate space disappearing after the temporary configuration is synced.
+cat > low.c <<'C'
+#define _GNU_SOURCE
+#include <sys/statvfs.h>
+static int limited(int fd, struct statvfs *fs) {
+    static unsigned calls;
+    if(fstatvfs(fd,fs))return -1;
+    if(++calls==2)fs->f_bavail=0;
+    return 0;
+}
+#define fstatvfs(fd,fs) limited(fd,fs)
+#include "/installer.c"
+C
+cc -Wall -Wextra -Werror -std=c11 -Os -I/src '-DGS_HOME="/tmp/test-center"' low.c -lcrypto -o low
 cat > web.c <<'C'
 #define GS_HOME "/tmp/test-center"
 #define GS_DDNS_CTL "/tmp/ctl"
@@ -45,7 +59,10 @@ reject(){
     test "$out" = "{\"ok\":false,\"error\":\"$want\"}" || { echo "$out";exit 1; }
 }
 expect stopped status
-reject missing_or_unsafe start
+expect cleared clear
+reject absent start
+reject invalid_config configure </dev/null
+test ! -e test-center
 cat > good <<'JSON'
 {"dnsconf":[{"ipv4":{"enable":true,"gettype":"url","url":"https://api.ipify.org","domains":["example.invalid"]},"ipv6":{"enable":false},"dns":{"name":"cloudflare","secret":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}],"notallowwanaccess":true}
 JSON
@@ -54,14 +71,42 @@ cat > pod <<'JSON'
 JSON
 { echo ddns:configure;cat pod; } > request
 ./web http <request | grep -q '"ok":false'
-test ! -e "$conf"
+test ! -e test-center
 ./web <request | grep -q '"state":"configured"'
 cmp pod "$conf"
+test "$(stat -c '%u:%a' "$dir")" = 0:700
+test "$(ls -A "$dir")" = service.json
+reject missing_or_unsafe start
+if out=$(./low configure <good); then exit 1;fi
+test "$out" = '{"ok":false,"error":"space"}'
+test ! -e "$dir/.service.stage"
+for target in client .client.stage; do
+    ln -s /dev/null "$dir/$target"
+    reject missing_or_unsafe configure <good
+    rm "$dir/$target"
+done
+echo broken > "$dir/client"
+chmod 500 "$dir/client"
+reject missing_or_unsafe configure <good
+rm "$dir/client"
+chmod 755 "$dir"
+reject unsafe_directory configure <good
+chmod 700 "$dir"
+ln -s /dev/null "$dir/.service.stage"
+reject unsafe_config configure <good
+rm "$dir/.service.stage"
+ln "$conf" duplicate
+reject unsafe_config configure <good
+rm duplicate
+cmp pod "$conf"
+echo "PASS HTTPS config before install, directory safety, low-space rollback and no client fallback"
 sed 's/"123"/"0123"/' pod > bad
 reject invalid_config configure <bad
 printf ddns:clear | ./web | grep -q '"state":"cleared"'
 test ! -e "$conf"
 expect configured configure <good
+cmp good "$conf"
+./ctl install <payload
 cmp good "$conf"
 test "$(stat -c '%u:%a' "$conf")" = 0:600
 for pattern in 's/cloudflare/callback/' 's/example.invalid/-bad.invalid/' 's/https:/http:/' 's/AAA/@@@/' 's/}$/,"extra":1}/';do

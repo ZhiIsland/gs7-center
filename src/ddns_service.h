@@ -72,24 +72,38 @@ static int check_private(int dir,const char *name){
         (st.st_mode&07777)==0600&&!st.st_uid&&st.st_nlink==1?1:-1;
 }
 
-static const char *configure(int dir,int clear){
+/* Configuration is independent of both client locations. Do not create
+ * directories for malformed input, or probe removable media on save. */
+static const char *configure(int clear){
     char data[MAX_CONFIG];
     ssize_t n=clear?0:load_config(0,data);
     if(n<0)return "invalid_config";
+    int dir=open_plugin(!clear);
+    if(dir<0)return clear&&errno==ENOENT?NULL:"unsafe_directory";
     if(flock(dir,LOCK_EX|LOCK_NB))return "busy";
     int present=check_private(dir,CONFIG_FILE),stage=check_private(dir,CONFIG_STAGE);
-    if(!clear&&entry(dir,CLIENT,0)!=1)return "missing_or_unsafe";
+    if(!clear){
+        struct stat client;
+        int installed=inspect_entry(dir,CLIENT,0,&client);
+        if(installed<0||(installed&&client.st_size!=GS_DDNS_BYTES)||entry(dir,STAGE,1)<0)
+            return "missing_or_unsafe";
+    }
     if(present<0||stage<0)return "unsafe_config";
     if(stage&&unlinkat(dir,CONFIG_STAGE,0))return "cleanup";
     if(clear){
         if(present&&unlinkat(dir,CONFIG_FILE,0))return "remove";
     }else{
+        if(!has_space(dir,0))return "space";
         int fd=openat(dir,CONFIG_STAGE,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
         if(fd<0)return "stage";
         int bad=write(fd,data,n)!=n||fsync(fd);
-        if(close(fd)||bad||renameat(dir,CONFIG_STAGE,dir,CONFIG_FILE)){
+        const char *error=NULL;
+        if(close(fd)||bad)error="write";
+        else if(!has_space(dir,0))error="space";
+        else if(renameat(dir,CONFIG_STAGE,dir,CONFIG_FILE))error="write";
+        if(error){
             unlinkat(dir,CONFIG_STAGE,0);
-            return "write";
+            return error;
         }
     }
     return fsync(dir)?"commit_unknown":NULL;
@@ -274,13 +288,13 @@ static int run_service(const char *cmd){
         if(gs_close_inherited(limit,-1,-1,-1))return service_error("descriptor_limit");
     }
     if(!strcmp(cmd,"status")||!strcmp(cmd,"stop"))return request_service(!strcmp(cmd,"stop"));
-    int dir=open_plugin(0);
-    if(dir<0&&errno==ENOENT&&!strcmp(cmd,"clear"))return service_reply("cleared");
-    if(dir<0)return service_error(errno==ENOENT?"absent":"unsafe_directory");
-    if(!external&&strcmp(cmd,"start")){
-        const char *err=configure(dir,!strcmp(cmd,"clear"));
-        return err?service_error(err):service_reply(!strcmp(cmd,"clear")?"cleared":"configured");
+    if(!strcmp(cmd,"configure")||!strcmp(cmd,"clear")){
+        int clear=!strcmp(cmd,"clear");
+        const char *err=configure(clear);
+        return err?service_error(err):service_reply(clear?"cleared":"configured");
     }
+    int dir=open_plugin(0);
+    if(dir<0)return service_error(errno==ENOENT?"absent":"unsafe_directory");
     int sock=service_socket(1);
     if(sock<0)return service_error(errno==EADDRINUSE?"busy":"control");
     if(flock(dir,LOCK_SH|LOCK_NB))return service_error("busy");

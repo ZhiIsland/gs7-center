@@ -28,7 +28,8 @@ static const struct {
  {"ddns-check","verified",GS_VOL_DDNS},
  {"ddns-start","running_usb",GS_VOL_DDNS},
  {"ddns-restore","restored",GS_VOL_DDNS},
- {"ddns-remove","absent",GS_VOL_DDNS}
+ {"ddns-remove","absent",GS_VOL_DDNS},
+ {"ddns-install","ready",GS_VOL_DDNS}
 };
 #define GS_VOLUME_ACTION_COUNT (sizeof(gs_volume_actions)/sizeof(gs_volume_actions[0]))
 
@@ -53,7 +54,7 @@ static int gs_volume_device(const char *s){
 static int gs_volume_poll(FILE *out,const char *id){
  struct gs_volume_job job;
  static const char *const errors[]={"uncertain","denied","usage","unavailable","busy",
-  "not_empty","uncertain","active","low_memory","swap_failed"};
+  "not_empty","uncertain","active","low_memory","swap_failed","download"};
  int fd,busy;
  long long now=gs_mem_ms();
  if(strlen(id)!=32||strspn(id,"0123456789abcdef")!=32)return -1;
@@ -61,8 +62,8 @@ static int gs_volume_poll(FILE *out,const char *id){
  if(fd<0)return -1;
  busy=flock(fd,LOCK_SH|LOCK_NB);
  if((busy&&errno!=EWOULDBLOCK)||pread(fd,&job,sizeof(job),0)!=sizeof(job)||
-    memcmp(id,job.id,33)||job.started<0||now<job.started||now-job.started>=60000||
-    (unsigned)job.action>=GS_VOLUME_ACTION_COUNT){
+    memcmp(id,job.id,33)||job.started<0||now<job.started||(unsigned)job.action>=GS_VOLUME_ACTION_COUNT||
+    now-job.started>=(!strcmp(gs_volume_actions[job.action].name,"ddns-install")?150000:60000)){
   close(fd);return -1;
  }
  close(fd);
@@ -70,7 +71,7 @@ static int gs_volume_poll(FILE *out,const char *id){
   fprintf(out,"{\"ok\":true,\"state\":\"%s\"}",busy?"running":gs_volume_actions[job.action].result);
  else
   fprintf(out,"{\"ok\":true,\"state\":\"failed\",\"error\":\"%s\"}",
-          job.rc==124?"timeout":errors[job.rc>0&&job.rc<=9?job.rc:0]);
+          job.rc==124?"timeout":errors[job.rc>0&&job.rc<=10?job.rc:0]);
  return 0;
 }
 
@@ -78,7 +79,7 @@ static void gs_volume_worker(int slot,char **args){
  int status,rc;
  pid_t child,got;
  /* Keep the slot until the CLI's own bounded worker has returned. */
- if(gs_job_isolate(-1,-1,slot,36)||gs_mem_limit(RLIMIT_CORE,0)||
+ if(gs_job_isolate(-1,-1,slot,!strcmp(args[1],"ddns-install")?96:36)||gs_mem_limit(RLIMIT_CORE,0)||
     prctl(PR_SET_NO_NEW_PRIVS,1UL,0UL,0UL,0UL))_exit(1);
  child=fork();
  if(!child){

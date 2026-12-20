@@ -2,6 +2,7 @@
  * cross this boundary. Revalidate the checked tree after each slow copy. */
 #include <openssl/evp.h>
 #include <sys/syscall.h>
+#include <sys/prctl.h>
 #include "ddns_files.h"
 #include "child_fds.h"
 #ifndef GS_DDNS_CTL
@@ -49,6 +50,28 @@ static int pool_client(int dir,int output) {
         before.st_ctim.tv_nsec==after.st_ctim.tv_nsec;
 }
 
+/* Pass only the anonymous destination as stdout. The curl child itself
+ * receives just a pipe. A killed worker cannot publish a partial file. */
+static int pool_download(int stage) {
+    pid_t owner=getpid(),child=fork();
+    if (!child) {
+        char *const argv[]={GS_DDNS_CTL,"download-anonymous",NULL};
+        char *const env[]={"PATH=/usr/bin:/bin",NULL};
+        if (prctl(PR_SET_PDEATHSIG,SIGKILL) || getppid()!=owner ||
+            dup2(stage,STDOUT_FILENO)<0 || gs_close_inherited(sysconf(_SC_OPEN_MAX),-1,-1,-1))
+            _exit(UNAVAILABLE);
+        execve(GS_DDNS_CTL,argv,env);
+        _exit(UNAVAILABLE);
+    }
+    if (child<0) return UNAVAILABLE;
+    int status;
+    pid_t got;
+    do { got=waitpid(child,&status,0); } while (got<0 && errno==EINTR);
+    if (got!=child || !WIFEXITED(status)) return UNAVAILABLE;
+    int rc=WEXITSTATUS(status);
+    return rc==0 || rc==DOWNLOAD_FAILED || rc==TIMEOUT || rc==DENIED ? rc : UNAVAILABLE;
+}
+
 static int pool_export(const struct request *r,const struct sample *a,int home) {
     int dest=a->held[3];
     if (entry(dest,CLIENT,0)!=0 || !pool_current(r,a)) return DENIED;
@@ -57,7 +80,13 @@ static int pool_export(const struct request *r,const struct sample *a,int home) 
     int stage=openat(dest,".",O_TMPFILE|O_RDWR|O_CLOEXEC,0600);
     char path[64];
     struct statvfs fs;
-    if (stage<0 || !pool_client(home,stage) || fchmod(stage,0500) || fsync(stage) ||
+    if (stage<0) return DENIED;
+    if (r->action==DDNS_INSTALL) {
+        if (gs_volume_memory(NULL,NULL)<65536) return LOW_MEMORY;
+        int rc=pool_download(stage);
+        if (rc) return rc;
+    } else if (!pool_client(home,stage)) return DENIED;
+    if (fchmod(stage,0500) || fsync(stage) ||
         lseek(stage,0,SEEK_SET)!=0 || !pool_copy(stage,-1) ||
         fstatvfs(dest,&fs) || !fs.f_frsize || fs.f_bavail<SWAP_RESERVE/fs.f_frsize ||
         !pool_current(r,a)) return DENIED;
@@ -71,12 +100,12 @@ static int handle_ddns(const struct request *r,const struct sample *a) {
     int dir=a->held[3];
     if (r->action==DDNS_CHECK)
         return pool_client(dir,-1) && pool_current(r,a) ? ELIGIBLE : DENIED;
-    if (r->action==DDNS_EXPORT || r->action==DDNS_REMOVE) {
-        int home=open_plugin(0);
+    if (r->action==DDNS_INSTALL || r->action==DDNS_EXPORT || r->action==DDNS_REMOVE) {
+        int home=open_plugin(r->action==DDNS_INSTALL);
         if (home<0) {
             if (r->action!=DDNS_REMOVE || errno!=ENOENT) return DENIED;
         } else if (flock(home,LOCK_EX|LOCK_NB)) return BUSY;
-        if (r->action==DDNS_EXPORT) return pool_export(r,a,home);
+        if (r->action!=DDNS_REMOVE) return pool_export(r,a,home);
         struct stat before,after;
         if (inspect_entry(dir,CLIENT,0,&before)!=1 || !pool_client(dir,-1) || !pool_current(r,a) ||
             inspect_entry(dir,CLIENT,0,&after)!=1 || before.st_ino!=after.st_ino ||

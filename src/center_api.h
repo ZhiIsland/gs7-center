@@ -98,7 +98,7 @@ static void gs_reply(FILE *stream,const char *op){
  if(!strcmp(op,"run:memcheck")||(job.state&&!strcmp(job.state,"done")))fprintf(stream,",\"memory\":[%lu,%lu,%lu,%lu]",memory[0],memory[1],memory[2],memory[3]);
  gs_ddns_status(stream);
 #if defined(__linux__) && defined(GS_DDNS_WEB)
- if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true",stream);
+ if(GS_DDNS_WEB&&bits[3]=='1')fputs(",\"volumeControl\":true,\"volumeDdns\":true,\"volumeDdnsInstall\":true",stream);
 #endif
  if(bits[3]=='1'){
   struct statvfs space;
