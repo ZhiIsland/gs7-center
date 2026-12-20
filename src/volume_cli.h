@@ -27,6 +27,7 @@ static int same_tree(const struct sample *a,const struct sample *b) {
 }
 
 #include "volume_swap.h"
+#include "volume_ddns.h"
 
 /* The worker exits immediately after this function, releasing all pinned fds.
  * Never walk a path after a slow operation without rechecking the binding. */
@@ -36,6 +37,7 @@ static int manage(const struct request *r) {
     if (flock(a.held[0],(r->action==CHECK?LOCK_SH:LOCK_EX)|LOCK_NB)) return BUSY;
     if (!sample_volume(r,&b,1) || !same_tree(&a,&b) ||
         !sample_volume(r,&c,0) || !same_tree(&a,&c)) return DENIED;
+    if (r->action>=DDNS_EXPORT) return a.held[3]<0?DENIED:handle_ddns(r,&a);
     if (r->action==CHECK) return ELIGIBLE;
     if (r->action==REMOVE_EMPTY) {
         if (a.held[3]<0) return ELIGIBLE;
@@ -81,6 +83,15 @@ int main(int argc,char **argv) {
         if (!decimal(argv[6],&bytes) || !bytes || !decimal(argv[7],&reserve) ||
             reserve>UINT64_MAX-bytes) return failure(INVALID);
         r.budget=bytes+reserve;
+    } else if (argc==6 && !strncmp(argv[1],"ddns-",5)) {
+        if (strcmp(argv[5],"ddns-go")) return failure(INVALID);
+        if (!strcmp(argv[1],"ddns-export")) r.action=DDNS_EXPORT;
+        else if (!strcmp(argv[1],"ddns-check")) r.action=DDNS_CHECK;
+        else if (!strcmp(argv[1],"ddns-start")) r.action=DDNS_START;
+        else if (!strcmp(argv[1],"ddns-restore")) r.action=DDNS_RESTORE;
+        else if (!strcmp(argv[1],"ddns-remove")) r.action=DDNS_REMOVE;
+        else return failure(INVALID);
+        if (r.action==DDNS_EXPORT) r.budget=GS_DDNS_BYTES+SWAP_RESERVE;
     } else if (argc==6) {
         uint64_t mib;
         if (!strcmp(argv[1],"swap-prepare")) r.action=SWAP_PREPARE;
@@ -94,13 +105,14 @@ int main(int argc,char **argv) {
         if (r.action==SWAP_PREPARE) r.budget=r.swap_bytes+SWAP_RESERVE;
     } else return failure(INVALID);
     r.mount=argv[2]; r.device=argv[3]; r.marker=argv[4];
-    r.plugin=r.action>=SWAP_PREPARE?"gs7-swap":argv[5];
+    r.plugin=r.action>=SWAP_PREPARE && r.action<=SWAP_REMOVE?"gs7-swap":argv[5];
     if (strncmp(r.mount,"/tmp/mnt/",9) || !component(r.mount+9) || !path_ok(r.mount) ||
         !device_ok(r.device) || !component(r.marker) || strlen(r.marker)<16 ||
         !component(r.plugin) || (r.action<SWAP_PREPARE && !strcmp(r.plugin,"gs7-swap"))) return failure(INVALID);
     int rc=isolated(&r);
     if (rc) return failure(rc);
-    const char *state=r.action==SWAP_ON?"active":r.action==SWAP_OFF?"inactive":
+    const char *state=r.action==DDNS_CHECK?"verified":r.action==DDNS_START?"running_usb":
+        r.action==DDNS_RESTORE?"restored":r.action==DDNS_REMOVE?"absent":r.action==SWAP_ON?"active":r.action==SWAP_OFF?"inactive":
         r.action==REMOVE_EMPTY || r.action==SWAP_REMOVE?"absent":"ready";
     printf("{\"ok\":true,\"state\":\"%s\"}\n",state);
     return 0;

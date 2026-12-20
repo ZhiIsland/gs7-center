@@ -13,7 +13,7 @@ mnt=/tmp/mnt/fixture
 dev=$(awk '$5=="/tmp/mnt/fixture"{print $3}' /proc/self/mountinfo)
 test -n "$dev"
 token=synthetic-volume-223344
-cc -std=c11 -Wall -Wextra -Werror -Os -DGS_VOLUME_CLI=1 -I/src /volume_probe.c -o production
+cc -std=c11 -Wall -Wextra -Werror -Os -DGS_VOLUME_CLI=1 -I/src /volume_probe.c -lcrypto -o production
 cat > test.c <<'C'
 #define _GNU_SOURCE
 #include <unistd.h>
@@ -69,7 +69,7 @@ static int mock_stat(int fd,struct statvfs *s){
 #define GS_VOLUME_CLI 1
 #include "/volume_probe.c"
 C
-cc -std=c11 -Wall -Wextra -Werror -Os -I/src test.c -o fixture
+cc -std=c11 -Wall -Wextra -Werror -Os -I/src test.c -lcrypto -o fixture
 expect() {
     wanted=$1; shift
     rc=0
@@ -218,14 +218,14 @@ def run(uid):
             '--tmpfs', f'/work:rw,exec,nosuid,nodev,size=32m,uid={uid},mode=0700',
             '--tmpfs', f'/tmp/mnt/fixture:rw,noexec,nosuid,nodev,size=128m,uid={uid},mode=0700',
             '-e', 'TMPDIR=/work', '-v', f'{ROOT}/tools/volume_probe.c:/volume_probe.c:ro']
-    for header in ('volume_cli.h', 'volume_swap.h', 'volume_stats.h'):
+    for header in ('volume_cli.h', 'volume_swap.h', 'volume_stats.h','volume_ddns.h','ddns_files.h','ddns_spec.h','child_fds.h'):
         args.extend(['-v', f'{ROOT}/src/{header}:/src/{header}:ro'])
     args.extend(['gs7-dev:arm64', 'sh', '-s'])
-    cid = subprocess.check_output(args, text=True, timeout=15).strip()
+    cid = subprocess.check_output(args, text=True, timeout=180).strip()
     try:
         subprocess.run(['docker', 'start', '-ai', cid], input=SCRIPT, text=True, check=True, timeout=60)
     finally:
-        subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=15, stdout=subprocess.DEVNULL)
+        subprocess.run(['docker', 'rm', '-f', cid], check=True, timeout=180, stdout=subprocess.DEVNULL)
 
 
 if __name__ == '__main__':

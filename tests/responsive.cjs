@@ -20,9 +20,9 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
   try {
     ctx = await browser.newContext({serviceWorkers:'block'});
     const errors = [];
-    const volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
+    const serviceRequests=[],volumeRequests=[],jobId='0123456789abcdef'.repeat(2),poll='volume:poll '+jobId;
     const system={ok:true,ext4Registered:1,memAvailableKiB:1048576,swapTotalKiB:32768,swapFreeKiB:16384,activeSwaps:1};
-    let volumeControl=true,reply,invalidJob=false;
+    let volumeControl=true,volumeDdns=true,reply,invalidJob=false;
     let tick=0,cpu=0,stall=false,held;
     const page = await ctx.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -37,7 +37,13 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
         return route.fulfill({contentType:'image/png',body:read('src/icons/' + path.basename(url.pathname))});
       if (url.pathname === '/gs7_center.cgi' && request.postData() === 'status')
         return route.fulfill({json:{ok:true,enabled:{monitor:1,subnet:1,accel:1,storage:1,tools:1},
-          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl}});
+          memcheck:'absent',hnat:1,wed:1,jffs:[26588,40252],volumeControl,volumeDdns,
+          ddnsGo:{control:true,state:'absent',upload:true}}});
+      if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('ddns:')) {
+        const body=request.postData();
+        serviceRequests.push(body);
+        return route.fulfill({json:{ok:true,state:body==='ddns:status'?'running':'stopped',dnsVerified:false}});
+      }
       if (url.pathname === '/gs7_center.cgi' && request.postData()?.startsWith('volume:')) {
         const body=request.postData();
         volumeRequests.push(body);
@@ -109,6 +115,9 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
           await check('usb',true);
           await page.locator('#volumeActionGS').selectOption('swap-on');
           await check('swap',true);
+          await page.locator('#volumeActionGS').selectOption('ddns-export');
+          await check('usb-ddns',true);
+          assert.equal(volumeRequests.length,0);
           await click('#volumeTabsGS button:first-child');
           assert.ok(await page.locator('#gsCapacity').isVisible());
         }
@@ -149,13 +158,22 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       await page.locator('#volumeDeviceGS').fill('8:1');
       await page.locator('#volumeMarkerGS').fill('synthetic-marker-01');
       if(op.startsWith('swap-'))await page.locator('#volumeSizeGS').selectOption('32');
-      else await page.locator('#volumePluginGS').fill('demo');
+      else if(op.startsWith('ddns-')){
+        assert.ok(await page.locator('#volumePluginGS').isHidden());
+        assert.ok(await page.locator('#volumeSizeGS').isHidden());
+        assert.match(await page.locator('#volumeDdnsGS').innerText(),/配置和凭据留在路由器/);
+      }else await page.locator('#volumePluginGS').fill('demo');
     };
     const submit=async(accept=true)=>{
+      const op=await page.locator('#volumeActionGS').inputValue();
       let prompt;
       page.once('dialog',d=>{prompt=d.message();return accept?d.accept():d.dismiss()});
       await click('#volumeSubmitGS');
-      assert.match(prompt,/TESTVOL · 设备号 8:1 · (插件 ID demo|32 MiB)/);
+      if(op.startsWith('ddns-')){
+        assert.match(prompt,/TESTVOL · 设备号 8:1 · 插件 ID ddns-go/);
+        if(op==='ddns-start')assert.match(prompt,/启动会更新 DNS/);
+        if(op==='ddns-restore')assert.match(prompt,/不覆盖异常文件/);
+      }else assert.match(prompt,/TESTVOL · 设备号 8:1 · (插件 ID demo|32 MiB)/);
       assert.ok(!prompt.includes('synthetic-marker-01'));
     };
     const message=text=>page.waitForSelector('#volumeResultGS:has-text("'+text+'")');
@@ -167,6 +185,7 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await fill('remove-empty');await page.locator('#volumePluginGS').fill('gs7-swap');
     await click('#volumeSubmitGS');await message('保留名');
     await fill('swap-on');await submit(false);
+    await fill('ddns-start');await submit(false);
     assert.deepEqual(volumeRequests,[]);
     for(const [op,state,text] of [
       ['check','ready','检查通过'],['prepare','ready','目录已就绪'],['remove-empty','absent','目录已不存在'],
@@ -176,6 +195,19 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       reply={ok:true,state,error:state==='failed'?'busy':undefined};
       await fill(op);await submit();await message(text);
       assert.deepEqual(volumeRequests.splice(0),['volume:'+op+' TESTVOL 8:1 synthetic-marker-01 '+(op.startsWith('swap-')?'32':'demo'),poll]);
+      assert.equal(await page.locator('#volumeMarkerGS').inputValue(),'');
+    }
+    for(const [op,state,text] of [
+      ['ddns-export','ready','内置程序已保留'],['ddns-check','verified','校验通过'],
+      ['ddns-start','running_usb','请在 DDNS-Go 服务页停止'],['ddns-restore','restored','已回迁'],
+      ['ddns-remove','absent','程序已不存在'],['ddns-start','failed','检查未通过'],
+      ['ddns-start','ready','结果未确认']
+    ]){
+      reply={ok:true,state,error:state==='failed'?'denied':undefined};
+      await fill('check');
+      await page.locator('#volumePluginGS').fill('../ignored');
+      await fill(op);await submit();await message(text);
+      assert.deepEqual(volumeRequests.splice(0),['volume:'+op+' TESTVOL 8:1 synthetic-marker-01 ddns-go',poll]);
       assert.equal(await page.locator('#volumeMarkerGS').inputValue(),'');
     }
     invalidJob=true;
@@ -200,6 +232,23 @@ const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
     await openUSB();
     assert.equal(await page.locator('#volumeLabelGS').inputValue(),'');
     await click('#gsClose');
+    assert.deepEqual(serviceRequests,[]);
+    await click('#toolsGS');await click('#ddnsOpenGS');
+    await page.waitForSelector('#ddnsStatusGS:has-text("进程运行中")');
+    assert.ok(await page.locator('#ddnsControlGS button:text-is("启动")').isDisabled());
+    await click('#ddnsControlGS button:text-is("停止")');
+    await page.waitForSelector('#ddnsStatusGS:has-text("进程已停止")');
+    assert.deepEqual(serviceRequests,['ddns:status','ddns:stop']);
+    await click('#gsClose');
+    for(const capability of [undefined,false,1]){
+      volumeDdns=capability;
+      await page.goto(base);await page.waitForSelector('#disksGS b');
+      await openUSB();
+      assert.equal(await page.locator('#volumeActionGS option[value^="ddns-"],#volumeDdnsGS').count(),0);
+      await fill('check');
+      await click('#gsClose');
+    }
+    volumeDdns=true;
     for(const origin of [base.replace('https:','http:'),base]){
       volumeControl=origin!==base;
       await page.goto(origin);await page.waitForSelector('#disksGS b');

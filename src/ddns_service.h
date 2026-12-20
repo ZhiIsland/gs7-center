@@ -99,7 +99,9 @@ static const char *configure(int dir,int clear){
  * directory traversable by the service account. */
 static int snapshot(int dir,int program){
     char buf[16384];
-    int src=openat(dir,program?CLIENT:CONFIG_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+    /* The USB worker passes a sealed, rewound image. Rehash the exact
+     * bytes again here and never retain the supplied descriptor. */
+    int src=dir<0?dup(0):openat(dir,program?CLIENT:CONFIG_FILE,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
     if(src<0)return -1;
     int dst=syscall(SYS_memfd_create,program?"gs7-client":"gs7-settings",2U);
     if(dst<0){close(src);return -1;}
@@ -257,7 +259,15 @@ static void supervise(int dir,int sock,int app,int config,int ready){
     _exit(1);
 }
 static int run_service(const char *cmd){
-    if(!strcmp(cmd,"start")){
+    int external=!strcmp(cmd,"start-sealed");
+    if(external){
+        int seals=fcntl(0,F_GET_SEALS);
+        const int required=F_SEAL_WRITE|F_SEAL_SHRINK|F_SEAL_GROW|F_SEAL_SEAL;
+        struct stat st;
+        if(seals<0||(seals&required)!=required||fstat(0,&st)||!S_ISREG(st.st_mode)||
+           st.st_size!=GS_DDNS_BYTES||lseek(0,0,SEEK_SET)!=0)return service_error("invalid_payload");
+    }
+    if(external||!strcmp(cmd,"start")){
         /* In particular, do not leak a calling shell's extra FDs to the client. */
         long limit=sysconf(_SC_OPEN_MAX);
         if(limit<3||limit>1048576)return service_error("descriptor_limit");
@@ -267,17 +277,17 @@ static int run_service(const char *cmd){
     int dir=open_plugin(0);
     if(dir<0&&errno==ENOENT&&!strcmp(cmd,"clear"))return service_reply("cleared");
     if(dir<0)return service_error(errno==ENOENT?"absent":"unsafe_directory");
-    if(strcmp(cmd,"start")){
+    if(!external&&strcmp(cmd,"start")){
         const char *err=configure(dir,!strcmp(cmd,"clear"));
         return err?service_error(err):service_reply(!strcmp(cmd,"clear")?"cleared":"configured");
     }
     int sock=service_socket(1);
     if(sock<0)return service_error(errno==EADDRINUSE?"busy":"control");
     if(flock(dir,LOCK_SH|LOCK_NB))return service_error("busy");
-    if(entry(dir,CLIENT,0)!=1||check_private(dir,CONFIG_FILE)!=1)return service_error("missing_or_unsafe");
+    if((!external&&entry(dir,CLIENT,0)!=1)||check_private(dir,CONFIG_FILE)!=1)return service_error("missing_or_unsafe");
     int config=snapshot(dir,0);
     if(config<0)return service_error("invalid_config");
-    int app=snapshot(dir,1);
+    int app=snapshot(external?-1:dir,1);
     if(app<0)return service_error("invalid_payload");
     int pipefd[2];
     if(pipe2(pipefd,O_CLOEXEC))return service_error("pipe");

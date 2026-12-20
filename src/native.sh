@@ -37,10 +37,10 @@ while read -r dep; do
 done </tmp/installer-deps
 install -m 0644 gs7-ddns-install /build/gs7-ddns-install
 
-"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -I/src -DGS_VOLUME_CLI=1 \
- -fPIE -pie -Wl,-z,relro,-z,now -o gs7-volume /volume_probe.c
+"$bin-gcc" -std=c11 -Os -Wall -Wextra -Werror -I/src -DGS_VOLUME_CLI=1 -I"$openssl/include" -L"$openssl" \
+ -fPIE -pie -Wl,-z,relro,-z,now -o gs7-volume /volume_probe.c -lcrypto
 "$bin-strip" gs7-volume
 "$bin-readelf" -h gs7-volume | grep AArch64
 "$bin-readelf" -d gs7-volume | sed -n 's/.*(NEEDED).*\[\([^]]*\)\].*/\1/p' | LC_ALL=C sort >/tmp/volume-deps
-printf '%s\n' libc.so libgcc_s.so.1 | diff - /tmp/volume-deps
+printf '%s\n' libc.so libcrypto.so.1.1 libgcc_s.so.1 | diff - /tmp/volume-deps
 install -m 0644 gs7-volume /build/gs7-volume

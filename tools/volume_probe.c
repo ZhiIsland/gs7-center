@@ -19,7 +19,7 @@
 #include <unistd.h>
 
 enum { ELIGIBLE=0, DENIED=1, INVALID=2, UNAVAILABLE=3, TIMEOUT=124 };
-enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE };
+enum action { CHECK, PREPARE, REMOVE_EMPTY, SWAP_PREPARE, SWAP_ON, SWAP_OFF, SWAP_REMOVE, DDNS_EXPORT, DDNS_CHECK, DDNS_START, DDNS_RESTORE, DDNS_REMOVE };
 struct request {
     const char *mount, *device, *marker, *plugin;
     uint64_t budget, swap_bytes;
@@ -275,7 +275,10 @@ static int isolated(const struct request *r) {
     if (pid<0) return UNAVAILABLE;
     if (!pid) {
 #ifdef GS_VOLUME_CLI
-        close(0); close(1); close(2);
+        int nullfd=open("/dev/null",O_RDWR);
+        if(nullfd<0)_exit(UNAVAILABLE);
+        for(int i=0;i<3;i++)if(dup2(nullfd,i)<0)_exit(UNAVAILABLE);
+        if(nullfd>2)close(nullfd);
         _exit(manage(r));
 #else
         _exit(inspect(r)?ELIGIBLE:DENIED);

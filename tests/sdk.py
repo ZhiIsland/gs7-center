@@ -209,7 +209,7 @@ def check_v2_archive(raw, manifest, payload):
     reject(sdk.verify, raw)
 
 
-installer = (ROOT/'tools/ddns_install.c').read_text()
+installer = (ROOT/'src/ddns_files.h').read_text()
 ddns_spec = (ROOT/'src/ddns_spec.h').read_text()
 ddns_service = (ROOT/'src/ddns_service.h').read_text()
 digest_bytes = re.search(r'expected\[32\]\s*=\s*\{([^}]+)\}', installer).group(1)

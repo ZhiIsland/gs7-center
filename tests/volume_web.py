@@ -1,4 +1,4 @@
-"""P6-07 isolated ARM64 center_api.h tests. No mounts, USB or swap commands.
+"""P6-07/P6-08 isolated ARM64 center_api.h tests. No mounts, USB or swap commands.
 
 The harness calls gs_input/gs_output directly, modelling the server's HTTPS
 flag. It does not exercise an ASUS httpd authentication or transport layer.
@@ -20,6 +20,9 @@ ACTIONS = {
     'remove-empty': (PLUGIN, 'absent'), 'swap-prepare': ('16', 'ready'),
     'swap-on': ('32', 'active'), 'swap-off': ('64', 'inactive'),
     'swap-remove': ('128', 'absent'),
+    'ddns-export': ('ddns-go', 'ready'), 'ddns-check': ('ddns-go', 'verified'),
+    'ddns-start': ('ddns-go', 'running_usb'), 'ddns-restore': ('ddns-go', 'restored'),
+    'ddns-remove': ('ddns-go', 'absent'),
 }
 ERRORS = {
     1: 'denied', 2: 'usage', 3: 'unavailable', 4: 'busy', 5: 'not_empty',
@@ -40,7 +43,14 @@ static int https;
 #define GS_DDNS_WEB https
 #include "center_api.h"
 int main(int argc,char **argv){
-    (void)argv;
+    if(argc==2 && !strcmp(argv[1],"expire")){
+        /* Backdate only the completed fixture, without modifying real clocks. */
+        int fd=open(GS_JOB_HOME "/volume",O_WRONLY|O_NOFOLLOW);
+        long long started=gs_mem_ms()-60000;
+        if(fd<0||flock(fd,LOCK_EX|LOCK_NB))return 4;
+        if(pwrite(fd,&started,sizeof(started),offsetof(struct gs_volume_job,started))!=sizeof(started))return 5;
+        return close(fd);
+    }
     https=argc==1;
     char body[8192];
     size_t n=fread(body,1,sizeof(body),stdin);
@@ -130,8 +140,9 @@ def exercise(cid):
         assert argv == expected_args(action), argv
 
     run('sh', '-s', data=SETUP.encode())
-    assert api('status').get('volumeControl') is True
-    assert not api('status', False).get('volumeControl')
+    secure, plain = api('status'), api('status', False)
+    for capability in ('volumeControl', 'volumeDdns'):
+        assert secure.get(capability) is True and capability not in plain
     status = api('volume:status')
     assert status['ok'] and status['ext4Registered'] in (-1, 0, 1), status
     for key in ('memAvailableKiB', 'swapTotalKiB', 'swapFreeKiB', 'activeSwaps'):
@@ -160,12 +171,25 @@ def exercise(cid):
             reject(valid.replace(part, value))
     for value in ('0', '8', '15', '17', '256', '-16', '16MiB', PLUGIN):
         reject(request('swap-on').rsplit(' ', 1)[0] + ' ' + value)
+    for action in ACTIONS:
+        if not action.startswith('ddns-'):
+            continue
+        prefix = request(action).rsplit(' ', 1)[0]
+        for value in ('16', 'memcheck', 'DDNS-Go', '../ddns-go', 'ddns-go extra'):
+            reject(prefix + ' ' + value)
+    usb_start = request('ddns-start')
+    for body in (usb_start.replace(LABEL, '/tmp/mnt/disk'), usb_start.replace(MARKER, 'short'),
+                 usb_start.replace(DEVICE, '8:1:1'), usb_start.replace('ddns-start', 'ddns-run'),
+                 usb_start + '\n', usb_start + '\x00ignored'):
+        reject(body)
     disabled = api('off:storage')
+    assert 'volumeDdns' not in disabled
+    reject(usb_start)
     assert disabled['enabled']['storage'] == 0 and not disabled.get('volumeControl')
     reject('volume:status')
     reject(valid)
     enabled = api('on:storage')
-    assert enabled['enabled']['storage'] == 1 and enabled['volumeControl'] is True
+    assert enabled['enabled']['storage'] == 1 and enabled['volumeControl'] is enabled['volumeDdns'] is True
     assert run('cat', 'args') == b'', 'invalid request or status invoked mock'
     print('PASS volume status, HTTP rejection, storage switch and invalid input')
 
@@ -174,6 +198,7 @@ def exercise(cid):
     assert api(first)['state'] == 'running'
     reject(first, False)
     reject(request('swap-on'))
+    reject(usb_start)
     reject('volume:poll ' + '0'*32)
     assert api('volume:status')['ok']
     run('rm', 'hold')
@@ -188,14 +213,29 @@ def exercise(cid):
         if action == 'prepare':
             continue
         run('sh', '-ec', ': > args')
+        if action == 'ddns-start':
+            assert api('status')['ddnsGo']['state'] == 'absent'
+            run('touch', 'hold')
         poll = start(action)
         reject(first)
+        if action == 'ddns-start':
+            assert api(poll)['state'] == 'running'
+            reject(request('ddns-remove'))
+            reject(request('prepare'))
+            reject(poll, False)
+            run('rm', 'hold')
         finish(poll, action)
-    print('PASS mutual exclusion, stale jobs, seven exact CLI argument vectors and states')
+        if action == 'ddns-start':
+            run('./web', 'expire')
+            reject(poll)
+    print('PASS mutual exclusion, stale/expired jobs, twelve CLI argument vectors and states')
 
     for code in ERRORS:
         run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
         finish(start('check'), 'check', code)
+    for code in (4, 124):
+        run('sh', '-ec', ': > args; cat > code', data=f'{code}\n'.encode())
+        finish(start('ddns-start'), 'ddns-start', code)
     assert run('sh', '-ec', 'test ! -e /tmp/mnt') == b''
     print('PASS volume exit code errors and ignored contradictory helper output')
 

@@ -411,6 +411,21 @@ function volumeControls(panel,toggle){
   'swap-remove':['删除交换文件','absent','须先确认全系统没有活动交换项。删除无法安全擦除残留。','专用交换文件已不存在。']
  };
  for(const [key,[name]] of Object.entries(options))add(action,'option',name).value=key;
+ let guide;
+ if(device.volumeDdns===true){
+  const pool=add(action,'optgroup');pool.label='DDNS-Go · USB 程序';
+  const operations={
+   'ddns-export':['导出 DDNS-Go 到 USB','ready','请先在 DDNS-Go 服务页安装、保存配置并停止服务。首次使用请用插件 ID ddns-go 创建插件目录。仅在 USB 无同名程序时导出，保留内置程序。','已导出，内置程序已保留。校验 USB 副本后，可在服务页单独卸载内置程序。'],
+   'ddns-check':['校验 USB 上的 DDNS-Go','verified','检查 USB 上的程序，不启动服务。','USB 上的 DDNS-Go 校验通过。'],
+   'ddns-start':['从 USB 启动 DDNS-Go','running_usb','请先停止服务。启动会更新 DNS 中已配置域名的 A 记录。运行时请勿拔盘。','DDNS-Go 已从 USB 启动，DNS 解析尚未验证。请在 DDNS-Go 服务页停止，运行时请勿拔盘。'],
+   'ddns-restore':['回迁 DDNS-Go 到内置空间','restored','请先停止服务。仅在内置程序不存在时回迁，不覆盖异常文件。','已回迁。请刷新软件中心，再打开 DDNS-Go 服务页。'],
+   'ddns-remove':['删除 USB 上的 DDNS-Go','absent','请先停止服务。仅删除 USB 上校验通过的程序，若已卸载内置程序，需重新安装才能启动。','USB 上的 DDNS-Go 程序已不存在。']
+  };
+  for(const [key,[name]] of Object.entries(operations))add(pool,'option',name).value=key;
+  Object.assign(options,operations);
+  guide=add(box,'p','USB 仅保存 DDNS-Go 程序，配置和凭据留在路由器。导出并校验后，可单独卸载内置程序，再从 USB 手动启动。请在 DDNS-Go 服务页停止。');
+  guide.id='volumeDdnsGS';
+ }
  const hint=add(box,'p'),risk=add(box,'p','','note');
  const message=add(box,'output');message.id='volumeResultGS';message.setAttribute('role','status');
  const execute=button(box,'',()=>submit(false));execute.id='volumeSubmitGS';
@@ -428,15 +443,17 @@ function volumeControls(panel,toggle){
   message.classList.toggle('note',warn);message.textContent=text;
  }
  action.onchange=()=>{
-  const op=action.value,swap=op.startsWith('swap-');
-  plugin.parentElement.hidden=swap;size.parentElement.hidden=!swap;
+  const op=action.value,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-');
+  if(guide)guide.hidden=!ddns;
+  action.parentElement.classList.toggle('wideGS',ddns);
+  plugin.parentElement.hidden=swap||ddns;size.parentElement.hidden=!swap;
   hint.textContent=options[op][2]+(['check','prepare'].includes(op)?' 需 8 MiB，另留 64 MiB。':'');
   risk.textContent=swap?'交换内容可能包含明文凭据。掉盘或断电可能导致系统卡死、数据损坏。':'仅限已登记、已备份的专用 ext4 卷。插拔后须重新核对设备号。';
-  execute.textContent=options[op][0];execute.className=op==='check'?'primaryGS':'dangerGS';
+  execute.textContent=options[op][0];execute.className=['check','ddns-check'].includes(op)?'primaryGS':'dangerGS';
   report('');
  };
  action.onchange();show(false);
- const unknown='结果未确认。请先核对卷、文件和活动交换项，勿重试或拔盘。';
+ const unknown='结果未确认。请先核对卷、文件、服务状态和活动交换项，勿重试或拔盘。';
  const failures={
   busy:'已有操作正在执行，请等待并核对结果。',not_empty:'目录非空，已保留内容。',
   denied:'检查未通过，请核对挂载、标识、权限和余量。',usage:'参数不符合要求，请重新核对。',
@@ -446,13 +463,16 @@ function volumeControls(panel,toggle){
  };
  async function submit(statusOnly){
   if(pending||closed||!modal.open||box.hidden||location.protocol!=='https:'||device?.volumeControl!==true)return;
-  const op=action.value,swap=op.startsWith('swap-'),valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+  const op=action.value,swap=op.startsWith('swap-'),ddns=op.startsWith('ddns-'),valid=/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+  let parameter;
   if(!statusOnly){
+   if(!Object.hasOwn(options,op)||(ddns&&device.volumeDdns!==true))return;
    if(!valid.test(label.value))return report('请填卷名，不含路径。首位为字母或数字，只用英文、数字、下划线和连字符，最多 64 位。');
    if(!/^(0|[1-9]\d{0,9}):(0|[1-9]\d{0,9})$/.test(number.value)||number.value.split(':').some(x=>Number(x)>4294967295))return report('请核对设备号，例如 8:1，数字不可带前导零。');
    if(!valid.test(marker.value)||marker.value.length<16)return report('卷标识应为 16–64 位，字符规则与卷名相同。');
-   if(!swap&&(!valid.test(plugin.value)||plugin.value==='gs7-swap'))return report('请填写有效插件 ID，不能使用保留名 gs7-swap。');
-   const target='卷名 '+label.value+' · 设备号 '+number.value+' · '+(swap?size.value+' MiB':'插件 ID '+plugin.value);
+   parameter=ddns?'ddns-go':swap?size.value:plugin.value;
+   if(!swap&&!ddns&&(!valid.test(parameter)||parameter==='gs7-swap'))return report('请填写有效插件 ID，不能使用保留名 gs7-swap。');
+   const target='卷名 '+label.value+' · 设备号 '+number.value+' · '+(swap?parameter+' MiB':'插件 ID '+parameter);
    if(!confirm(options[op][0]+'？\n'+target+'\n'+hint.textContent+'\n'+risk.textContent+'\n关闭弹窗只会停止查询，已提交的操作仍可能继续。'))return;
   }
   const controller=new AbortController(),signal=controller.signal;
@@ -467,9 +487,9 @@ function volumeControls(panel,toggle){
     if(!closed){snapshot(info);report('',false)}
     return;
    }
-   const start=postCenter('volume:'+op+' '+label.value+' '+number.value+' '+marker.value+' '+(swap?size.value:plugin.value),signal);
+   const start=postCenter('volume:'+op+' '+label.value+' '+number.value+' '+marker.value+' '+parameter,signal);
    wipe();
-   if(op!=='check')stats.replaceChildren();
+   if(!ddns&&op!=='check')stats.replaceChildren();
    const {jobId,state}=await start;
    if(state!=='running'||typeof jobId!=='string'||!/^[a-f0-9]{32}$/.test(jobId))throw Error();
    while(!closed&&modal.open&&!signal.aborted){
@@ -648,7 +668,8 @@ function ddnsControls(box,onWritable){
  const activity=add(section,'p','进程状态仅供参考，DNS 解析尚未验证。');
  const activities=['等待首次更新','等待网络连接','获取公网 IPv4 失败','服务商请求失败','记录无变化','客户端报告更新成功'];
  const staged=device?.ddnsGo?.state==='present';
- if(!staged)add(section,'p',onWritable?'请先安装官方程序，再保存配置。':'请先按离线部署手册暂存官方程序，再保存配置。','note');
+ if(!staged&&device?.volumeDdns===true)add(section,'p','保存配置前需安装内置程序。通过 USB 启动的服务可在此检查状态和停止。','note');
+ else if(!staged)add(section,'p',onWritable?'请先安装官方程序，再保存配置。':'请先按离线部署手册暂存官方程序，再保存配置。','note');
  const actions=add(section,'div','','row');
  const refresh=button(actions,'检查状态',()=>operate('status'));
  const start=button(actions,'启动',()=>operate('start'));

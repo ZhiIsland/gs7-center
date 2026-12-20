@@ -10,12 +10,27 @@ struct gs_volume_job {
  long long started;
  int action,rc;
 };
-static const char *const gs_volume_actions[]={
- "prepare","check","remove-empty","swap-prepare","swap-on","swap-off","swap-remove"
+/* Keep existing indices stable for the volatile job slot. Arguments and
+ * completion states belong to a single reviewed operation definition. */
+enum gs_volume_scope { GS_VOL_DIRECTORY, GS_VOL_EMPTY, GS_VOL_SWAP, GS_VOL_DDNS };
+static const struct {
+ const char *name,*result;
+ enum gs_volume_scope scope;
+} gs_volume_actions[]={
+ {"prepare","ready",GS_VOL_DIRECTORY},
+ {"check","ready",GS_VOL_DIRECTORY},
+ {"remove-empty","absent",GS_VOL_EMPTY},
+ {"swap-prepare","ready",GS_VOL_SWAP},
+ {"swap-on","active",GS_VOL_SWAP},
+ {"swap-off","inactive",GS_VOL_SWAP},
+ {"swap-remove","absent",GS_VOL_SWAP},
+ {"ddns-export","ready",GS_VOL_DDNS},
+ {"ddns-check","verified",GS_VOL_DDNS},
+ {"ddns-start","running_usb",GS_VOL_DDNS},
+ {"ddns-restore","restored",GS_VOL_DDNS},
+ {"ddns-remove","absent",GS_VOL_DDNS}
 };
-static const char *const gs_volume_results[]={
- "ready","ready","absent","ready","active","inactive","absent"
-};
+#define GS_VOLUME_ACTION_COUNT (sizeof(gs_volume_actions)/sizeof(gs_volume_actions[0]))
 
 static int gs_volume_component(const char *s){
  const char *alpha="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -47,12 +62,12 @@ static int gs_volume_poll(FILE *out,const char *id){
  busy=flock(fd,LOCK_SH|LOCK_NB);
  if((busy&&errno!=EWOULDBLOCK)||pread(fd,&job,sizeof(job),0)!=sizeof(job)||
     memcmp(id,job.id,33)||job.started<0||now<job.started||now-job.started>=60000||
-    (unsigned)job.action>=sizeof(gs_volume_results)/sizeof(*gs_volume_results)){
+    (unsigned)job.action>=GS_VOLUME_ACTION_COUNT){
   close(fd);return -1;
  }
  close(fd);
  if(busy||!job.rc)
-  fprintf(out,"{\"ok\":true,\"state\":\"%s\"}",busy?"running":gs_volume_results[job.action]);
+  fprintf(out,"{\"ok\":true,\"state\":\"%s\"}",busy?"running":gs_volume_actions[job.action].result);
  else
   fprintf(out,"{\"ok\":true,\"state\":\"failed\",\"error\":\"%s\"}",
           job.rc==124?"timeout":errors[job.rc>0&&job.rc<=9?job.rc:0]);
@@ -94,14 +109,18 @@ static int gs_volume_command(FILE *out,const char *op){
  }
  if(cursor||!gs_volume_component(args[2])||!gs_volume_device(args[3])||
     !gs_volume_component(args[4])||strlen(args[4])<16||!gs_volume_component(args[5]))return -1;
- for(i=0;i<sizeof(gs_volume_actions)/sizeof(*gs_volume_actions);i++)
-  if(!strcmp(args[1],gs_volume_actions[i]))break;
- if(i>=sizeof(gs_volume_actions)/sizeof(*gs_volume_actions))return -1;
- if(i>=3){
+ for(i=0;i<GS_VOLUME_ACTION_COUNT;i++)
+  if(!strcmp(args[1],gs_volume_actions[i].name))break;
+ if(i>=GS_VOLUME_ACTION_COUNT)return -1;
+ if(gs_volume_actions[i].scope==GS_VOL_DDNS){
+  /* The CLI verifies the external program itself. No local copy is needed
+   * to start from USB, and this request cannot select a different plugin. */
+  if(strcmp(args[5],"ddns-go"))return -1;
+ }else if(gs_volume_actions[i].scope==GS_VOL_SWAP){
   if(strcmp(args[5],"16")&&strcmp(args[5],"32")&&strcmp(args[5],"64")&&strcmp(args[5],"128"))return -1;
  }else{
   if(!strcmp(args[5],"gs7-swap"))return -1;
-  if(i<2){args[6]="8388608";args[7]="67108864";}
+  if(gs_volume_actions[i].scope==GS_VOL_DIRECTORY){args[6]="8388608";args[7]="67108864";}
  }
  snprintf(mount,sizeof(mount),"/tmp/mnt/%s",args[2]);
  args[2]=mount;
