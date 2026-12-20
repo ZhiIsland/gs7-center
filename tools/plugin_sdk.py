@@ -28,9 +28,19 @@ REVIEWED = {
 }
 
 
-def pack(script, plugin_id='memcheck'):
+UPGRADE = dict(REVIEWED['memcheck'], version='1.1', size=853,
+               sha256='737a4a9506cd3513fbbf94cd7868315fb6f3218aa47e9d14a33b6ecb0edf0d72')
+
+
+def approved(plugin_id, version):
+    if plugin_id == 'memcheck' and version == '1.1':
+        return UPGRADE
+    return REVIEWED.get(plugin_id) if version == '1.0' else None
+
+
+def pack(script, plugin_id='memcheck', version='1.0'):
     """Produce the one canonical UTF-8 representation for a reviewed script."""
-    manifest = REVIEWED.get(plugin_id)
+    manifest = approved(plugin_id, version)
     if not manifest:
         raise ValueError('未审核的插件 ID')
     if not 0 < len(script) <= SCRIPT_LIMIT or len(script) != manifest['size']:
@@ -58,13 +68,14 @@ def verify(raw):
     if not isinstance(manifest, dict) or not isinstance(script, str):
         raise ValueError('清单或脚本类型错误')
     plugin_id = manifest.get('id')
-    if not isinstance(plugin_id, str) or REVIEWED.get(plugin_id) != manifest:
+    version = manifest.get('version')
+    if not isinstance(plugin_id, str) or approved(plugin_id, version) != manifest:
         raise ValueError('清单与已审核的插件、目标平台或版本不匹配')
     # Rebuild from trusted fields, not the parser's input dictionary. This
     # also rejects duplicate keys and type aliases such as true instead of 1.
-    if pack(script.encode('utf-8'), plugin_id) != raw:
+    if pack(script.encode('utf-8'), plugin_id, version) != raw:
         raise ValueError('非规范 JSON，请检查重复键、字段顺序和换行')
-    return REVIEWED[plugin_id].copy()
+    return approved(plugin_id, version).copy()
 
 
 def read_file(path, limit):
@@ -86,12 +97,13 @@ def main():
     build.add_argument('script', type=Path)
     build.add_argument('output', type=Path)
     build.add_argument('--id', choices=sorted(REVIEWED), default='memcheck')
+    build.add_argument('--version', choices=['1.0', '1.1'], default='1.0')
     check = commands.add_parser('verify', help='验证离线包并输出清单')
     check.add_argument('package', type=Path)
     args = cli.parse_args()
     try:
         if args.command == 'pack':
-            raw = pack(read_file(args.script, SCRIPT_LIMIT), args.id)
+            raw = pack(read_file(args.script, SCRIPT_LIMIT), args.id, args.version)
             meta = verify(raw)
             with args.output.open('xb') as out:
                 out.write(raw)

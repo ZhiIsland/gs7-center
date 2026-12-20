@@ -28,6 +28,8 @@ const session='gs7-center-shell-'+process.pid;
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
   const requests=[],packages=[];
   const sdk=fs.readFileSync('docs/plugins/memcheck.gs7.json','utf8');
+  const update=fs.readFileSync('docs/plugins/memcheck-1.1.gs7.json','utf8');
+  let version='1.0',updates=0,rollbacks=0,brokenDownload=true;
   let failDownload=true,releaseDownload,releaseInstall;
   const downloadGate=new Promise(resolve=>{releaseDownload=resolve});
   const installGate=new Promise(resolve=>{releaseInstall=resolve});
@@ -42,6 +44,11 @@ const session='gs7-center-shell-'+process.pid;
     packages.push(route.request());
     await downloadGate;
     return route.fulfill({body:payload,headers:{'Access-Control-Allow-Origin':'*'}});
+   }
+   if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.gs7.json'){
+    const body=brokenDownload?update.replace('1.1','1.2'):update;
+    brokenDownload=false;
+    return route.fulfill({body,headers:{'Access-Control-Allow-Origin':'*'}});
    }
    if(url.href===marketURL){
     requests.push(route.request());
@@ -67,12 +74,20 @@ const session='gs7-center-shell-'+process.pid;
      if(memcheck!=='invalid'||req.postData()!=='repair:memcheck\n'+payload)return route.fulfill({json:{ok:false}});
      memcheck='installed';
     }
+    if(op==='upgrade'){
+     if(version!=='1.0'||memcheck!=='installed'||req.postData()!=='upgrade:memcheck\n'+JSON.parse(update).script)return route.fulfill({json:{ok:false}});
+     version='1.1';updates++;
+    }
+    if(op==='rollback'){
+     if(version!=='1.1'||memcheck!=='installed'||req.postData()!=='rollback:memcheck')return route.fulfill({json:{ok:false}});
+     version='1.0';rollbacks++;
+    }
     if(op==='run'&&id==='memcheck'&&memcheck==='installed'){
      runs++;
      memory=[2097152,1572864,0,0];
     }
     if(op==='remove'&&id==='memcheck')memcheck='absent';
-    return route.fulfill({json:{ok:true,enabled,memcheck,memory,jffs:[26588,40252],hnat:1,wed:1}});
+    return route.fulfill({json:{ok:true,enabled,memcheck,memory,memcheckVersion:memcheck==='installed'?version:'',memcheckRollback:Number(version==='1.1'),jffs:[26588,40252],hnat:1,wed:1}});
    }
    if(name==='GS7_Center.asp')return route.fulfill({contentType:'text/html; charset=utf-8',body:read(name).replace(/<%.*?%>/g,'')});
    if(['images/New_ui/login_bg.png','images/New_ui/icon_menues.png'].includes(name))return route.fulfill({contentType:'image/png',body:fs.readFileSync(input+'/'+name)});
@@ -192,6 +207,28 @@ const session='gs7-center-shell-'+process.pid;
   assert.match(await loc('#devicePluginGS').innerText(),/SHA-256 通过/);
   assert.ok((await loc('#devicePluginGS').innerText()).includes('/jffs/.gs7-center/memcheck.sh'));
   await shot('device-installed');
+  assert.match(await confirmAction('#upgradeGS',false),/v1.1/);
+  assert.equal(updates,0);
+  await confirmAction('#upgradeGS',true);
+  await page.waitForSelector('#msgGS:text("升级失败")');
+  assert.equal(updates,0);assert.equal(version,'1.0');
+  await confirmAction('#upgradeGS',true);
+  await page.waitForSelector('#pluginVersionGS:text("v1.1")');
+  assert.equal(updates,1);assert.equal(runs,2);
+  assert.ok(await loc('#upgradeGS').isHidden());
+  await shot('device-upgraded');
+  await confirmAction('#rollbackGS',false);
+  assert.equal(rollbacks,0);
+  await confirmAction('#rollbackGS',true);
+  await page.waitForSelector('#pluginVersionGS:text("v1.0")');
+  assert.equal(rollbacks,1);
+  page.once('dialog',dialog=>dialog.accept());
+  await localPackage(update,'memcheck-1.1.gs7.json');
+  await page.waitForSelector('#pluginVersionGS:text("v1.1")');
+  assert.equal(updates,2);
+  await confirmAction('#rollbackGS',true);
+  await page.waitForSelector('#pluginVersionGS:text("v1.0")');
+  assert.equal(rollbacks,2);assert.equal(runs,2);
   await click('#runGS');await page.waitForSelector('#gsBody:has-text("未启用交换空间")');
   assert.equal(runs,3);await click('#gsClose');
   await confirmAction('#removeGS',false);assert.equal(memcheck,'installed');

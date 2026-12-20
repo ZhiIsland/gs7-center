@@ -91,3 +91,60 @@ with tempfile.TemporaryDirectory() as folder:
     cli('pack', link, root/'denied', ok=False)
     assert not (root/'denied').exists()
 print('PASS SDK v1 canonical package, firmware pin, CLI, metadata and tamper rejection')
+
+
+# Version 1.1 is selected explicitly. The default packer stays on 1.0.
+upgrade_path = SCRIPT.with_name('memcheck-1.1.sh')
+upgrade_script = upgrade_path.read_bytes()
+upgrade_raw = sdk.pack(upgrade_script, version='1.1')
+upgrade_meta = sdk.verify(upgrade_raw)
+assert upgrade_meta['version'] == '1.1' and meta['version'] == '1.0'
+pin11 = re.search(r'pin11\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
+assert upgrade_meta['sha256'] == bytes(int(v, 16) for v in pin11.split(',')).hex()
+assert upgrade_meta['size'] == int(re.search(r'#define GS_BYTES11 (\d+)', header).group(1))
+assert upgrade_raw == upgrade_path.with_suffix('.gs7.json').read_bytes()
+assert upgrade_raw == wire({'manifest': upgrade_meta, 'script': upgrade_script.decode()})
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    package = root/'upgrade.gs7.json'
+    assert cli('pack', upgrade_path, package, '--version', '1.1') == upgrade_meta
+    assert cli('verify', package) == upgrade_meta and package.read_bytes() == upgrade_raw
+    for source, options in [(SCRIPT, ['--version', '1.1']), (upgrade_path, []),
+                            (upgrade_path, ['--version', '1.2'])]:
+        cli('pack', source, root/'denied', *options, ok=False)
+        assert not (root/'denied').exists()
+    for manifest, body in [(meta, upgrade_script), (upgrade_meta, script),
+                           (upgrade_meta, upgrade_script.replace(b'awk', b'xxx'))]:
+        mixed = wire({'manifest': manifest, 'script': body.decode()})
+        reject(sdk.verify, mixed)
+        package.write_bytes(mixed)
+        cli('verify', package, ok=False)
+
+
+def sample(reviewed, fixture, expected=None):
+    # Execute only the pinned awk expression, with stdin instead of /proc/meminfo.
+    # No shell invocation, local device reads, or untrusted packages.
+    prefix, marker, rest = reviewed.partition(b"exec awk '")
+    source, suffix, trailing = rest.partition(b"' /proc/meminfo\n")
+    assert prefix and marker and suffix and not trailing
+    result = subprocess.run(['/usr/bin/awk', source.decode('ascii')], input=fixture,
+                            env={'LC_ALL': 'C'}, timeout=3, capture_output=True)
+    assert not result.stderr, result.stderr
+    if expected is None:
+        assert result.returncode == 1 and not result.stdout, result
+    else:
+        assert result.returncode == 0 and result.stdout == expected, result
+
+
+memory = b'MemTotal: 1024 kB\nMemAvailable: 700 kB\n'
+swap = b'SwapTotal: 500 kB\nSwapFree: 400 kB\n'
+for reviewed in (script, upgrade_script):
+    sample(reviewed, memory + swap, b'1024 700 500 400\n')
+    for invalid in (memory + b'SwapTotal: 500 kB\n', memory + b'SwapFree: 400 kB\n',
+                    memory + swap + swap, memory + swap.replace(b'400', b'501'),
+                    memory.replace(b'700', b'1025') + swap, memory.replace(b'kB', b'MB') + swap,
+                    memory.replace(b'700', b'bad') + swap, memory.splitlines(True)[0] + swap):
+        sample(reviewed, invalid)
+sample(script, memory)
+sample(upgrade_script, memory, b'1024 700 0 0\n')
+print('PASS SDK 1.1 CLI and pin, mixed-package rejection, both versions on stdin fixtures')

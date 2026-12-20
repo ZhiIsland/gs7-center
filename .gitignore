@@ -55,3 +55,6 @@
 !/tools/plugin_sdk.py
 !/docs/plugins/memcheck.gs7.json
 !/tools/volume_guard.py
+!/docs/plugins/memcheck-1.1.sh
+!/docs/plugins/memcheck-1.1.gs7.json
+!/tools/volume_probe.c

@@ -15,7 +15,7 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       // Browser-managed downloads can bypass Playwright request interception.
       // Use a real loopback origin with a fixed set of published files.
       const files=new Set(['index.html','style.css','market.js','logo.svg','catalog.json',
-        'plugins/memcheck.sh','plugins/memcheck.gs7.json',...catalog.plugins.map(p=>'panels/'+p.id+'.json')]);
+        'plugins/memcheck.sh','plugins/memcheck.gs7.json','plugins/memcheck-1.1.gs7.json',...catalog.plugins.map(p=>'panels/'+p.id+'.json')]);
       const types={html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',json:'application/json',svg:'image/svg+xml',sh:'text/plain'};
       server=require('node:http').createServer((req,res)=>{
         const name=req.url.slice(1)||'index.html';
@@ -44,6 +44,9 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     const [bundle] = await Promise.all([page.waitForEvent('download'),page.click('#device a[download="memcheck.gs7.json"]')]);
     const packed=fs.readFileSync('docs/plugins/memcheck.gs7.json');
     assert.deepEqual(fs.readFileSync(await bundle.path()),packed);
+    const [upgrade] = await Promise.all([page.waitForEvent('download'),page.click('#device a[download="memcheck-1.1.gs7.json"]')]);
+    const update=fs.readFileSync('docs/plugins/memcheck-1.1.gs7.json');
+    assert.deepEqual(fs.readFileSync(await upgrade.path()),update);
     for(const {description,...panel} of catalog.plugins){
       await page.fill('#search',panel.id);
       const [download] = await Promise.all([page.waitForEvent('download'),page.click('#cards a')]);
@@ -64,6 +67,8 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
     }
     await page.setInputFiles('#localPackage',{name:'memcheck.gs7.json',mimeType:'application/json',buffer:packed});
     await page.waitForFunction(()=>document.querySelector('#verdict').dataset.ok==='true');
+    await page.setInputFiles('#localPackage',{name:'update.json',mimeType:'application/json',buffer:update});
+    await page.waitForFunction(()=>document.querySelector('#verdict').textContent.includes('v1.1'));
     page.off('request',trace);
     assert.deepEqual(requests,[]);
     assert.ok(await page.evaluate(()=> document.documentElement.scrollWidth<=innerWidth));

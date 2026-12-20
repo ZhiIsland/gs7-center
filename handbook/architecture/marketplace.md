@@ -11,6 +11,7 @@
 | `docs/catalog.json` | 浏览器面板目录。结构为 `schema: 1` 和 `plugins`，上限 64 KiB、100 项 |
 | `docs/panels/<id>.json` | 离线面板文件，保留 `id`、`name`、`version`、`metrics`，去掉目录中的 `description`。单份上限 4 KiB，每个浏览器站点最多 20 份 |
 | `docs/plugins/memcheck.gs7.json` | [清单 v1](../reference/plugin-sdk.md) 和同一份脚本组成的离线包，当前 938 字节 |
+| `docs/plugins/memcheck-1.1.gs7.json` | 1170 字节的升级包。只允许支持该版本的中心从有效的 1.0 升级，回退使用固件内的 1.0 |
 | `docs/plugins/memcheck.sh` | 单独的设备诊断包，固件固定审核摘要，不能通过面板目录替换 |
 
 `src/center.js` 在用户打开市场或刷新时请求目录，超时 7 秒。点击安装设备插件才下载脚本，下载与同源提交共用 10 秒预算。跨域请求省略凭据和 Referer，拒绝重定向。站点仍可见来源 IP 和浏览器发送的 Origin。市场断网时可用本地面板与离线导入。

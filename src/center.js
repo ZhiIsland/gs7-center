@@ -59,6 +59,8 @@ function subnet(el){
 let device=null,updating=false;
 const memcheck={id:'memcheck',name:'内存诊断',version:'1.0'};
 const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh';
+const upgradeURL='https://zhiisland.github.io/gs7-center/plugins/memcheck-1.1.gs7.json';
+const memoryVersion=()=>device?.memcheckVersion==='1.1'?'1.1':'1.0';
 /*BUNDLE*/
 let retryPackage=null;
 function transferStatus(state,message=''){
@@ -68,26 +70,28 @@ function transferStatus(state,message=''){
   if(state==='busy')add(output,'progress').setAttribute('aria-label',message);
  }
 }
-async function packageText(file,signal,progress){
+async function packageText(file,signal,progress,upgrade){
  let bytes;
  if(file){
   progress('正在读取本地文件…');
+  if(upgrade&&!/\.gs7\.json$/i.test(file.name))throw Error();
   if(!/\.(sh|gs7\.json)$/i.test(file.name)||!file.size||file.size>4096)throw Error();
   bytes=new Uint8Array(await file.arrayBuffer());
-  if(/\.gs7\.json$/i.test(file.name))return decodeDeviceBundle(bytes);
+  if(/\.gs7\.json$/i.test(file.name))return decodeDeviceBundle(bytes,upgrade?'1.1':'1.0');
  }else{
   progress('正在从 GitHub Pages 下载…');
-  const response=await fetch(packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
+  const response=await fetch(upgrade?upgradeURL:packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
   if(!response.ok)throw Error();
   bytes=await readBytes(response,4096,count=>progress('已下载 '+count+' 字节…'));
  }
+ if(upgrade)return decodeDeviceBundle(bytes,'1.1');
  if(!bytes.length||bytes.some(x=>x>127||x===0))throw Error();
  return String.fromCharCode(...bytes);
 }
 async function refreshDevice(operation='status',file){
  if(updating)return;
  const [op,id]=operation.split(':'),plugin=id==='memcheck';
- const action=op==='install'?'安装':op==='repair'?'修复':'';
+ const action=op==='install'?'安装':op==='repair'?'修复':op==='upgrade'?'升级':op==='rollback'?'回退':'';
  let submitted=false;
  updating=true;
  if(action){
@@ -98,8 +102,10 @@ async function refreshDevice(operation='status',file){
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
  try{
   let body=operation;
-  if(action){
-   const script=await packageText(file,abort.signal,stage=>transferStatus('busy',action+' · '+stage));
+  if(op==='rollback'){
+   submitted=true;transferStatus('busy','正在恢复固件内的 v1.0，等待设备校验…');
+  }else if(action){
+   const script=await packageText(file,abort.signal,stage=>transferStatus('busy',action+' · '+stage),op==='upgrade');
    if(abort.signal.aborted)throw Error();
    transferStatus('busy',action+' · 正在提交 '+script.length+' 字节脚本，等待设备校验和写入…');
    body+='\n'+script;
@@ -109,13 +115,14 @@ async function refreshDevice(operation='status',file){
   const info=await result.json();
   if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
   if(plugin&&info.memcheck!==(op==='remove'?'absent':'installed'))throw Error();
+  if(op==='upgrade'&&info.memcheckVersion!=='1.1'||op==='rollback'&&info.memcheckVersion!=='1.0')throw Error();
   if(op==='run'&&(!Array.isArray(info.memory)||info.memory.length!==4||!info.memory.every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error();
   device=info;
   retryPackage=null;
   transferStatus('idle');
   if(plugin){
    if(op==='install'){active=null;$('querygs').value=''}
-   const msg={install:'内存诊断已安装到路由器，尚未运行',repair:'内存诊断已修复，尚未运行',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
+   const msg={upgrade:'内存诊断已升级到 v1.1，尚未运行',rollback:'已回退到 v1.0，尚未运行',install:'内存诊断已安装到路由器，尚未运行',repair:'内存诊断已修复，尚未运行',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
    if(action)transferStatus('success','设备校验通过 · '+msg);
    record(msg);$('msgGS').textContent=msg;
   }else{
@@ -149,7 +156,7 @@ function showMemory(){
  const panel=$('gsBody'),buttons=$('gsActions'),stamp=generation;
  const valid=device.memcheck==='installed';
  $('gsTitle').textContent=memcheck.name;
- $('gsMeta').textContent=valid?'设备插件 · v1.0 · 按需运行':'设备插件 · 校验异常';
+ $('gsMeta').textContent=valid?'设备插件 · v'+memoryVersion()+' · 按需运行':'设备插件 · 校验异常';
  icon($('gsIcon'),memcheck);
  const remove=button(buttons,'卸载插件',async()=>{
   if(!confirmRemoval())return;
@@ -195,6 +202,17 @@ function repairMemory(file){
   refreshDevice('repair:memcheck',file);
  }
 }
+function upgradeMemory(file){
+ if(updating||device?.memcheck!=='installed'||device.memcheckVersion!=='1.0')return;
+ if(confirm('内存诊断 v1.0 → v1.1，兼容未提供交换空间统计的系统。使用'+(file?'选中的本地升级包':'在线升级包')+'替换当前脚本？可离线回退，不自动运行。'))
+  refreshDevice('upgrade:memcheck',file);
+}
+$('upgradeGS').onclick=()=>upgradeMemory();
+$('rollbackGS').onclick=()=>{
+ if(!updating&&device?.memcheck==='installed'&&device.memcheckVersion==='1.1'&&device.memcheckRollback===1&&
+    confirm('从 v1.1 回退到固件内的内存诊断 v1.0？不需要联网，也不会自动运行。'))
+  refreshDevice('rollback:memcheck');
+};
 $('onlineRepairGS').onclick=()=>repairMemory();
 $('chooseGS').onclick=()=>$('packageGS').click();
 $('packageGS').onchange=e=>{
@@ -202,6 +220,7 @@ $('packageGS').onchange=e=>{
  if(!file||!device||updating)return;
  if(device.memcheck==='absent')refreshDevice('install:memcheck',file);
  else if(device.memcheck==='invalid')repairMemory(file);
+ else upgradeMemory(file);
 };
 function drawDevice(p,panel){
  if(p.id==='storage'){
@@ -311,6 +330,7 @@ function render(){
  const mode=device&&device.memcheck;
  if(mode==='installed'||mode==='invalid')items.push(memcheck);
  items.push(...state.plugins);
+ $('memTitleGS').textContent='内存诊断 · v'+memoryVersion();
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
  $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
  $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
@@ -333,7 +353,7 @@ function render(){
   if(p===memcheck){
    box.dataset.device='memcheck';
    indicator.title=on?'已安装':'校验异常';
-   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v1.0':'校验异常');
+   add(box,'span',p.name,'titleGS');add(box,'small',on?'设备插件 · v'+memoryVersion():'校验异常');
    add(box,'span',on?'运行':'查看','launch');continue;
   }
   indicator.title=label(on);
@@ -405,7 +425,7 @@ function renderDevicePlugin(){
  const installed=mode==='installed',invalid=mode==='invalid',absent=mode==='absent';
  $('devicePluginGS').dataset.state=mode||'unknown';
  $('pluginStateGS').textContent=installed?'已安装':invalid?'文件异常':absent?'未安装':'状态未知';
- $('pluginVersionGS').textContent=installed?'v'+memcheck.version:invalid?'无法确认':'—';
+ $('pluginVersionGS').textContent=installed?'v'+memoryVersion():invalid?'无法确认':'—';
  $('pluginCheckGS').textContent=installed?'SHA-256 通过':invalid?'未通过':absent?'无文件':'未确认';
  $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
   invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .sh、.gs7.json 文件，最大 4 KiB。':
@@ -414,9 +434,15 @@ function renderDevicePlugin(){
  $('onlineRepairGS').textContent=retryPackage==='repair'?'重试在线修复':'在线修复';
  $('onlineRepairGS').hidden=!invalid;
  $('onlineRepairGS').disabled=updating||!invalid;
- $('chooseGS').hidden=!absent&&!invalid;
- $('chooseGS').disabled=updating||(!absent&&!invalid);
- $('chooseGS').textContent=retryPackage==='local'?'重新选择文件':invalid?'本地修复':'离线安装';
+ const upgrade=installed&&device.memcheckVersion==='1.0';
+ const rollback=installed&&device.memcheckVersion==='1.1'&&device.memcheckRollback===1;
+ if(upgrade)$('pluginHintGS').textContent='v1.1 可兼容缺少交换空间统计的系统。支持在线升级或选择 .gs7.json 升级包，可离线回退。';
+ $('upgradeGS').hidden=!upgrade;$('upgradeGS').disabled=updating||!upgrade;
+ $('rollbackGS').hidden=!rollback;$('rollbackGS').disabled=updating||!rollback;
+ $('chooseGS').hidden=!absent&&!invalid&&!upgrade;
+ $('chooseGS').disabled=updating||$('chooseGS').hidden;
+ $('packageGS').accept=upgrade?'.gs7.json':'.sh,.gs7.json';
+ $('chooseGS').textContent=retryPackage==='local'?'重新选择文件':invalid?'本地修复':upgrade?'离线升级':'离线安装';
  $('runGS').hidden=!installed;
  $('runGS').disabled=updating||!installed;
  $('removeGS').hidden=!installed&&!invalid;

@@ -40,10 +40,19 @@
         </a>
         </div>
       </article>
+      <article class="device">
+        <div>
+          <h3>内存诊断 <small>v1.1 · 仅升级</small></h3>
+          <p>兼容不提供交换空间统计的系统。先安装 1.0，再到「中心工具」升级。旧版中心不支持升级。</p>
+          <span>升级包 1170 字节</span>
+        </div>
+        <div class="downloads"><a href="plugins/memcheck-1.1.gs7.json" download="memcheck-1.1.gs7.json">下载 1.1 升级包</a></div>
+      </article>
       <details id="verify">
         <summary>校验已下载的内存诊断文件</summary>
         <p>选择 GS7 插件包或原始脚本，在当前浏览器比对文件大小和 SHA-256。文件不会上传或执行，安装时路由器仍会独立校验。</p>
         <small>GS7 插件包 SHA-256</small><code id="bundleDigest">c6091d5c409772f384417390818254f18ad1176acc79b46b88b3c4fb48b66833</code>
+        <small>1.1 升级包 SHA-256</small><code id="upgradeDigest">4d41c1020bb32ce818c411336bb8a77998c7e746009968a5c08b793ac1cbd0f9</code>
         <small>原始脚本 SHA-256</small><code id="digest">d3a771363778d761c7aa42314a3009420bc851a63c51c214c8b9e3bd0b82b100</code>
         <input type="file" id="localPackage" accept=".sh,.json" aria-label="选择内存诊断文件">
         <output id="verdict" role="status"></output>

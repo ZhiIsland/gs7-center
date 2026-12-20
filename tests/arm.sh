@@ -44,7 +44,13 @@ repair="$(printf "repair:memcheck\n"; cat /packages/memcheck.sh; printf .)"
 /out/test-api-arm64 "${repair%.}" |grep -q "\"memcheck\":\"installed\""
 cmp /packages/memcheck.sh config/memcheck.sh
 /out/test-api-arm64 run:memcheck |grep -q "\"memory\":"
+upgrade="$(printf "upgrade:memcheck\n"; cat /packages/memcheck-1.1.sh; printf .)"
+/out/test-api-arm64 "${upgrade%.}" |grep -q "\"memcheckVersion\":\"1.1\""
+cmp /packages/memcheck-1.1.sh config/memcheck.sh
+/out/test-api-arm64 run:memcheck |grep -q "\"memory\":"
+/out/test-api-arm64 rollback:memcheck |grep -q "\"memcheckVersion\":\"1.0\""
+cmp /packages/memcheck.sh config/memcheck.sh
 /out/test-api-arm64 remove:memcheck |grep -q "\"memcheck\":\"absent\""
 test ! -e config/memcheck.sh
-echo "ARM64 PASS install, persistence, real memory snapshot, corruption rejection, repair, rerun, remove"
+echo "ARM64 PASS install, persistence, real memory snapshot, corruption rejection, repair, upgrade, rerun, rollback, remove"
 '

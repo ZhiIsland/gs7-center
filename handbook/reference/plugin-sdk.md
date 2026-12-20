@@ -2,7 +2,7 @@
 
 [生命周期](../architecture/plugin-system.md) · [安全边界](../architecture/security.md) · [市场发布](../architecture/marketplace.md) · [上架规则](../../PLUGIN_POLICY.md)
 
-这批 SDK 提供本地打包和校验，目标是让同一份已审核的内存诊断 1.0 脚本在不同开发机上产生逐字节相同的离线包。工具不下载、安装或运行脚本。当前只支持 GS7 标准版的这一种按需诊断，未开放常驻服务和通用第三方代码。
+这批 SDK 提供本地打包和校验，目标是让同一份已审核的内存诊断 1.0 或 1.1 脚本在不同开发机上产生逐字节相同的离线包。工具不下载、安装或运行脚本。当前只支持 GS7 标准版的这一种按需诊断，未开放常驻服务和通用第三方代码。
 
 ## 生成与校验
 
@@ -11,10 +11,13 @@
 ```sh
 python3 tools/plugin_sdk.py pack docs/plugins/memcheck.sh memcheck.gs7.json
 python3 tools/plugin_sdk.py verify memcheck.gs7.json
+python3 tools/plugin_sdk.py pack --version 1.1 docs/plugins/memcheck-1.1.sh memcheck-1.1.gs7.json
+python3 tools/plugin_sdk.py verify memcheck-1.1.gs7.json
 python3 tests/sdk.py
+python3 tests/package_upgrade.py
 ```
 
-打包读取显式指定的普通文件，拒绝符号链接。文件名不参与计算。原始脚本使用 LF，634 字节，生成的 `memcheck.gs7.json` 共 938 字节。用文本编辑器保存、换行转换或重新缩进可能破坏包格式。
+打包读取显式指定的普通文件，拒绝符号链接。文件名不参与计算。1.0 原始脚本使用 LF，634 字节，生成的 `memcheck.gs7.json` 共 938 字节。用文本编辑器保存、换行转换或重新缩进可能破坏包格式。
 
 ## 文件格式
 
@@ -34,6 +37,8 @@ python3 tests/sdk.py
 | sha256 | `d3a771363778d761c7aa42314a3009420bc851a63c51c214c8b9e3bd0b82b100` | 解码后脚本原始字节的 SHA-256，小写十六进制 |
 
 按表中顺序构造清单，以紧凑 JSON 输出，中文原样编码，不带 BOM，JSON 对象后只加一个 LF。浏览器可用 `JSON.stringify({manifest, script}) + '\n'` 重建，并与原始字节逐一比较。重建所用清单必须来自本地可信定义。直接把输入解析后再序列化可能保留错误字段或顺序。
+
+1.1 只变更 version、size（853 字节）和 sha256（`737a4a9506cd3513fbbf94cd7868315fb6f3218aa47e9d14a33b6ecb0edf0d72`）。使用 `upgrade:memcheck` 后跟换行与 1.1 脚本，从有效的 1.0 升级。使用 `rollback:memcheck` 从 1.1 恢复内置的 1.0。状态字段 `memcheckVersion` 表示校验所得版本，`memcheckRollback` 为 1 时可回退。
 
 ## 审核边界
 

@@ -1,8 +1,11 @@
 """Observe the pinned ddns-go client against two loopback-only HTTP fixtures.
 
 Uses the same cached ARM64 Alpine image, verified file hashes, network=none,
-unprivileged user, tmpfs and forced cleanup as ddns_runtime.py. A blocked
-network prerequisite is an observation, not evidence of a working DNS update.
+unprivileged user, tmpfs and forced cleanup as ddns_runtime.py. First run the
+offline control. In separate containers add one hosts entry for the upstream
+connectivity check and exercise a successful response and a simulated error.
+Reference: https://github.com/jeessy2/ddns-go/blob/v6.18.2/dns/callback.go#L78-L143
+An empty request body selects GET. No authoritative DNS records are involved.
 """
 import argparse
 from pathlib import Path
@@ -12,6 +15,7 @@ import ddns_runtime
 
 
 PROBE = r"""
+scenario=CONTROL
 umask 077
 cd /run
 cat > ddns-go
@@ -31,65 +35,88 @@ dnsconf:
       enable: false
     dns:
       name: callback
-      id: "http://127.0.0.1:18080/update?record=#{recordType}&domain=#{domain}&ip=#{ip}"
+      id: "http://127.0.0.1:18081/update?record=#{recordType}&domain=#{domain}&ip=#{ip}"
 YAML
 
-# Process a single HTTP GET per connection. Record only literal event names.
-mkfifo response
-: > events
-(
+# Separate listeners avoid a race between reading the address and immediately
+# submitting the callback. Never parse client-controlled data as shell commands.
+serve() {
+    port=$1
+    fifo=response-$port
+    mkfifo "$fifo"
     while :; do
-        nc -l -s 127.0.0.1 -p 18080 < response | {
+        nc -l -s 127.0.0.1 -p "$port" < "$fifo" | {
             IFS=' ' read -r method path version || exit 1
             cr=$(printf '\r')
             while IFS= read -r line; do
                 test "$line" = "$cr" && break
             done
             status='200 OK'
-            case "$method $path" in
-                'GET /ip') event=source; body='192.0.2.42' ;;
-                'GET /update?record=A&domain=router.example.invalid&ip=192.0.2.42')
-                    event=callback; body=ok ;;
+            case "$port $method $path" in
+                '18080 GET /ip') event=source; body='192.0.2.42' ;;
+                '18081 GET /update?record=A&domain=router.example.invalid&ip=192.0.2.42')
+                    event=callback; body=mock-updated
+                    if test "$scenario" = ERROR && test -f client-active; then
+                        status='503 Service Unavailable'
+                        body=mock-failed
+                        event=callback-error
+                    fi ;;
                 *) event=unexpected; body=error; status='400 Bad Request' ;;
             esac
             echo "$event" >> events
             printf 'HTTP/1.1 %s\r\nConnection: close\r\nContent-Length: %s\r\n\r\n%s' \
                 "$status" "${#body}" "$body"
-        } > response
+        } > "$fifo"
     done
-) &
-server=$!
+}
+serve 18080 &
+source_pid=$!
+serve 18081 &
+callback_pid=$!
 
-# Verify the mock independently, then discard the self-test events.
-get() {
+# Verify the fixtures independently, then discard these events.
+wait_ready() {
     for attempt in 1 2 3 4 5; do
-        if wget -T 1 -qO - "http://127.0.0.1:18080/$1"; then return 0; fi
+        if awk '$4=="0A" && $2~/^0100007F:46A[01]$/ {n++} END {exit n!=2}' /proc/net/tcp; then
+            return 0
+        fi
         sleep 0.1
     done
+    echo "FAIL $scenario loopback listeners unavailable" >&2
     return 1
 }
-test "$(get ip)" = '192.0.2.42'
-test "$(get 'update?record=A&domain=router.example.invalid&ip=192.0.2.42')" = ok
+get() {
+    wget -T 1 -qO - "http://127.0.0.1:$1"
+}
+wait_ready
+test "$(get 18080/ip)" = '192.0.2.42'
+test "$(get '18081/update?record=A&domain=router.example.invalid&ip=192.0.2.42')" = mock-updated
 test "$(cat events)" = "$(printf 'source\ncallback')"
 : > events
-echo 'PASS mock-only self-test: local address source and A record callback'
+touch client-active
+wait_ready
+echo "PASS $scenario fixture self-test: local address source and A record callback"
+if test "$scenario" != CONTROL; then
+    grep -Eq '^127\.0\.0\.1[[:space:]]+alidns\.aliyuncs\.com$' /etc/hosts
+fi
 
 ./ddns-go -noweb -c /run/config.yaml </dev/null > client.log 2>&1 &
 client=$!
 for sample in $(seq 1 33); do
     sleep 0.2
     test "$(readlink /proc/$client/exe)" = /run/ddns-go
-    kill -0 "$server"
-    # Only the fixture may listen. 18080 decimal is 46A0 in /proc/net/tcp.
-    awk '$4=="0A" && $2!="0100007F:46A0" {exit 1}' /proc/net/tcp /proc/net/tcp6
-    if grep -qx callback events; then break; fi
+    kill -0 "$source_pid" "$callback_pid"
+    # 18080/18081 decimal are 46A0/46A1 in /proc/net/tcp.
+    awk '$4=="0A" && $2!~/^0100007F:46A[01]$/ {exit 1}' /proc/net/tcp /proc/net/tcp6
+    if grep -q '^callback' events && grep -q 'Callback' client.log; then break; fi
 done
 kill -TERM "$client"
 status=0
 wait "$client" 2>/dev/null || status=$?
 test "$status" = 143 || test "$status" = 0
-kill -TERM "$server"
-wait "$server" 2>/dev/null || :
+kill -TERM "$source_pid" "$callback_pid"
+wait "$source_pid" 2>/dev/null || :
+wait "$callback_pid" 2>/dev/null || :
 if grep -q 'Exception: yaml:' client.log; then
     echo 'FAIL upstream YAML parse error' >&2
     exit 1
@@ -98,17 +125,22 @@ if grep -qx unexpected events; then
     echo 'FAIL unexpected loopback request' >&2
     exit 1
 fi
-if grep -qx source events && grep -qx callback events; then
-    echo 'OBSERVED client requested local IP and sent expected local A callback'
-elif test ! -s events && grep -q 'Waiting for network connection: lookup alidns.aliyuncs.com' client.log &&
-     grep -q 'Retry after 5s' client.log; then
-    count=$(grep -c 'Waiting for network connection:' client.log)
-    echo "BLOCKED upstream network check: alidns.aliyuncs.com lookup, 5s retry, $count waits observed"
-    echo 'Client requests: IP source 0, callback 0. No update verified.'
-else
-    echo 'FAIL inconclusive client behavior' >&2
-    exit 1
-fi
+case "$scenario" in
+    CONTROL)
+        test ! -s events
+        grep -q 'Waiting for network connection: lookup alidns.aliyuncs.com' client.log
+        grep -q 'Retry after 5s' client.log
+        echo 'OBSERVED control: upstream connectivity check blocked. Zero IP or callback requests.' ;;
+    SUCCESS)
+        test "$(cat events)" = "$(printf 'source\ncallback')"
+        grep -Fq 'Successfully called Callback! Domain: router.example.invalid, IP: 192.0.2.42, Response body: mock-updated' client.log
+        echo 'PASS client submitted GET A router.example.invalid 192.0.2.42, HTTP 200' ;;
+    ERROR)
+        test "$(cat events)" = "$(printf 'source\ncallback-error')"
+        grep -Fq 'Callback调用失败, 异常信息: Response body: mock-failed, Response status code: 503' client.log
+        if grep -Fq 'Successfully called Callback!' client.log; then exit 1; fi
+        echo 'PASS client reported failed callback with HTTP 503 and mock-failed' ;;
+esac
 """
 
 
@@ -118,7 +150,10 @@ if __name__ == '__main__':
     parser.add_argument('checksums', type=Path, help='release checksums.txt')
     args = parser.parse_args()
     try:
-        ddns_runtime.run(ddns_runtime.executable(args.archive, args.checksums), probe=PROBE)
+        binary = ddns_runtime.executable(args.archive, args.checksums)
+        for scenario in ('CONTROL', 'SUCCESS', 'ERROR'):
+            probe = PROBE.replace('scenario=CONTROL', 'scenario=' + scenario, 1)
+            ddns_runtime.run(binary, probe=probe, loopback_probe=scenario != 'CONTROL')
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         # CalledProcessError includes the entire shell harness. Keep diagnostics small.
         parser.error(type(exc).__name__)

@@ -126,7 +126,7 @@
 </div>
 <div id="marketViewGS" hidden>
 <h2>设备插件</h2>
-<article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2>内存诊断 · v1.0</h2>
+<article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2 id="memTitleGS">内存诊断 · v1.0</h2>
 <p>安装到路由器 JFFS，按需读取内存和交换空间。无需 U 盘，不创建交换文件。</p>
 <small id="memStateGS"></small><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
 <h2>浏览器面板</h2>
@@ -148,6 +148,8 @@
 <p id="pluginHintGS"></p>
 <output class="transferGS" role="status"></output>
 <div class="row">
+<button type="button" id="upgradeGS" hidden>升级到 v1.1</button>
+<button type="button" id="rollbackGS" hidden>回退到 v1.0</button>
 <button type="button" id="onlineRepairGS" class="primaryGS" hidden>在线修复</button>
 <button type="button" id="chooseGS" disabled>离线安装</button>
 <button type="button" class="primaryGS" id="runGS" hidden>运行诊断</button>

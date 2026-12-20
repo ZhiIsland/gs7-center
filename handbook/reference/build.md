@@ -15,7 +15,7 @@
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
-推送检查不包含刷机和完整固件编译。中心仓 CI 只缓存浏览器测试的 npm 下载。固件仓更新中心指针或构建入口时自动触发[整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
+推送检查不包含刷机和完整固件编译。中心仓 CI 只缓存浏览器测试的 npm 下载。固件仓只更新中心指针时运行快速集成检查。只有推送涉及 build.sh、baseline/prepare.sh 或 baseline/Dockerfile* 的改动，或手动启动时才运行[整机任务](https://github.com/ZhiIsland/gs7-firmware/actions/workflows/baseline.yml)，只做临时构建与校验。每次改动应分别列出通过、失败和未运行的检查。
 
 ## 日常开发
 
@@ -28,15 +28,24 @@
 
 Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归通过后，涉及设备接口的改动仍需执行 `bash tests/arm.sh` 复核目标 SDK，并做离线集成。以上命令均不刷机。
 
+## 外置卷原型检查
+
+在中心仓运行 `python3 -B tests/volume_guard.py` 检查合成挂载快照。预先准备上文的 `gs7-dev:arm64` 镜像后，运行 `python3 -B tests/volume_probe.py`。脚本在断网容器中编译只读探测程序，使用临时 tmpfs 检查挂载表、卷身份、路径、权限及容量。测试版注入延迟以模拟采样间目录替换和超时，随后复测原版。测试无需接入 USB，真实掉盘和内核 I/O 阻塞仍需 M07 验收。
+
 ## ddns-go 隔离检查
 
 从上游 v6.18.2 获取 Linux ARM64 压缩包与 checksums.txt，按 `tests/ddns_runtime.py` 的 IMAGE 预先拉取固定的 ARM64 Alpine 镜像。进入中心仓运行以下命令，将文件路径换成本机保存位置。
 
 ```sh
 python3 -B tests/ddns_runtime.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
+python3 -B tests/ddns_mock.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 ```
 
-脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。此检查不访问真实 DNS 服务。使用同样参数运行 `tests/ddns_mock.py`，可观测回环 IP 源与自定义服务商回调。输出 BLOCKED 表示复现了启动等待，不能算作 DNS 更新通过。将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
+脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。
+
+`tests/ddns_mock.py` 在三个独立的 `--network=none` 容器内运行。对照组应等待联网，客户端未发出 IP 或回调请求。另两组仅在容器内将 `alidns.aliyuncs.com` 映射到 `127.0.0.1`，检查客户端从回环服务取得 `192.0.2.42`，向本地回调提交 `router.example.invalid` 的 A 记录请求，并正确记录 HTTP 200 成功和 503 失败。以上检查不访问真实 DNS 服务，也不修改宿主机 hosts。
+
+将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
 
 ## 修改页面时如何跳过整机编译
 
