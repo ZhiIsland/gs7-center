@@ -13,6 +13,7 @@
 #include <sys/vfs.h>
 #include <unistd.h>
 #include <openssl/sha.h>
+#include <openssl/evp.h>
 #include "ddns_spec.h"
 
 #ifndef GS_HOME
@@ -91,12 +92,54 @@ static int open_plugin(int create){
 }
 
 /* Return 1 for a private, single-link regular file, 0 for absent. */
+static int inspect_entry(int dir,const char *name,int staging,struct stat *st){
+    struct stat parent;
+    if(fstatat(dir,name,st,AT_SYMLINK_NOFOLLOW))return errno==ENOENT?0:-1;
+    mode_t mode=st->st_mode&07777;
+    return !fstat(dir,&parent)&&parent.st_dev==st->st_dev&&S_ISREG(st->st_mode)&&
+           st->st_uid==0&&st->st_nlink==1&&(mode==0500||(staging&&mode==0600))?1:-1;
+}
+
 static int entry(int dir,const char *name,int staging){
-    struct stat st,parent;
-    if(fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW))return errno==ENOENT?0:-1;
-    mode_t mode=st.st_mode&07777;
-    return !fstat(dir,&parent)&&parent.st_dev==st.st_dev&&S_ISREG(st.st_mode)&&
-           st.st_uid==0&&st.st_nlink==1&&(mode==0500||(staging&&mode==0600))?1:-1;
+    struct stat st;
+    return inspect_entry(dir,name,staging,&st);
+}
+
+/* Hold a shared lock throughout the snapshot. Do not clean up interrupted
+ * installations, touch access times, or trust metadata in place of a hash. */
+static const char *verify_client(int dir){
+    struct stat before,opened,after;
+    if(flock(dir,LOCK_SH|LOCK_NB))return "busy";
+    int present=inspect_entry(dir,CLIENT,0,&before);
+    if(present!=1)return present?"unsafe_file":"absent";
+    if(before.st_size!=GS_DDNS_BYTES)return "invalid_payload";
+    int fd=openat(dir,CLIENT,O_RDONLY|O_NOATIME|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return "read";
+    EVP_MD_CTX *ctx=NULL;
+    const char *error="unsafe_file";
+    if(fstat(fd,&opened)||opened.st_dev!=before.st_dev||opened.st_ino!=before.st_ino)goto done;
+    ctx=EVP_MD_CTX_new();
+    if(!ctx){error="memory";goto done;}
+    error="read";
+    if(EVP_DigestInit_ex(ctx,EVP_sha256(),NULL)!=1)goto done;
+    unsigned char block[16384],digest[SHA256_DIGEST_LENGTH];
+    unsigned int size=0;
+    for(size_t used=0;used<GS_DDNS_BYTES;){
+        ssize_t n=read(fd,block,sizeof(block));
+        if(n<0&&errno==EINTR)continue;
+        if(n<=0||EVP_DigestUpdate(ctx,block,(size_t)n)!=1)goto done;
+        used+=(size_t)n;
+    }
+    if(EVP_DigestFinal_ex(ctx,digest,&size)!=1||size!=sizeof(expected))goto done;
+    error="unsafe_file";
+    if(inspect_entry(dir,CLIENT,0,&after)!=1||after.st_dev!=before.st_dev||
+       after.st_ino!=before.st_ino||after.st_size!=before.st_size||
+       after.st_ctim.tv_sec!=before.st_ctim.tv_sec||after.st_ctim.tv_nsec!=before.st_ctim.tv_nsec)goto done;
+    error=memcmp(digest,expected,sizeof(expected))?"invalid_payload":NULL;
+done:
+    EVP_MD_CTX_free(ctx);
+    close(fd);
+    return error;
 }
 
 static int has_space(int dir,int include_file){
@@ -173,10 +216,11 @@ static const char *apply(int dir,const unsigned char *payload,int *changed){
 
 int main(int argc,char **argv){
     int install=argc==2&&!strcmp(argv[1],"install"),changed=0;
+    int verify=argc==2&&!strcmp(argv[1],"verify");
     unsigned char *data=NULL;
     const char *error=NULL;
     umask(077);
-    if(argc!=2||(!install&&strcmp(argv[1],"remove")))error="usage";
+    if(argc!=2||(!install&&!verify&&strcmp(argv[1],"remove")))error="usage";
     else if(getuid()!=0||geteuid()!=0)error="privilege";
     else if(install){
         data=malloc(GS_DDNS_BYTES);
@@ -186,9 +230,10 @@ int main(int argc,char **argv){
     if(!error){
         int dir=open_plugin(install);
         if(dir>=0){
-            error=apply(dir,data,&changed);
+            error=verify?verify_client(dir):apply(dir,data,&changed);
             close(dir);
         }else if(install||errno!=ENOENT)error="unsafe_directory";
+        else if(verify)error="absent";
     }
     free(data);
     if(error){
@@ -196,6 +241,6 @@ int main(int argc,char **argv){
         return 1;
     }
     printf("{\"ok\":true,\"state\":\"%s\",\"changed\":%s}\n",
-           install?"installed":"absent",changed?"true":"false");
+           verify?"verified":install?"installed":"absent",changed?"true":"false");
     return 0;
 }

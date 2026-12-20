@@ -73,6 +73,27 @@ const catalog = JSON.parse(fs.readFileSync('docs/catalog.json'));
       assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
       await page.keyboard.press('Escape');
     }
+    await page.locator('article').filter({hasText:'DDNS-Go'}).locator('button').click();
+    const archive='ddns-go_6.18.2_linux_arm64.tar.gz';
+    assert.equal(await page.getAttribute('#asset','href'),'https://github.com/jeessy2/ddns-go/releases/download/v6.18.2/'+archive);
+    assert.ok(await page.isVisible('#official'));
+    assert.ok(!await page.isVisible('#download'));
+    assert.ok(await page.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
+    await shot('pages-ddns');
+    const local='out/ddns-eval/'+archive;
+    const files=[downloads[0][1],Buffer.alloc(4319464)];
+    if(fs.existsSync(local))files.push(fs.readFileSync(local));
+    const sent=[];
+    const capture=r=>sent.push(r.url());
+    page.on('request',capture);
+    for(const [i,buffer] of files.entries()){
+      await page.setInputFiles('#localPackage',{name:archive,mimeType:'application/gzip',buffer});
+      await page.waitForFunction(text=>document.querySelector('#verdict').textContent.includes(text),['文件大小不符','SHA-256 不符','校验通过 · '+archive][i]);
+    }
+    page.off('request',capture);
+    assert.deepEqual(sent,[]);
+    console.log('DDNS-Go official package',files.length===3?'verified':'fixture only');
+    await page.keyboard.press('Escape');
     await page.click('#verify');
     const expected=downloads[0][1],changed=Buffer.from(expected);
     changed[0]^=1;

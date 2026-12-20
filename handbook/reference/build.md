@@ -44,7 +44,7 @@ python3 -B tests/ddns_prepare.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 python3 -B tests/ddns_install.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 ```
 
-固件集成目标为 `/usr/sbin/gs7-ddns-install`，只嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`remove` 移除暂存客户端。禁止上传本地程序、凭据、设备配置及原始日志。实机检查见 M09。
+固件集成目标为 `/usr/sbin/gs7-ddns-install`，只嵌入[安装器](../../tools/ddns_install.c)。检查镜像时单独核对该文件、固定目录和权限，确认没有上游客户端、密钥或启动项。安装器的 `install` 从标准输入读取固定长度的原始程序，`verify` 以共享锁逐块核对暂存文件的 SHA-256，不清理未完成的写入，`remove` 移除暂存客户端。禁止上传本地程序、凭据、设备配置及原始日志。实机检查见 M09。
 
 ## ddns-go 隔离检查
 

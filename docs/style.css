@@ -67,3 +67,7 @@ article,dialog{padding:20px}
 }
 #download{max-width:100%;overflow-wrap:anywhere}
 #cards:has(article:only-child){grid-template-columns:min(100%,502px)}
+
+#official{margin-bottom:16px}
+#official a:not(.primary){color:var(--accent);font-size:14px}
+#verdict{overflow-wrap:anywhere}

@@ -514,7 +514,7 @@ function showDdnsCheck(){
  row('JFFS 可用 / 所需',(known?kib(free):'未知')+' / '+(valid?kib(required):'未知'));
  add(box,'p',known&&valid?(free>=required?'当前可用空间满足要求。':'空间不足，还差 '+kib(required-free)+'。'):'无法判断空间是否足够。');
  add(box,'h3','校验电脑或手机上的文件');
- add(box,'p','解压官方 Linux ARM64 压缩包，选择其中的 ddns-go。文件仅在本地校验，不会上传或运行。');
+ add(box,'p','可直接选择官方原版 .tar.gz 压缩包，或选择解压后的 ddns-go 程序。仅在浏览器本地校验，不上传、安装或运行。');
  const links=add(box,'div','','linksGS');
  for(const [label,url] of [
   ['官方发布页','https://github.com/jeessy2/ddns-go/releases/tag/v6.18.2'],
@@ -528,7 +528,10 @@ function showDdnsCheck(){
  const report=(message,warning=true)=>{
   result.textContent=message;result.classList.toggle('note',warning);
  };
- const digest='0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b';
+ const files=[
+  {name:'官方压缩包',size:4319464,digest:'98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173'},
+  {name:'解压后的程序',size:10879138,digest:'0ca6d53041c715a2af858cd448b4f77a08e2e210bfdb44f7807253f27dc1861b'}
+ ];
  if(!window.crypto?.subtle){
   choose.disabled=true;
   report('当前页面无法使用 Web Crypto。请通过可信 HTTPS 打开后台，或按手册离线校验。');
@@ -536,14 +539,16 @@ function showDdnsCheck(){
  input.onchange=async()=>{
   const file=input.files[0];input.value='';
   if(!file||choose.disabled)return;
-  if(file.size!==10879138)return report('文件大小不符。请选择解压后的程序（10,879,138 字节）。');
-  choose.disabled=true;report('正在校验 SHA-256…');
+  const expected=files.find(x=>x.size===file.size);
+  if(!expected)return report('文件大小不符。'+files.map(x=>x.name+'应为 '+x.size.toLocaleString('zh-CN')+' 字节').join('，')+'。');
+  choose.disabled=true;report('正在校验'+expected.name+'的 SHA-256…');
   try{
    const bytes=await file.arrayBuffer();
    const hash=new Uint8Array(await window.crypto.subtle.digest('SHA-256',bytes));
    const actual=Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('');
-   if(actual===digest)report('本地文件大小与 SHA-256 校验通过。仅验证所选文件。',false);
-   else report('SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
+   if(actual===expected.digest)report(expected.name+'大小与 SHA-256 校验通过。'+
+    (expected===files[0]?'仅校验整包，未解压。':'仅校验所选程序。')+'未上传，未安装。',false);
+   else report(expected.name+' SHA-256 不符，请重新下载官方 Linux ARM64 版本。');
   }catch(e){report('无法完成校验，请重新选择文件。')}
   finally{choose.disabled=false}
  };

@@ -4,7 +4,7 @@
 
 ## 现状
 
-[GitHub Pages](https://zhiisland.github.io/gs7-center/) 从 `ZhiIsland/gs7-center` 的 `main` 分支 `docs/` 发布。站点按「设备插件」「个人面板」分栏，搜索范围是当前分类。`docs/market.js` 动态生成详情和下载链接。内存诊断只有一张卡片，详情中选择首次安装或修复 1.0、从 1.0 升级到 1.1。DDNS-Go 只链接[离线准备指南](../guide.md#ddns-go)。设备安装由路由器管理页发起。工程手册位于 `handbook/`，不参与站点发布。
+[GitHub Pages](https://zhiisland.github.io/gs7-center/) 从 `ZhiIsland/gs7-center` 的 `main` 分支 `docs/` 发布。站点按「设备插件」「个人面板」分栏，搜索范围是当前分类。`docs/market.js` 动态生成详情和下载链接。内存诊断只有一张卡片，详情中选择首次安装或修复 1.0、从 1.0 升级到 1.1。DDNS-Go 链接官方 v6.18.2 Linux ARM64 压缩包和[离线准备指南](../guide.md#ddns-go)，在本地校验整包。设备安装由路由器管理页发起。工程手册位于 `handbook/`，不参与站点发布。
 
 | 路径 | 用途 |
 | --- | --- |

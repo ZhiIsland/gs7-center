@@ -546,20 +546,34 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode='w|gz',format=tarfile.USTAR_FO
    'https://github.com/ZhiIsland/gs7-center/blob/main/handbook/guide.md#ddns-go'
   ]);
   const beforeDdns=networkCount;
-  const checkFile=buffer=>loc('#ddnsFileGS').setInputFiles({name:'ddns-go',mimeType:'application/octet-stream',buffer});
+  const checkFile=(buffer,name='ddns-go')=>loc('#ddnsFileGS').setInputFiles({name,mimeType:'application/octet-stream',buffer});
+  const archiveName='ddns-go_6.18.2_linux_arm64.tar.gz';
+  await checkFile(Buffer.alloc(4319463),archiveName);
+  await page.waitForSelector('#ddnsResultGS:has-text("4,319,464 字节")');
+  await checkFile(Buffer.alloc(4319464),archiveName);
+  await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包 SHA-256 不符")');
   await checkFile(Buffer.alloc(100));
   await page.waitForSelector('#ddnsResultGS:has-text("大小不符")');
   await checkFile(Buffer.alloc(10879138));
   await page.waitForSelector('#ddnsResultGS:has-text("SHA-256 不符")');
   // Optional local release fixture. Never fetch or run the upstream program.
-  const archive='out/ddns-eval/ddns-go_6.18.2_linux_arm64.tar.gz';
+  const archive='out/ddns-eval/'+archiveName;
   if(fs.existsSync(archive)){
-   assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(archive)).digest('hex'),
+   const packed=fs.readFileSync(archive);
+   assert.equal(require('node:crypto').createHash('sha256').update(packed).digest('hex'),
     '98ab717c0519096f98dbca59f423092e038e4ced5d284d086438437c3b3a3173');
+   await checkFile(packed,archiveName);
+   await page.waitForSelector('#ddnsResultGS:has-text("仅校验整包，未解压")');
+   assert.match(await loc('#ddnsResultGS').innerText(),/官方压缩包.*校验通过.*未上传，未安装/);
+   await shot('ddns-archive',false);
+   const tampered=Buffer.from(packed);tampered[tampered.length-1]^=1;
+   await checkFile(tampered,archiveName);
+   await page.waitForSelector('#ddnsResultGS:has-text("官方压缩包 SHA-256 不符")');
    const binary=require('node:child_process').execFileSync('tar',['-xOf',archive,'ddns-go'],{maxBuffer:11000000});
    await checkFile(binary);
    await page.waitForSelector('#ddnsResultGS:has-text("校验通过")');
-   console.log(session,'PASS WebCrypto verified local Linux ARM64 release');
+   assert.match(await loc('#ddnsResultGS').innerText(),/解压后的程序.*仅校验所选程序.*未上传，未安装/);
+   console.log(session,'PASS WebCrypto verified Linux ARM64 archive and binary, rejected tampering and wrong size');
   }else console.log(session,'SKIP positive DDNS-Go release fixture unavailable');
   assert.equal(networkCount,beforeDdns,'file verification must stay local');
   await shot('ddns-check',false);

@@ -30,10 +30,12 @@ compile /installer.c -o production
 compile '-DGS_HOME="/tmp/test-center"' /installer.c -o installer
 compile '-DGS_HOME="/tmp/test-center"' -DGS_DDNS_RESERVE_KIB=1048576 /installer.c -o limited
 if [ "$(id -u)" != 0 ]; then
-    rc=0
-    result=$(./installer install < raw) || rc=$?
-    test "$rc" = 1
-    test "$result" = '{"ok":false,"error":"privilege"}'
+    for action in install remove verify; do
+        rc=0
+        result=$(./installer "$action" < raw) || rc=$?
+        test "$rc" = 1
+        test "$result" = '{"ok":false,"error":"privilege"}'
+    done
     test ! -e "$home"
     echo "PASS non-root refused"
     exit 0
@@ -92,6 +94,9 @@ expect() {
 expect usage ./installer
 expect usage ./installer install /tmp/other
 expect usage ./installer start
+expect usage ./installer verify /tmp/other
+expect absent ./installer verify
+test ! -e "$home"
 expect absent:false ./installer remove
 expect invalid_payload ./installer install </dev/null
 head -c 10879137 raw > bad
@@ -109,30 +114,41 @@ rm bad
 mkdir protected
 ln -s /tmp/protected "$home"
 expect unsafe_directory ./installer install < raw
+expect unsafe_directory ./installer verify
 rm "$home"
 mkdir -m 0755 "$home"
 expect unsafe_directory ./installer install < raw
+expect unsafe_directory ./installer verify
 chmod 0700 "$home"
+expect absent ./installer verify
+test ! -e "$dir"
 ln -s /tmp/protected "$dir"
 expect unsafe_directory ./installer install < raw
+expect unsafe_directory ./installer verify
 rm "$dir"
 mkdir -m 0755 "$dir"
 expect unsafe_directory ./installer remove
+expect unsafe_directory ./installer verify
 chmod 0700 "$dir"
+expect absent ./installer verify
+test -z "$(ls -A "$dir")"
 test -z "$(ls -A protected)"
 printf 'untouched' > protected/other
 chmod 0500 protected/other
 for entry in "$stage" "$client"; do
     ln -s /tmp/protected/other "$entry"
     expect unsafe_file ./installer remove
+    if [ "$entry" = "$client" ]; then expect unsafe_file ./installer verify; fi
     expect unsafe_file ./installer install < raw
     test -L "$entry"
     rm "$entry"
     ln protected/other "$entry"
     expect unsafe_file ./installer remove
+    if [ "$entry" = "$client" ]; then expect unsafe_file ./installer verify; fi
     rm "$entry"
     mkfifo "$entry"
     expect unsafe_file ./installer remove
+    if [ "$entry" = "$client" ]; then expect unsafe_file ./installer verify; fi
     rm "$entry"
 done
 test "$(cat protected/other)" = untouched
@@ -152,12 +168,33 @@ echo "PASS verified install, private permissions, no-op repeat, lengths, digest 
     flock -n 9
     expect busy ./installer install < raw
     expect busy ./installer remove
+    expect busy ./installer verify
 )
 printf 'private data' > "$dir/config.yaml"
+printf 'interrupted' > "$stage"
+touch -a -t 200101010100 "$client"
+before=$(stat -c '%i:%s:%a:%x:%y:%z' "$dir" "$client" "$stage" "$dir/config.yaml")
+printf 'unread' > stdin-check
+exec 7< stdin-check
+expect verified:false ./installer verify <&7
+test "$(cat <&7)" = unread
+exec 7<&-
+test "$(stat -c '%i:%s:%a:%x:%y:%z' "$dir" "$client" "$stage" "$dir/config.yaml")" = "$before"
+test "$(cat "$stage")" = interrupted
+rm "$stage"
+chmod 0700 "$client"
+expect unsafe_file ./installer verify
+# Exercise corruption well beyond the first 16 KiB digest block.
+printf changed | dd of="$client" bs=1 seek=10879131 conv=notrunc 2>/dev/null
+chmod 0500 "$client"
+test "$(stat -c %s "$client")" = 10879138
+expect invalid_payload ./installer verify
+echo "PASS root-only read-only verification, no stdin, locking, unsafe paths and same-size corruption"
 rm "$client"
 printf 'previous' > "$client"
 expect unsafe_file ./installer install < raw
 chmod 0500 "$client"
+expect invalid_payload ./installer verify
 expect space ./limited install < raw
 for cause in write sync rename; do
     export FAULT=$cause
@@ -183,6 +220,7 @@ cmp raw "$client"
 expect installed:false ./installer install < raw
 expect absent:true ./installer remove
 expect absent:false ./installer remove
+expect absent ./installer verify
 test "$(cat "$dir/config.yaml")" = "private data"
 test "$(ls -A "$dir")" = config.yaml
 echo "PASS lock, reserve, failed write/sync/rename, interrupted stage, atomic replacement, commit uncertainty and removal"
