@@ -53,7 +53,8 @@ localPackage.onchange = async () => {
   verdict.dataset.ok = 'false';
   verdict.textContent = '';
   if (!file) return;
-  if (file.size !== 634) {
+  const bundle = /[.]gs7[.]json$/i.test(file.name);
+  if (file.size !== (bundle ? 938 : 634)) {
     verdict.textContent = '文件大小不符，请重新下载原始文件。';
     return;
   }
@@ -61,7 +62,7 @@ localPackage.onchange = async () => {
     const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
     if (file !== localPackage.files[0]) return;
     const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
-    const ok = digest === document.querySelector('#digest').textContent.trim();
+    const ok = digest === document.querySelector(bundle ? '#bundleDigest' : '#digest').textContent.trim();
     verdict.dataset.ok = String(ok);
     verdict.textContent = ok ? '校验通过，文件与内存诊断 v1.0 一致。' : 'SHA-256 不符，请勿安装此文件。';
   } catch {

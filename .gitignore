@@ -51,3 +51,7 @@
 !/LICENSE
 !/ROADMAP.md
 !/tests/arm.Dockerfile
+!/tools/
+!/tools/plugin_sdk.py
+!/docs/plugins/memcheck.gs7.json
+!/tools/volume_guard.py

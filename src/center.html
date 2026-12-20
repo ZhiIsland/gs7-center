@@ -52,6 +52,10 @@
 #gs #devicePluginGS .locationGS dd{font:13px/1.6 monospace;overflow-wrap:anywhere}
 #gs #devicePluginGS:not([data-state="installed"]) #pluginStateGS{color:var(--muted)}
 #gs #devicePluginGS[data-state="invalid"] #pluginStateGS,#gs #devicePluginGS[data-state="invalid"] #pluginCheckGS{color:#ffb76f}
+#gs .transferGS:not(:empty){margin:10px 0;font-size:13px}
+#gs .transferGS[data-state="busy"]{color:#9dccff}
+#gs .transferGS[data-state="failed"]{color:#ffbb87}
+#gs .transferGS progress{margin-top:6px}
 #gs #logsGS{max-height:162px;overflow:auto}
 #gs #logsGS div{padding:7px 0;border-top:1px solid #292f3d;font-size:13px}
 #gs #logsGS small{margin-right:16px}
@@ -124,7 +128,7 @@
 <h2>设备插件</h2>
 <article><img class="glyph" alt="" src="/images/gs7-center/monitor.png"><div><h2>内存诊断 · v1.0</h2>
 <p>安装到路由器 JFFS，按需读取内存和交换空间。无需 U 盘，不创建交换文件。</p>
-<small id="memStateGS"></small></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
+<small id="memStateGS"></small><output class="transferGS" role="status"></output></div><button type="button" class="primaryGS" id="installGS">安装到设备</button></article>
 <h2>浏览器面板</h2>
 <p>来自 GitHub Pages 的 JSON 面板，仅保存在当前浏览器。</p>
 <div class="row"><input type="search" id="findGS" placeholder="搜索市场" aria-label="搜索市场"><small id="marketStatusGS" role="status"></small><button type="button" id="retryGS">刷新市场</button></div>
@@ -142,14 +146,15 @@
 <div class="locationGS"><dt>设备安装路径</dt><dd>/jffs/.gs7-center/memcheck.sh</dd></div>
 </dl>
 <p id="pluginHintGS"></p>
+<output class="transferGS" role="status"></output>
 <div class="row">
 <button type="button" id="onlineRepairGS" class="primaryGS" hidden>在线修复</button>
-<button type="button" id="chooseGS" disabled>离线安装 .sh</button>
+<button type="button" id="chooseGS" disabled>离线安装</button>
 <button type="button" class="primaryGS" id="runGS" hidden>运行诊断</button>
 <button type="button" class="dangerGS" id="removeGS" hidden>卸载插件</button>
 <button type="button" id="verifyGS">刷新校验</button>
 </div>
-<input type="file" id="packageGS" hidden accept=".sh"></article>
+<input type="file" id="packageGS" hidden accept=".sh,.gs7.json"></article>
 <article id="spaceGS"></article>
 <article><div class="row"><h2>离线面板管理</h2><small id="countGS"></small></div>
 <p>仅在本浏览器保存 JSON 面板，每份最多 4 KiB。暂不支持安装 tar.gz 插件包。</p>

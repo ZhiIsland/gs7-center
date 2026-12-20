@@ -44,11 +44,15 @@ footer { font-size:13px; padding:16px 0 38px }
 #device h3 { margin:0 }
 #device p { margin:4px 0 }
 #device span { font-size:13px; color:#baaaff }
+#device .downloads { display:grid; gap:6px; margin-left:auto }
+#device .downloads a { margin:0 }
+#device .downloads a + a { background:#262c40 }
+#device .downloads a + a:hover { background:#333d56 }
 #device a { padding:10px 18px; margin-left:auto; white-space:nowrap }
 #guide ol+h2 { margin-top:26px }
 @media (max-width:780px) {
   #device article { display:grid; grid-template-columns:auto 1fr; align-items:start; gap:16px }
-  #device a { grid-column:1/-1; margin-left:0 }
+  #device .downloads { grid-column:1/-1; margin:0 }
 }
 #verify { margin:10px 0; padding:0 12px; font-size:14px; color:#c0c9dd }
 #verify summary { cursor:pointer; padding:9px 0; color:#c6baff }

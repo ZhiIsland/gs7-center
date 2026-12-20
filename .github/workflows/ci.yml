@@ -23,6 +23,9 @@ jobs:
         run: |
           python3 tests/handbook.py
           python3 tests/catalog.py
+          python3 tests/sdk.py
+          python3 tests/volume_guard.py
+          node tests/bundle.cjs
           python3 tests/package_catalog.py
           python3 tests/storage.py
           node tests/space.cjs
@@ -30,10 +33,16 @@ jobs:
           python3 tests/package_lock.py
           python3 tests/package_repair.py
           python3 tests/runner.py
+      - name: Cache only npm downloads for browser checks
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/gs7-npm
+          key: gs7-npm-${{ runner.os }}-${{ runner.arch }}-playwright-1.56.1
       - name: Run parallel developer checks including Chrome
         if: matrix.os == 'ubuntu-24.04'
         run: |
-          npm install --prefix "$RUNNER_TEMP/gs7-ui" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          npm install --cache "$RUNNER_TEMP/gs7-npm" --prefer-offline --prefix "$RUNNER_TEMP/gs7-ui" --ignore-scripts --no-audit --no-fund playwright@1.56.1
           export NODE_PATH="$RUNNER_TEMP/gs7-ui/node_modules"
           python3 tests/dev.py
           node tests/pages.cjs --offline

@@ -37,7 +37,9 @@ def check(root):
     docs = root / 'docs'
     package = docs / DEVICE
     assert not docs.is_symlink() and not (docs/'plugins').is_symlink()
-    assert set((docs/'plugins').iterdir()) == {package}, 'unexpected device package'
+    bundle = docs/'plugins/memcheck.gs7.json'
+    assert bundle.is_file() and not bundle.is_symlink()
+    assert set((docs/'plugins').iterdir()) == {package, bundle}, 'unexpected device package'
     assert not package.is_symlink() and package.is_file(), 'expected a regular package'
     assert set(docs.rglob('*.sh')) == {package}, 'script outside device directory'
 
@@ -55,13 +57,14 @@ def check(root):
 
     page = (docs/'index.html').read_text(encoding='utf-8')
     assert re.findall(r'<code id="digest">([a-f0-9]{64})</code>', page) == [sha256(data).hexdigest()]
+    assert re.findall(r'<code id="bundleDigest">([a-f0-9]{64})</code>', page) == [sha256(bundle.read_bytes()).hexdigest()]
     site = Market()
     site.feed(page)
     site.close()
-    assert site.downloads == [(True, DEVICE, package.name)], 'unexpected market download'
+    assert site.downloads == [(True, 'plugins/'+bundle.name, bundle.name),(True, DEVICE, package.name)], 'unexpected market download'
     label = ' '.join(' '.join(site.labels).split())
     assert re.search(r'内存诊断\s*v1\.0\b', label), 'wrong market version'
-    assert re.findall(r'(\d+)\s*字节', label) == sizes, 'wrong published byte count'
+    assert re.findall(r'(\d+)\s*字节', label) == sizes + [str(bundle.stat().st_size)], 'wrong published byte count'
     center = (root/'src/center.js').read_text(encoding='utf-8')
     urls = re.findall(r"""\bconst\s+packageURL\s*=\s*['"]([^'"]+)['"]""", center)
     assert urls == ['https://zhiisland.github.io/gs7-center/' + DEVICE], 'wrong installer URL'

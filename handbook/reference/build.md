@@ -11,7 +11,7 @@
 | python3 tests/integration.py | 固件仓 GitHub Actions 和本机 | 子模块指针、合成页面注入和脚本语法 |
 | bash tests/arm.sh | 已准备工具链的本机 | ARM64 容器中执行诊断、损坏拦截、修复、重新运行及卸载 |
 | bash tests/run.sh | 有中心构建输出的本机 | 原厂菜单片段和模拟响应，需安装 Playwright 和 Chrome |
-| node tests/pages.cjs --offline | 中心仓 x86 CI 和本机 | 使用本地市场文件模拟下载，检查原始包、同长度篡改、长度异常和文件选择期间的网络请求 |
+| node tests/pages.cjs --offline | 中心仓 x86 CI 和本机 | 使用测试专属回环 HTTP 服务提供本地市场下载，检查原始包、同长度篡改、长度异常和文件选择期间的网络请求 |
 | node tests/pages.cjs | 市场部署后 | 在线站点下载、窄屏布局和跨域读取 |
 | 设备验收 | [独立测试环境](../planning/pending-manual-tests.md) | 登录、启停、网络、恢复及故障降级 |
 
@@ -19,7 +19,7 @@
 
 ## 日常开发
 
-在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、设备下载包、存储边界、接口、并发、超时、修复故障、空间估算和浏览器布局十项检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
+在中心仓运行 `python3 tests/dev.py`。它并行执行手册、市场目录、设备下载包、存储边界、接口、并发、超时、修复故障、空间估算、浏览器布局、外置目录模拟、SDK 和设备包解码检查。任一失败都会输出详情并返回非零状态。需要 Python 3.9+、C 编译器、Node.js、Playwright 和 Chrome。Linux 另需 OpenSSL 开发库。
 
 完整的日常回归可运行 `python3 tests/dev.py --native --shell`，两个选项可单独使用。
 
@@ -36,7 +36,7 @@ Alpine 的 GCC、musl 与 OpenSSL 版本可能和路由器不同。原生回归�
 python3 -B tests/ddns_runtime.py ddns-go_6.18.2_linux_arm64.tar.gz checksums.txt
 ```
 
-脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。此检查不访问真实 DNS 服务。将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
+脚本核对压缩包和二进制摘要，在断网容器内使用空配置启动，检查十次 IPv4 和 IPv6 TCP 监听后发送 SIGTERM。退出码 143 表示信号终止，不能证明应用完成了优雅退出。此检查不访问真实 DNS 服务。使用同样参数运行 `tests/ddns_mock.py`，可观测回环 IP 源与自定义服务商回调。输出 BLOCKED 表示复现了启动等待，不能算作 DNS 更新通过。将脚本名分别换为 `tests/ddns_lifecycle.py` 和 `tests/ddns_supervisor.py` 可复测上游多实例行为和独立监管原型，两个参数保持不变。
 
 ## 修改页面时如何跳过整机编译
 

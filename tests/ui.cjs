@@ -27,14 +27,20 @@ const session='gs7-center-shell-'+process.pid;
   const marketURL='https://zhiisland.github.io/gs7-center/catalog.json';
   let catalog=JSON.parse(fs.readFileSync('docs/catalog.json','utf8'));
   const requests=[],packages=[];
+  const sdk=fs.readFileSync('docs/plugins/memcheck.gs7.json','utf8');
+  let failDownload=true,releaseDownload,releaseInstall;
+  const downloadGate=new Promise(resolve=>{releaseDownload=resolve});
+  const installGate=new Promise(resolve=>{releaseInstall=resolve});
   const payload=fs.readFileSync('docs/plugins/memcheck.sh','utf8');
   let memcheck='absent',runs=0,installs=0,repairs=0;
   await ctx.addCookies([{name:'market-test',value:'omit',url:marketURL,sameSite:'None',secure:true}]);
   const enabled={monitor:1,storage:1,accel:1,subnet:1,tools:1};
-  await ctx.route('**/*',route=>{
+  await ctx.route('**/*',async route=>{
    const url=new URL(route.request().url()),name=url.pathname.slice(1);
    if(url.href==='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh'){
+    if(failDownload){failDownload=false;return route.abort()}
     packages.push(route.request());
+    await downloadGate;
     return route.fulfill({body:payload,headers:{'Access-Control-Allow-Origin':'*'}});
    }
    if(url.href===marketURL){
@@ -52,6 +58,7 @@ const session='gs7-center-shell-'+process.pid;
     let memory;
     if(op==='install'){
      installs++;
+     await installGate;
      if(req.postData()!=='install:memcheck\n'+payload)return route.fulfill({json:{ok:false}});
      memcheck='installed';
     }
@@ -130,7 +137,21 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('#offersGS article').count(),catalog.plugins.length);
   assert.equal(packages.length,0);
   await shot('market');
-  await click('#installGS');await page.waitForSelector('#memStateGS:text("已安装")');
+  const marketStatus='#marketViewGS .transferGS',toolStatus='#devicePluginGS .transferGS';
+  await click('#installGS');await page.waitForSelector('#installGS:text("重试安装")');
+  assert.match(await loc(marketStatus).innerText(),/未提交到设备/);
+  assert.equal(installs,0);
+  await click('#installGS');
+  await page.waitForSelector(marketStatus+' progress:not([value])');
+  assert.match(await loc(marketStatus).innerText(),/下载/);
+  assert.ok(await loc('#installGS').isDisabled());
+  releaseDownload();
+  await page.waitForSelector(marketStatus+':has-text("等待设备校验")');
+  assert.ok((await loc(marketStatus).innerText()).includes(payload.length+' 字节'));
+  await shot('device-progress');
+  releaseInstall();
+  await page.waitForSelector('#memStateGS:text("已安装")');
+  assert.match(await loc(marketStatus).innerText(),/设备校验通过/);
   const packageHeaders=await packages[0].allHeaders();
   assert.ok(!packageHeaders.cookie&&!packageHeaders.referer&&!packageHeaders.authorization);
   assert.equal(memcheck,'installed');assert.equal(runs,0);
@@ -157,10 +178,13 @@ const session='gs7-center-shell-'+process.pid;
   assert.equal(await loc('#pluginStateGS').innerText(),'未安装');
   assert.equal(await loc('#pluginCheckGS').innerText(),'无文件');
   assert.ok(await loc('#runGS').isHidden());
-  const localPackage=body=>loc('#packageGS').setInputFiles({name:'memcheck.sh',mimeType:'text/plain',buffer:Buffer.from(body)});
+  const localPackage=(body,name='memcheck.sh')=>loc('#packageGS').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});
+  const localBundle=body=>localPackage(body,'memcheck.gs7.json');
   await localPackage('x'.repeat(4097));await page.waitForSelector('#msgGS:text("安装失败")');assert.equal(installs,1);
   await localPackage(payload+'x');await page.waitForSelector('#chooseGS:not([disabled])');
   assert.equal(installs,2);assert.equal(memcheck,'absent');
+  assert.match(await loc(toolStatus).innerText(),/未确认设备写入结果/);
+  assert.equal(await loc('#chooseGS').innerText(),'重新选择文件');
   assert.match(await loc('#healthGS').innerText(),/已连接/);
   await localPackage(payload);await page.waitForSelector('#msgGS:text("已安装到路由器")');
   assert.equal(packages.length,1);assert.equal(memcheck,'installed');
@@ -189,13 +213,33 @@ const session='gs7-center-shell-'+process.pid;
   page.once('dialog',d=>d.accept());await localPackage(payload);
   await page.waitForSelector('#pluginStateGS:text("已安装")');
   assert.equal(repairs,2);assert.equal(packages.length,1);
-  await damage();await confirmAction('#onlineRepairGS',true);
+  await damage();
+  failDownload=true;
+  await confirmAction('#onlineRepairGS',true);
+  await page.waitForSelector('#onlineRepairGS:text("重试在线修复")');
+  assert.equal(repairs,2);
+  assert.match(await loc(toolStatus).innerText(),/未提交到设备/);
+  await confirmAction('#onlineRepairGS',true);
   await page.waitForSelector('#pluginStateGS:text("已安装")');
   assert.equal(repairs,3);assert.equal(packages.length,2);
   assert.equal(runs,3);assert.equal(installs,3);
   await damage();assert.match(await confirmAction('#removeGS',true),/校验异常/);
   await page.waitForSelector('#pluginStateGS:text("未安装")');
   assert.ok(await loc('#chooseGS').isEnabled());
+  for(const invalid of [sdk.replace('GS7','GS8'),'x'.repeat(4097),'{}']){
+   await localBundle(invalid);await page.waitForSelector('#chooseGS:not([disabled])');
+   assert.match(await loc(toolStatus).innerText(),/未提交到设备/);
+   assert.equal(installs,3);
+  }
+  await localBundle(sdk);await page.waitForSelector('#pluginStateGS:text("已安装")');
+  assert.equal(installs,4);assert.equal(runs,3);
+  await damage();
+  page.once('dialog',d=>d.accept());await localBundle(sdk);
+  await page.waitForSelector('#pluginStateGS:text("已安装")');
+  assert.match(await loc(toolStatus).innerText(),/已修复，尚未运行/);
+  assert.equal(repairs,4);assert.equal(runs,3);
+  await confirmAction('#removeGS',true);
+  await page.waitForSelector('#pluginStateGS:text("未安装")');
   await click('#marketGS');
   const panel=catalog.plugins[0];
   await loc('#findGS').fill(panel.id);
@@ -281,6 +325,6 @@ const session='gs7-center-shell-'+process.pid;
   await page.setViewportSize({width:1120,height:870});
   assert.ok(await loc('#mainMenu').isVisible());
   assert.equal(await loc('#gsMobile').isVisible(),false);
-  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, local/online repair and integrity, mobile stock shell and desktop resize');
+  assert.deepEqual(errors,[]);console.log(session,'PASS menu, icons, telemetry start/stop, subnet, links, persistence, validation, imports, search, uninstall, tools, export, log download/clear, on-demand market, install, update cancellation, downgrade rejection, offline rollback, invalid and offline catalogs, device plugin install/run/refresh/remove/offline, local/online repair and integrity, SDK bundles, live transfer stages and retries, mobile stock shell and desktop resize');
  }finally{try{await ctx?.close()}finally{await browser.close()}}
 })().catch(e=>{console.error(e);process.exitCode=1});

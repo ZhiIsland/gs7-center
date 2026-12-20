@@ -1,0 +1,93 @@
+"""Check the SDK wire format, firmware pin, input bounds and offline CLI."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOL = ROOT/'tools/plugin_sdk.py'
+SCRIPT = ROOT/'docs/plugins/memcheck.sh'
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(TOOL.parent))
+import plugin_sdk as sdk
+
+
+def reject(fn, value):
+    try:
+        fn(value)
+    except ValueError:
+        return
+    raise AssertionError(f'{fn.__name__} accepted an invalid input')
+
+
+def wire(data):
+    return json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode() + b'\n'
+
+
+def cli(*args, ok=True):
+    run = subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, timeout=5)
+    if ok:
+        assert run.returncode == 0, run.stderr
+        return json.loads(run.stdout)
+    assert run.returncode == 2 and not run.stdout, run
+
+
+script = SCRIPT.read_bytes()
+raw = sdk.pack(script)
+meta = sdk.verify(raw)
+header = (ROOT/'src/package.h').read_text()
+pin = re.search(r'pin\[32\]\s*=\s*\{([^}]+)\}', header).group(1)
+assert meta['sha256'] == bytes(int(v, 16) for v in pin.split(',')).hex()
+assert meta['size'] == int(re.search(r'#define GS_BYTES (\d+)', header).group(1))
+assert list(meta) == ['schema', 'id', 'name', 'version', 'model', 'arch',
+                      'firmware', 'kind', 'size', 'sha256']
+assert raw == wire({'manifest': meta, 'script': script.decode()})
+assert len(raw) <= 4096
+
+for field, wrong in [
+    ('schema', True), ('schema', 1.0), ('schema', 2), ('id', '../memcheck'),
+    ('id', '/etc/passwd'), ('id', ['memcheck']), ('model', 'GS7_Air'),
+    ('arch', 'armv7'), ('firmware', 'other'), ('kind', 'service'),
+    ('name', '冒名'), ('version', '1.1'), ('size', 635), ('sha256', '0'*64),
+    ('entry', 'memcheck.sh'), ('path', '../../file'), ('url', 'https://example.invalid/'),
+]:
+    reject(sdk.verify, wire({'manifest': {**meta, field: wrong}, 'script': script.decode()}))
+
+for bad in [
+    raw.replace(b'{"manifest":', b'{"manifest":{},"manifest":'),
+    raw.replace(b'"id":', b'"id":"memcheck","id":'),
+    raw.replace(b'"script":', b'"script":"wrong","script":'),
+    raw.replace(b'"script":', b'"path":"../bad","script":'),
+    raw.replace(b'awk', b'xxx'), raw[:-1], raw + b'\n', raw + b'\x00',
+    b'\xef\xbb\xbf' + raw, raw.replace(b'awk', b'\xff'), b'{}', b'null',
+    b'[' * 3000 + b']' * 3000, raw.ljust(4097), b'',
+]:
+    reject(sdk.verify, bad)
+
+for bad in [b'', b'x' * 4097, script[:-1], script.replace(b'awk', b'xxx'),
+            script.replace(b'\n', b'\r\n')]:
+    reject(sdk.pack, bad)
+    # A new but internally consistent hash never grants approval.
+    altered = {**meta, 'size': len(bad), 'sha256': hashlib.sha256(bad).hexdigest()}
+    reject(sdk.verify, wire({'manifest': altered, 'script': bad.decode()}))
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    package = root/'memcheck.gs7.json'
+    assert cli('pack', SCRIPT, package) == cli('verify', package) == meta
+    assert package.read_bytes() == raw
+    package.write_bytes(b'keep')
+    cli('pack', SCRIPT, package, ok=False)
+    assert package.read_bytes() == b'keep'
+    cli('verify', package, ok=False)
+    package.write_bytes(b'x'*4097)
+    cli('verify', package, ok=False)
+    link = root/'link'
+    link.symlink_to(SCRIPT)
+    cli('pack', link, root/'denied', ok=False)
+    assert not (root/'denied').exists()
+print('PASS SDK v1 canonical package, firmware pin, CLI, metadata and tamper rejection')

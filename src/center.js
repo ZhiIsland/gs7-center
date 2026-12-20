@@ -59,15 +59,27 @@ function subnet(el){
 let device=null,updating=false;
 const memcheck={id:'memcheck',name:'内存诊断',version:'1.0'};
 const packageURL='https://zhiisland.github.io/gs7-center/plugins/memcheck.sh';
-async function packageText(file,signal){
+/*BUNDLE*/
+let retryPackage=null;
+function transferStatus(state,message=''){
+ for(const output of root.querySelectorAll('.transferGS')){
+  output.dataset.state=state;
+  output.textContent=message;
+  if(state==='busy')add(output,'progress').setAttribute('aria-label',message);
+ }
+}
+async function packageText(file,signal,progress){
  let bytes;
  if(file){
-  if(!/\.sh$/i.test(file.name)||file.size>4096)throw Error();
+  progress('正在读取本地文件…');
+  if(!/\.(sh|gs7\.json)$/i.test(file.name)||!file.size||file.size>4096)throw Error();
   bytes=new Uint8Array(await file.arrayBuffer());
+  if(/\.gs7\.json$/i.test(file.name))return decodeDeviceBundle(bytes);
  }else{
+  progress('正在从 GitHub Pages 下载…');
   const response=await fetch(packageURL,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store',signal});
   if(!response.ok)throw Error();
-  bytes=await readBytes(response,4096);
+  bytes=await readBytes(response,4096,count=>progress('已下载 '+count+' 字节…'));
  }
  if(!bytes.length||bytes.some(x=>x>127||x===0))throw Error();
  return String.fromCharCode(...bytes);
@@ -75,19 +87,36 @@ async function packageText(file,signal){
 async function refreshDevice(operation='status',file){
  if(updating)return;
  const [op,id]=operation.split(':'),plugin=id==='memcheck';
- updating=true;render();
+ const action=op==='install'?'安装':op==='repair'?'修复':'';
+ let submitted=false;
+ updating=true;
+ if(action){
+  retryPackage=null;
+  $('msgGS').textContent='';
+ }
+ render();
  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),10000);
  try{
-  const body=(op==='install'||op==='repair')?operation+'\n'+await packageText(file,abort.signal):operation;
+  let body=operation;
+  if(action){
+   const script=await packageText(file,abort.signal,stage=>transferStatus('busy',action+' · '+stage));
+   if(abort.signal.aborted)throw Error();
+   transferStatus('busy',action+' · 正在提交 '+script.length+' 字节脚本，等待设备校验和写入…');
+   body+='\n'+script;
+   submitted=true;
+  }
   const result=await fetch('/gs7_center.cgi',{method:'POST',headers:{'X-GS7-Center':'1','Content-Type':'text/plain'},credentials:'same-origin',cache:'no-store',redirect:'error',signal:abort.signal,body});
   const info=await result.json();
   if(!result.ok||info.ok!==true||!info.enabled||!builtin.every(p=>[1,0].includes(info.enabled[p.id])))throw Error();
   if(plugin&&info.memcheck!==(op==='remove'?'absent':'installed'))throw Error();
   if(op==='run'&&(!Array.isArray(info.memory)||info.memory.length!==4||!info.memory.every(n=>Number.isSafeInteger(n)&&n>=0)))throw Error();
   device=info;
+  retryPackage=null;
+  transferStatus('idle');
   if(plugin){
    if(op==='install'){active=null;$('querygs').value=''}
-   const msg={install:'内存诊断已安装到路由器',repair:'内存诊断已修复，尚未运行',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
+   const msg={install:'内存诊断已安装到路由器，尚未运行',repair:'内存诊断已修复，尚未运行',remove:'内存诊断已卸载',run:'内存诊断已完成'}[op];
+   if(action)transferStatus('success','设备校验通过 · '+msg);
    record(msg);$('msgGS').textContent=msg;
   }else{
    record(id?builtin.find(p=>p.id===id).name+' · '+label(op==='on'):'已读取路由器状态');
@@ -96,7 +125,17 @@ async function refreshDevice(operation='status',file){
   return info;
  }catch(e){
   if(!plugin)device=null;
-  const msg=op==='repair'?'修复失败，请刷新校验并检查插件包。':plugin?(op==='install'?'安装失败，请检查网络、插件包或刷新设备状态。':'内存诊断操作失败，请刷新设备状态。'):'未能确认路由器状态，请检查登录会话后刷新。';
+  let msg=plugin?'内存诊断操作失败，请刷新设备状态。':'未能确认路由器状态，请检查登录会话后刷新。';
+  if(action){
+   retryPackage=file?'local':op;
+   const reason=submitted?'未确认设备写入结果，请先刷新状态，再决定是否重试。':
+    file?'未提交到设备。请重新选择有效的 .sh 或 .gs7.json 文件，最大 4 KiB。':
+    '未提交到设备。请检查网络和下载内容后重试。';
+   msg=action+'失败。'+(abort.signal.aborted?'请求超时。':'')+reason;
+   transferStatus('failed',msg);
+  }else if(!device){
+   retryPackage=null;transferStatus('idle');
+  }
   record(msg);$('msgGS').textContent=msg;
  }finally{
   clearTimeout(timer);updating=false;render();
@@ -273,7 +312,7 @@ function render(){
  if(mode==='installed'||mode==='invalid')items.push(memcheck);
  items.push(...state.plugins);
  $('memStateGS').textContent=({absent:'未安装',installed:'已安装',invalid:'校验异常'})[mode]||'状态未知';
- $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':'安装到设备';
+ $('installGS').textContent=mode==='installed'?'运行诊断':mode==='invalid'?'查看异常':retryPackage==='install'?'重试安装':'安装到设备';
  $('installGS').disabled=updating||!['installed','absent','invalid'].includes(mode);
  $('refreshgs').disabled=updating;
  list.replaceChildren();
@@ -369,14 +408,15 @@ function renderDevicePlugin(){
  $('pluginVersionGS').textContent=installed?'v'+memcheck.version:invalid?'无法确认':'—';
  $('pluginCheckGS').textContent=installed?'SHA-256 通过':invalid?'未通过':absent?'无文件':'未确认';
  $('pluginHintGS').textContent=installed?'只读内存与交换空间，运行结束后自动退出。卸载会影响所有浏览器。':
-  invalid?'文件或权限异常，已禁止运行。请在线修复或选择原始 .sh 文件修复，失败时可刷新校验。':
-  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 原始文件，最多 4 KiB。':
+  invalid?'文件或权限异常，已禁止运行。可在线修复或选择 .sh、.gs7.json 文件，最大 4 KiB。':
+  absent?'离线安装仅接受固件认可的内存诊断 v'+memcheck.version+' 的 .sh 或 .gs7.json 文件，最大 4 KiB。':
   '请检查登录状态并刷新校验。';
+ $('onlineRepairGS').textContent=retryPackage==='repair'?'重试在线修复':'在线修复';
  $('onlineRepairGS').hidden=!invalid;
  $('onlineRepairGS').disabled=updating||!invalid;
  $('chooseGS').hidden=!absent&&!invalid;
  $('chooseGS').disabled=updating||(!absent&&!invalid);
- $('chooseGS').textContent=invalid?'本地修复 .sh':'离线安装 .sh';
+ $('chooseGS').textContent=retryPackage==='local'?'重新选择文件':invalid?'本地修复':'离线安装';
  $('runGS').hidden=!installed;
  $('runGS').disabled=updating||!installed;
  $('removeGS').hidden=!installed&&!invalid;
@@ -417,7 +457,7 @@ async function readCatalog(response){
   return {description,panel};
  });
 }
-async function readBytes(response,limit){
+async function readBytes(response,limit,onChunk){
  const reader=response.body.getReader(),data=new Uint8Array(limit);
  let bytes=0;
  while(true){
@@ -425,6 +465,7 @@ async function readBytes(response,limit){
   if(done)break;
   if(bytes+value.length>data.length){reader.cancel();throw Error()}
   data.set(value,bytes);bytes+=value.length;
+  if(onChunk)onChunk(bytes);
  }
  return data.subarray(0,bytes);
 }
